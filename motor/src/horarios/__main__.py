@@ -56,6 +56,41 @@ def _validar(a) -> int:
     return 1 if incidencias else 0
 
 
+def _bd(a):
+    import os
+    from .bd import BdSqlite, BdTurso
+    if a.sqlite:
+        return BdSqlite(a.sqlite)
+    url, token = os.environ.get("TURSO_DATABASE_URL"), os.environ.get("TURSO_AUTH_TOKEN")
+    if not url or not token:
+        raise SystemExit("Faltan TURSO_DATABASE_URL y TURSO_AUTH_TOKEN (o --sqlite RUTA)")
+    return BdTurso(url, token)
+
+
+DOTACION = Path(__file__).resolve().parents[2] / "datos" / "dotacion.json"
+
+
+def _sembrar(a) -> int:
+    from .bd import sembrar
+    faltan = sembrar(_bd(a), Path(a.datos), a.centro)
+    print("Sembrado." + (f" No están en Fichajes (revisa el nombre): {', '.join(faltan)}" if faltan else ""))
+    return 0
+
+
+def _ciclo(a) -> int:
+    import os
+    from datetime import datetime
+    from .ciclo import MADRID, avisador_http, ejecutar_ciclo
+    ahora = datetime.fromisoformat(a.ahora).replace(tzinfo=MADRID) if a.ahora else datetime.now(MADRID)
+    hechas = ejecutar_ciclo(
+        _bd(a), a.centro, ahora, avisador_http(os.environ.get("APP_URL"), os.environ.get("MOTOR_SECRET")),
+        Path(a.dotacion), a.segundos,
+        abrir=date.fromisoformat(a.abrir) if a.abrir else None,
+        generar=date.fromisoformat(a.generar) if a.generar else None)
+    print("\n".join(hechas) or "nada que hacer")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="horarios")
     sub = p.add_subparsers(dest="orden", required=True)
@@ -70,6 +105,20 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--lunes", required=True)
     v.add_argument("--datos", required=True)
     v.set_defaults(func=_validar)
+    for nombre, ayuda, func in (("sembrar", "copia los JSON de datos/ a la base de Fichajes", _sembrar),
+                                ("ciclo", "abre plazos, cierra, genera y avisa (cada hora)", _ciclo)):
+        o = sub.add_parser(nombre, help=ayuda)
+        o.add_argument("--centro", default="Corte de Manga")
+        o.add_argument("--sqlite", help="usar una base sqlite local en vez de Turso")
+        o.set_defaults(func=func)
+        if nombre == "sembrar":
+            o.add_argument("--datos", default=str(DOTACION.parent))
+        else:
+            o.add_argument("--abrir", help="abrir ya el plazo de la semana de este lunes")
+            o.add_argument("--generar", help="generar ya la semana de este lunes")
+            o.add_argument("--ahora", help="hora a usar (pruebas), AAAA-MM-DDTHH:MM")
+            o.add_argument("--segundos", type=float, default=180)
+            o.add_argument("--dotacion", default=str(DOTACION))
     a = p.parse_args(argv)
     return a.func(a)
 

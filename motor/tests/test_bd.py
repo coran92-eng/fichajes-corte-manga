@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import pytest
 
 from conftest import DATOS
-from esquema import EMPLEADOS, crear_esquema
+from esquema import bd_sembrada, crear_esquema
 from horarios.bd import BdSqlite, cargar_datos_bd, guardar_resultado_bd, sembrar, semana_iso
 from horarios.calendario import minimos_dia
 from horarios.carga import cargar_datos
@@ -17,13 +17,8 @@ CENTRO = "Corte de Manga"
 
 @pytest.fixture
 def bd(tmp_path):
-    b = BdSqlite(tmp_path / "fichajes.db")
-    crear_esquema(b)
-    for n in EMPLEADOS:
-        # Nombres como los escribe la app: con mayúscula y, a veces, un espacio de más.
-        b.ejecutar("INSERT INTO empleados (nombre, centro) VALUES (?, ?)", (n + (" " if n == "Maikel" else ""), CENTRO))
-    sembrar(bd=b, carpeta=DATOS, centro=CENTRO)
-    return b
+    # Nombres como los escribe la app: con mayúscula y, a veces, un espacio de más («Maikel »).
+    return bd_sembrada(tmp_path / "fichajes.db", CENTRO)
 
 
 def test_semana_iso():

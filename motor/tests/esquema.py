@@ -31,3 +31,15 @@ def crear_esquema(bd) -> None:
 
 
 EMPLEADOS = ["Albert", "Carlos", "Maikel", "Paola", "Victor", "Noelia", "Jecko", "Niko", "Cyrus"]
+
+
+def bd_sembrada(ruta, centro: str = "Corte de Manga"):
+    """Base sqlite con el esquema, los empleados como los tiene la app y la plantilla sembrada."""
+    from conftest import DATOS
+    from horarios.bd import BdSqlite, sembrar
+    b = BdSqlite(ruta)
+    crear_esquema(b)
+    for n in EMPLEADOS:
+        b.ejecutar("INSERT INTO empleados (nombre, centro) VALUES (?, ?)", (n + (" " if n == "Maikel" else ""), centro))
+    sembrar(bd=b, carpeta=DATOS, centro=centro)
+    return b
