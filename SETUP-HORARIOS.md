@@ -13,7 +13,7 @@ Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 ## Por qué no hacen falta secretos
 - **Base de datos:** el motor no tiene la llave de Turso. Habla con la app (`/api/horarios?modulo=motor`) con el token que GitHub da a cada ejecución; la app comprueba la firma de GitHub y solo acepta este workflow en `main` de este repositorio, y solo le deja tocar las tablas de horarios (`api/_horarios-motor.js`).
 - **Avisos del móvil:** las llaves las crea la app la primera vez y las guarda en la base.
-- **Plantilla** (nombres, horas, vacaciones, bajas): va **cifrada** en `motor/datos/plantilla.cifrada.json` con la llave pública de la app; solo la app puede descifrarla. Se carga sola en la base la primera vez.
+- **Plantilla** (nombres, horas, vacaciones, bajas): va **cifrada** con la llave pública de la app (en `motor/datos/plantilla.cifrada.json` o en la rama `datos-horarios`); solo la app puede descifrarla. Se carga sola en la base la primera vez.
 
 ## Lo que se puede hacer (opcional)
 - **Repositorio privado** (recomendado): Settings → General → abajo del todo → Change repository visibility → Make private. No cambia nada del funcionamiento.

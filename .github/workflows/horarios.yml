@@ -52,6 +52,17 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: motor/pyproject.toml
+      - name: Plantilla cifrada
+        # La plantilla va cifrada con la llave de la app. Si no está en main, se busca en la rama
+        # `datos-horarios` (así se puede actualizar sin tocar el código de la app).
+        run: |
+          if [ ! -f motor/datos/plantilla.cifrada.json ]; then
+            if git fetch --depth=1 origin datos-horarios 2>/dev/null; then
+              git show FETCH_HEAD:plantilla.cifrada.json > motor/datos/plantilla.cifrada.json && echo "Plantilla cifrada de la rama datos-horarios"
+            else
+              echo "Sin plantilla cifrada"
+            fi
+          fi
       - name: Instalar el motor
         run: pip install -e motor
       - name: Ejecutar
