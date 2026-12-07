@@ -1,0 +1,106 @@
+/**
+ * Tablas del creador de horarios automático (ver docs/superpowers/specs/
+ * 2026-12-07-app-horarios-en-fichajes-design.md).
+ *
+ * El motor (Python, en GitHub Actions) lee este mismo archivo para crear las
+ * tablas en sus pruebas: por eso cada sentencia va entre comillas invertidas
+ * y sin interpolar nada. Si cambias una columna aquí, cambia para los dos.
+ */
+
+export const ESQUEMA_HORARIOS = [
+  `CREATE TABLE IF NOT EXISTS horario_fichas (
+    empleado TEXT PRIMARY KEY,
+    centro TEXT NOT NULL DEFAULT '',
+    areas TEXT NOT NULL DEFAULT 'sala',
+    horas_contrato REAL NOT NULL DEFAULT 0,
+    horas_max REAL,
+    produccion INTEGER NOT NULL DEFAULT 0,
+    puede_abrir INTEGER NOT NULL DEFAULT 1,
+    puede_cerrar INTEGER NOT NULL DEFAULT 1,
+    turno_fijo TEXT NOT NULL DEFAULT '',
+    preferencia TEXT NOT NULL DEFAULT '',
+    alta TEXT NOT NULL DEFAULT '2000-01-01',
+    baja TEXT NOT NULL DEFAULT '',
+    activo INTEGER NOT NULL DEFAULT 1,
+    actualizado_en INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_preferencias (
+    empleado TEXT NOT NULL,
+    dia INTEGER NOT NULL,
+    valor TEXT NOT NULL DEFAULT 'igual',
+    PRIMARY KEY (empleado, dia)
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_festivos (
+    fecha TEXT PRIMARY KEY,
+    nombre TEXT NOT NULL DEFAULT '',
+    modo TEXT NOT NULL DEFAULT 'fuerte'
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_especiales (
+    fecha TEXT PRIMARY KEY,
+    plantilla TEXT NOT NULL DEFAULT '',
+    refuerzos TEXT NOT NULL DEFAULT '[]',
+    notas TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_ausencias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    empleado TEXT NOT NULL,
+    desde TEXT NOT NULL,
+    hasta TEXT NOT NULL,
+    tipo TEXT NOT NULL DEFAULT 'vacaciones'
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_semanas (
+    centro TEXT NOT NULL,
+    lunes TEXT NOT NULL,
+    abre_en INTEGER NOT NULL,
+    cierra_en INTEGER NOT NULL,
+    estado TEXT NOT NULL DEFAULT 'programada',
+    resumen TEXT NOT NULL DEFAULT '{}',
+    actualizado_en INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (centro, lunes)
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_plazas (
+    centro TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    area TEXT NOT NULL,
+    plazas INTEGER NOT NULL,
+    PRIMARY KEY (centro, fecha, area)
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_peticiones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    centro TEXT NOT NULL,
+    lunes TEXT NOT NULL,
+    empleado TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    area TEXT NOT NULL DEFAULT '',
+    creado_en INTEGER NOT NULL,
+    UNIQUE (empleado, fecha)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_horario_peticiones_dia ON horario_peticiones (centro, fecha, tipo, area)`,
+  `CREATE TABLE IF NOT EXISTS horario_huecos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    centro TEXT NOT NULL,
+    lunes TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    area TEXT NOT NULL,
+    inicio TEXT NOT NULL,
+    fin TEXT NOT NULL,
+    quien TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_suscripciones (
+    endpoint TEXT PRIMARY KEY,
+    empleado TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    creado_en INTEGER NOT NULL
+  )`,
+];
+
+let listo = false;
+
+/** Crea las tablas si faltan. Una vez por instancia, salvo `forzar` (pruebas). */
+export async function prepararEsquemaHorarios(db, { forzar = false } = {}) {
+  if (listo && !forzar) return;
+  await db.batch(ESQUEMA_HORARIOS, 'write');
+  listo = true;
+}
