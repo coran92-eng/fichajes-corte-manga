@@ -43,6 +43,9 @@ class Trabajador:
     alta: date
     baja: date | None
     local: str
+    # Lo que le va mejor cada día de la semana (1 = lunes … 7 = domingo): 'manana', 'tarde' o 'librar'.
+    # Deseo, no garantía (Coran, 7 dic 2026).
+    preferencias_dia: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)

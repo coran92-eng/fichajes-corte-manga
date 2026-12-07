@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .carga import cargar_cuadrante, cargar_datos, guardar_cuadrante
 from .generador import generar
+from .informe import informe_jornadas
 from .modelo import franja_a_hora
 from .salidas import DIAS, exportar_excel, exportar_png
 from .validador import validar
@@ -32,11 +33,18 @@ def _generar(a) -> int:
     huecos = [f"{DIAS[h.fecha.weekday()]} {h.fecha:%d/%m}\t{h.area}\t"
               f"{franja_a_hora(h.inicio):%H:%M}-{franja_a_hora(h.fin):%H:%M}" for h in r.cuadrante.huecos]
     (destino / "huecos.txt").write_text("\n".join(huecos) + "\n", encoding="utf-8")
-    sobran = [f"{w}\t{h:g} h" for w, h in r.horas_sobrantes.items()]
-    (destino / "horas_sobrantes.txt").write_text("\n".join(sobran) + "\n", encoding="utf-8")
+    inf = informe_jornadas(r.cuadrante, datos)
+    sobran = [f"{w}\t{h:g} h" for w, h in inf["horas_sobrantes"].items()]
+    faltan = [f"{a}\t{h:g} h" for a, h in inf["horas_que_faltan"].items()]
+    podrian = [f"{p['empleado']}\t{p['area']}\thasta {p['horas_hasta_40']:g} h más" for p in inf["podrian_hacerlas"]]
+    (destino / "informe_horas.txt").write_text(
+        "Horas que sobran (contrato sin usar)\n" + ("\n".join(sobran) or "ninguna") +
+        "\n\nHoras que faltan (van a extras)\n" + ("\n".join(faltan) or "ninguna") +
+        "\n\nPodrían hacerlas en lugar de extras\n" + ("\n".join(podrian) or "nadie") + "\n", encoding="utf-8")
     print(f"{r.estado} en {r.segundos:.1f} s · {len(r.cuadrante.turnos)} turnos · "
           f"{len(huecos)} huecos para extras · {len(incidencias)} incidencias · "
-          f"horas sobrantes: {', '.join(sobran) or 'ninguna'} → {destino}")
+          f"horas sobrantes: {', '.join(sobran) or 'ninguna'} · "
+          f"faltan: {', '.join(faltan) or 'nada'} → {destino}")
     return 0
 
 

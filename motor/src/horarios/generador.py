@@ -279,14 +279,17 @@ class Modelo:
 
     # --- reglas de la casa ----------------------------------------------------------------
     def _peticiones_libre(self) -> None:
-        """Día libre reservado: no trabaja ese día y libra también el anterior o el siguiente."""
+        """Día libre reservado: no trabaja ese día y libra también el anterior o el siguiente.
+
+        Muy caro de incumplir, pero no imposible: el horario se hace siempre (Coran, 7 dic 2026).
+        """
         m = self.m
         activos = {w.id for w in self.trabajadores}
         for p in self.datos.peticiones:
             if p.tipo != "libre" or p.trabajador_id not in activos:
                 continue
             d = (p.fecha - self.datos.lunes).days
-            m.Add(self.dia[p.trabajador_id, d] == 0)
+            self.terminos.append((pesos.PESO_PETICION_LIBRE, self.dia[p.trabajador_id, d]))
             vecinos = []
             for v in (d - 1, d + 1):
                 if 0 <= v < 7:
@@ -294,7 +297,9 @@ class Modelo:
                     m.Add(self.dia[p.trabajador_id, v] == 0).OnlyEnforceIf(b)
                     vecinos.append(b)
             if vecinos:
-                m.AddBoolOr(vecinos)
+                falla = m.NewBoolVar(f"libre_sin_pegar_{p.trabajador_id}_{d}")
+                m.AddBoolOr(vecinos + [falla])
+                self.terminos.append((pesos.PESO_PETICION_LIBRE, falla))
 
     def _apertura_cierre(self) -> None:
         """Alguien con permiso abre (franja de apertura) y cierra (cierre − 1); si no, holgura cara."""
@@ -359,6 +364,15 @@ class Modelo:
                         self.m.Add(b == self.jornadas[w.id, d].trabaja)
                 if w.preferencia:
                     self._penaliza_dias(pesos.PESO_PREFERENCIA_FIJA, w.id, d, w.preferencia)
+            for dia, valor in w.preferencias_dia:
+                d = dia - 1
+                if not 0 <= d < 7:
+                    continue
+                if valor == "librar":
+                    self.terminos.append((pesos.PESO_PREFERENCIA_HABITUAL, self.dia[w.id, d]))
+                elif valor in ("manana", "tarde"):
+                    tipo = "mañana" if valor == "manana" else "tarde"
+                    self._penaliza_dias(pesos.PESO_PREFERENCIA_HABITUAL, w.id, d, tipo)
             if w.horas_max is not None:
                 total = self._total_franjas(w.id)
                 extra = self.m.NewIntVar(0, 2 * 40, f"extra_{w.id}")

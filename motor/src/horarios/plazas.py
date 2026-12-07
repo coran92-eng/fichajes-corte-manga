@@ -26,13 +26,18 @@ def plazas_libranza(datos: DatosSemana) -> dict[date, dict[Area, int]]:
     return plazas
 
 
-def _franjas_hueco(datos: DatosSemana, limite_segundos: float) -> int:
+def _franjas_hueco(datos: DatosSemana, limite_segundos: float):
     r = generar(datos, limite_segundos)
-    return sum(h.fin - h.inicio for h in r.cuadrante.huecos)
+    return sum(h.fin - h.inicio for h in r.cuadrante.huecos), r.cuadrante
 
 
 def reserva_viable(datos: DatosSemana, nueva: Peticion, limite_segundos: float = 10) -> bool:
-    """La reserva cabe si no crea más huecos para extras que los que ya habría sin ella."""
-    sin = _franjas_hueco(datos, limite_segundos)
-    con = _franjas_hueco(replace(datos, peticiones=datos.peticiones + (nueva,)), limite_segundos)
-    return con <= sin
+    """La reserva cabe si se puede cumplir sin crear más huecos para extras que los que ya habría.
+
+    El día libre reservado es blando en el generador (el horario se hace siempre), así que además
+    de contar huecos se mira que de verdad lo libre.
+    """
+    sin, _ = _franjas_hueco(datos, limite_segundos)
+    con, c = _franjas_hueco(replace(datos, peticiones=datos.peticiones + (nueva,)), limite_segundos)
+    cumplida = not any(t.trabajador_id == nueva.trabajador_id and t.fecha == nueva.fecha for t in c.turnos)
+    return cumplida and con <= sin

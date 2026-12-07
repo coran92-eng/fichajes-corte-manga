@@ -123,3 +123,13 @@ def test_turso_por_http_manda_y_lee_bien():
     args = enviado["cuerpo"]["requests"][0]["stmt"]["args"]
     assert args == [{"type": "text", "value": "x"}, {"type": "integer", "value": "3"}, {"type": "null"}]
     assert filas == [{"nombre": "Paola", "horas": 30, "baja": None, "h": 7.5}]
+
+
+def test_preferencias_habituales_y_informe_en_el_resumen(bd):
+    bd.ejecutar("INSERT INTO horario_preferencias (empleado, dia, valor) VALUES ('Paola', 1, 'tarde'),"
+                " ('Paola', 2, 'librar'), ('Paola', 3, 'igual')")
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    paola = next(t for t in datos.trabajadores if t.id == "Paola")
+    assert dict(paola.preferencias_dia) == {1: "tarde", 2: "librar"}
+    resumen = guardar_resultado_bd(bd, CENTRO, LUNES, generar(datos, limite_segundos=10), datos)
+    assert {"horas_que_faltan", "podrian_hacerlas", "horas_sobrantes"} <= set(resumen)

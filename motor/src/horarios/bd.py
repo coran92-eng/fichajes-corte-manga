@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Protocol, Sequence
 
 from .carga import dotacion_de_json
+from .informe import informe_jornadas
 from .modelo import (
     N_FRANJAS, Ausencia, Cuadrante, DatosSemana, DiaEspecial, Historial, Hueco, Peticion, Refuerzo,
     Trabajador, Turno, franja_a_hora,
@@ -187,7 +188,7 @@ def sembrar(bd: Bd, carpeta: Path, centro: str) -> list[str]:
 
 
 # --- leer una semana ------------------------------------------------------------------------
-def _trabajador(f: dict, centro: str) -> Trabajador:
+def _trabajador(f: dict, centro: str, preferencias: tuple = ()) -> Trabajador:
     tp = None
     if f.get("turno_fijo"):
         a, b = f["turno_fijo"].split("-")
@@ -201,6 +202,7 @@ def _trabajador(f: dict, centro: str) -> Trabajador:
         produccion=bool(f["produccion"]), puede_abrir=bool(f["puede_abrir"]), puede_cerrar=bool(f["puede_cerrar"]),
         preferencia=pref, turno_preferido=tp,
         alta=_fecha(f.get("alta")) or date(2000, 1, 1), baja=_fecha(f.get("baja")), local=centro,
+        preferencias_dia=preferencias,
     )
 
 
@@ -250,7 +252,11 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
     domingo = lunes + timedelta(6)
     fichas = bd.ejecutar("SELECT * FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))",
                          (centro,))
-    trabajadores = tuple(_trabajador(f, centro) for f in fichas)
+    prefs: dict[str, list] = {}
+    for p in bd.ejecutar("SELECT empleado, dia, valor FROM horario_preferencias ORDER BY dia"):
+        if p["valor"] in ("manana", "tarde", "librar"):
+            prefs.setdefault(_norm(p["empleado"]), []).append((int(p["dia"]), p["valor"]))
+    trabajadores = tuple(_trabajador(f, centro, tuple(prefs.get(_norm(f["empleado"]), ()))) for f in fichas)
     ids = {_norm(t.id): t.id for t in trabajadores}
     festivos = frozenset(date.fromisoformat(f["fecha"]) for f in bd.ejecutar("SELECT fecha, modo FROM horario_festivos")
                          if (f["modo"] or "fuerte") != "normal")
@@ -286,14 +292,9 @@ def _fila_de_turno(t: Turno) -> tuple[str, str, str, str, str]:
 
 
 def resumen_resultado(resultado, datos: DatosSemana, conflictos: list[str]) -> dict:
-    horas: dict[str, float] = {}
-    for t in resultado.cuadrante.turnos:
-        horas[t.trabajador_id] = horas.get(t.trabajador_id, 0) + t.horas
-    return {
+    return informe_jornadas(resultado.cuadrante, datos) | {
         "estado_solver": resultado.estado,
         "segundos": round(resultado.segundos, 1),
-        "horas": horas,
-        "horas_sobrantes": dict(getattr(resultado, "horas_sobrantes", {}) or {}),
         "incidencias": [{"codigo": i.codigo, "empleado": i.trabajador_id,
                          "fecha": i.fecha.isoformat() if i.fecha else None, "detalle": i.detalle}
                         for i in (resultado.incidencias or validar(resultado.cuadrante, datos))],
