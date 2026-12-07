@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fichaje-v28';
+const CACHE_NAME = 'fichaje-v29';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -77,5 +77,32 @@ self.addEventListener('fetch', event => {
           });
         });
       })
+  );
+});
+
+// Avisos del horario (plazo abierto, horario publicado…) — ver api/_push.js.
+self.addEventListener('push', event => {
+  let datos = {};
+  try { datos = event.data ? event.data.json() : {}; } catch { datos = { titulo: event.data && event.data.text() }; }
+  const titulo = datos.titulo || 'Corte de Manga';
+  event.waitUntil(self.registration.showNotification(titulo, {
+    body: datos.cuerpo || '',
+    icon: '/icono-192.png',
+    badge: '/icono-192.png',
+    data: { url: datos.url || '/' },
+  }));
+});
+
+// Al tocar el aviso: abre la app en la pantalla que toca (o la trae al frente si ya está abierta).
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(ventanas => {
+      for (const v of ventanas) {
+        if ('focus' in v) { v.navigate(url); return v.focus(); }
+      }
+      return self.clients.openWindow(url);
+    })
   );
 });
