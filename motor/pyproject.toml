@@ -7,7 +7,7 @@ name = "horarios"
 version = "0.1.0"
 description = "Motor del generador de horarios de Corte de Manga"
 requires-python = ">=3.11"
-dependencies = ["ortools>=9.10,<10", "Pillow", "openpyxl"]
+dependencies = ["ortools>=9.10,<10", "Pillow", "openpyxl", "cryptography>=41"]
 
 [project.optional-dependencies]
 dev = ["pytest"]

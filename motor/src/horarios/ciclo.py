@@ -110,6 +110,14 @@ def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict]
             hechas.append(f"generado {generar}")
         return hechas
 
+    # Lo que se pidió desde la app («Abrir plazo ya», «Generar ahora») sin llave de GitHub.
+    for sol in bd.ejecutar("SELECT * FROM horario_solicitudes WHERE centro = ? ORDER BY creado_en", (centro,)):
+        lunes = date.fromisoformat(sol["lunes"])
+        bd.ejecutar("DELETE FROM horario_solicitudes WHERE centro = ? AND lunes = ? AND accion = ?",
+                    (centro, sol["lunes"], sol["accion"]))
+        hechas += ejecutar_ciclo(bd, centro, ahora, avisar, dotacion_json, limite_segundos,
+                                 **{("abrir" if sol["accion"] == "abrir" else "generar"): lunes})
+
     filas = bd.ejecutar("SELECT * FROM horario_semanas WHERE centro = ? ORDER BY lunes", (centro,))
     for f in filas:
         lunes = date.fromisoformat(f["lunes"])
@@ -128,15 +136,19 @@ def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict]
     return hechas
 
 
-def avisador_http(app_url: str | None, clave: str | None) -> Callable[[dict], None]:
-    """Manda cada aviso a la app (`/api/horarios?modulo=avisos`); sin APP_URL solo lo escribe."""
+def avisador_http(app_url: str | None, clave: str | None, token=None) -> Callable[[dict], None]:
+    """Manda cada aviso a la app (`/api/horarios?modulo=avisos`), con el token de GitHub o la clave
+    MOTOR_SECRET; sin APP_URL solo lo escribe."""
     def avisar(aviso: dict) -> None:
         print("aviso:", json.dumps(aviso, ensure_ascii=False)[:500])
         if not app_url:
             return
+        cab = {"Content-Type": "application/json", "x-motor-clave": clave or ""}
+        if token is not None:
+            cab["Authorization"] = f"Bearer {token()}"
         req = urllib.request.Request(
             app_url.rstrip("/") + "/api/horarios?modulo=avisos", data=json.dumps(aviso).encode(), method="POST",
-            headers={"Content-Type": "application/json", "x-motor-clave": clave or ""})
+            headers=cab)
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 r.read()

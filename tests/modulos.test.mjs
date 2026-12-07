@@ -119,11 +119,17 @@ test('gestión solo para encargado o gerencia; la ficha, solo gerencia', async (
   assert.deepEqual([f.rows[0].horas_contrato, f.rows[0].puede_abrir], [30, 0]);
 });
 
-test('generar sin GitHub configurado avisa claro', async () => {
+test('con llave de GitHub, generar lanza el motor al momento', async () => {
   const adm = { 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') };
-  const res = await llamar(peticion({ method: 'POST', query: { modulo: 'gestion', accion: 'generar', lunes: '2027-01-11', centro: CENTRO }, headers: adm }));
-  assert.equal(res.statusCode, 503);
-  assert.match(res.body.error, /GITHUB_DISPATCH_TOKEN/);
+  process.env.GITHUB_DISPATCH_TOKEN = 'tk';
+  const llamadas = [];
+  const fetch = async (url, op) => { llamadas.push([url, JSON.parse(op.body)]); return { status: 204 }; };
+  const res = respuesta();
+  await atenderModulo(db, peticion({ method: 'POST', query: { modulo: 'gestion', accion: 'generar', lunes: '2027-01-11', centro: CENTRO }, headers: adm }), res, { ...deps, fetch });
+  delete process.env.GITHUB_DISPATCH_TOKEN;
+  assert.equal(res.statusCode, 202);
+  assert.match(llamadas[0][0], /actions\/workflows\/horarios\.yml\/dispatches$/);
+  assert.deepEqual(llamadas[0][1].inputs, { accion: 'generar', lunes: '2027-01-11', centro: CENTRO });
 });
 
 test('al validar la semana: aviso a cada uno y la semana queda publicada', async () => {

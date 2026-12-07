@@ -13,6 +13,7 @@ import json
 import math
 import sqlite3
 import time as _time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -107,6 +108,55 @@ class BdTurso:
             self._pipeline([("BEGIN", ())] + list(sentencias) + [("COMMIT", ())])
 
 
+class BdApp:
+    """La base de datos a través de la app (`/api/horarios?modulo=motor`), con el token OIDC de GitHub
+    Actions: así el motor no necesita la llave de la base. La app solo deja tocar tablas de horarios."""
+
+    def __init__(self, app_url: str, token, abrir=urllib.request.urlopen) -> None:
+        self.url = app_url.rstrip("/") + "/api/horarios?modulo=motor"
+        self._token = token
+        self._abrir = abrir
+
+    def _post(self, cuerpo: dict) -> dict:
+        req = urllib.request.Request(self.url, data=json.dumps(cuerpo).encode(), method="POST", headers={
+            "Authorization": f"Bearer {self._token()}", "Content-Type": "application/json"})
+        try:
+            with self._abrir(req, timeout=60) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"La app ha dicho {e.code}: {e.read()[:300]!r}") from e
+
+    @staticmethod
+    def _sentencia(sql: str, args: Sequence) -> dict:
+        return {"sql": sql, "args": list(args)}
+
+    def ejecutar(self, sql: str, args: Sequence = ()) -> list[dict]:
+        return self._post({"op": "sql", "sentencias": [self._sentencia(sql, args)]})["filas"]
+
+    def lote(self, sentencias: list[tuple[str, Sequence]]) -> None:
+        if sentencias:
+            self._post({"op": "sql", "lote": True, "sentencias": [self._sentencia(s, a) for s, a in sentencias]})
+
+    def descifrar(self, sobre: dict) -> str:
+        return self._post({"op": "descifrar", "sobre": sobre})["texto"]
+
+
+def token_oidc(audiencia: str = "fichajes-horarios"):
+    """Token de GitHub Actions para la app (vale unos minutos; se pide de nuevo cada 4)."""
+    import os
+    cache = {"valor": None, "hasta": 0.0}
+
+    def obtener() -> str:
+        if cache["valor"] and _time.time() < cache["hasta"]:
+            return cache["valor"]
+        url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + audiencia
+        req = urllib.request.Request(url, headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            cache["valor"], cache["hasta"] = json.loads(r.read())["value"], _time.time() + 240
+        return cache["valor"]
+    return obtener
+
+
 # --- utilidades -----------------------------------------------------------------------------
 def semana_iso(lunes: date) -> str:
     a, s, _ = lunes.isocalendar()
@@ -185,6 +235,31 @@ def sembrar(bd: Bd, carpeta: Path, centro: str) -> list[str]:
                             a.get("hasta") or "", a["tipo"])))
     bd.lote(sentencias)
     return faltan
+
+
+def asegurar_plantilla(bd: Bd, carpeta: Path, centro: str, descifrador=None) -> str:
+    """La primera vez (sin fichas en la base) siembra la plantilla: de `plantilla.json` si está, o de
+    `plantilla.cifrada.json` descifrada por la app. Devuelve 'ya estaba', 'sembrada' o 'sin datos'."""
+    import shutil
+    import tempfile
+    if bd.ejecutar("SELECT COUNT(*) AS n FROM horario_fichas")[0]["n"]:
+        return "ya estaba"
+    carpeta = Path(carpeta)
+    if (carpeta / "plantilla.json").exists():
+        sembrar(bd, carpeta, centro)
+        return "sembrada"
+    cifrada = carpeta / "plantilla.cifrada.json"
+    if not cifrada.exists() or descifrador is None:
+        return "sin datos"
+    datos = json.loads(descifrador(json.loads(cifrada.read_text(encoding="utf-8"))))
+    with tempfile.TemporaryDirectory() as tmp:
+        for n in ("festivos.json", "especiales.json"):
+            if (carpeta / n).exists():
+                shutil.copy(carpeta / n, Path(tmp) / n)
+        (Path(tmp) / "plantilla.json").write_text(json.dumps(datos["plantilla"], ensure_ascii=False), encoding="utf-8")
+        (Path(tmp) / "ausencias.json").write_text(json.dumps(datos.get("ausencias", []), ensure_ascii=False), encoding="utf-8")
+        sembrar(bd, Path(tmp), centro)
+    return "sembrada"
 
 
 # --- leer una semana ------------------------------------------------------------------------
@@ -353,5 +428,5 @@ def cuadrante_de_bd(bd: Bd, centro: str, lunes: date) -> Cuadrante:
     return Cuadrante(lunes, tuple(_turnos_de_filas(filas, ids)), huecos)
 
 
-__all__ = ["Bd", "BdSqlite", "BdTurso", "semana_iso", "sembrar", "cargar_datos_bd", "guardar_resultado_bd",
+__all__ = ["Bd", "BdSqlite", "BdTurso", "BdApp", "token_oidc", "asegurar_plantilla", "semana_iso", "sembrar", "cargar_datos_bd", "guardar_resultado_bd",
            "cuadrante_de_bd", "resumen_resultado"]

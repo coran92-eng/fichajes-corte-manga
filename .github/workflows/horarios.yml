@@ -1,7 +1,9 @@
 name: Horarios automáticos
 
 # Cada hora: abre los plazos que tocan, cierra los vencidos, genera y avisa (motor/src/horarios/ciclo.py).
-# A demanda, desde la app (Horarios automáticos → Generar / Abrir plazo) o a mano desde GitHub.
+# Lo que se pide desde la app («Abrir plazo ya», «Generar ahora») se hace en la siguiente pasada.
+# Sin secretos: el motor habla con la app con el token OIDC de GitHub (api/_horarios-motor.js), y la
+# app solo acepta este workflow en la rama main de este repositorio.
 on:
   schedule:
     - cron: "7 * * * *"
@@ -28,55 +30,31 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   ciclo:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
+      # Opcionales: si están, el motor va directo a Turso; si no, a través de la app.
       TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
       TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-      APP_URL: ${{ secrets.APP_URL }}
       MOTOR_SECRET: ${{ secrets.MOTOR_SECRET }}
+      APP_URL: ${{ vars.APP_URL || 'https://fichaje-corte-manga.vercel.app' }}
       ACCION: ${{ inputs.accion || 'ciclo' }}
       LUNES: ${{ inputs.lunes }}
       CENTRO: ${{ inputs.centro || 'Corte de Manga' }}
     steps:
-      - name: ¿Está configurado?
-        id: config
-        run: |
-          if [ -z "$TURSO_DATABASE_URL" ] || [ -z "$TURSO_AUTH_TOKEN" ]; then
-            echo "Faltan los secretos de Turso (ver SETUP-HORARIOS.md). No se hace nada."
-            echo "listo=no" >> "$GITHUB_OUTPUT"
-          else
-            echo "listo=si" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@v4
-        if: steps.config.outputs.listo == 'si'
       - uses: actions/setup-python@v5
-        if: steps.config.outputs.listo == 'si'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: motor/pyproject.toml
       - name: Instalar el motor
-        if: steps.config.outputs.listo == 'si'
         run: pip install -e motor
-      - name: Datos de la plantilla (solo para sembrar)
-        # La plantilla real no está en el repositorio (datos personales): va en dos secretos.
-        if: steps.config.outputs.listo == 'si' && env.ACCION == 'sembrar'
-        env:
-          PLANTILLA_JSON: ${{ secrets.PLANTILLA_JSON }}
-          AUSENCIAS_JSON: ${{ secrets.AUSENCIAS_JSON }}
-        run: |
-          if [ -z "$PLANTILLA_JSON" ]; then
-            echo "Falta el secreto PLANTILLA_JSON (ver SETUP-HORARIOS.md, paso 5)."; exit 1
-          fi
-          printf '%s' "$PLANTILLA_JSON" > motor/datos/plantilla.json
-          printf '%s' "${AUSENCIAS_JSON:-[]}" > motor/datos/ausencias.json
-          python -c "import json; json.load(open('motor/datos/plantilla.json')); json.load(open('motor/datos/ausencias.json')); print('JSON correcto')"
       - name: Ejecutar
-        if: steps.config.outputs.listo == 'si'
         run: |
           set -euo pipefail
           case "$ACCION" in

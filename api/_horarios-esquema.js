@@ -87,6 +87,17 @@ export const ESQUEMA_HORARIOS = [
     fin TEXT NOT NULL,
     quien TEXT NOT NULL DEFAULT ''
   )`,
+  `CREATE TABLE IF NOT EXISTS horario_config (
+    clave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_solicitudes (
+    centro TEXT NOT NULL,
+    lunes TEXT NOT NULL,
+    accion TEXT NOT NULL,
+    creado_en INTEGER NOT NULL,
+    PRIMARY KEY (centro, lunes, accion)
+  )`,
   `CREATE TABLE IF NOT EXISTS push_suscripciones (
     endpoint TEXT PRIMARY KEY,
     empleado TEXT NOT NULL,
@@ -97,6 +108,18 @@ export const ESQUEMA_HORARIOS = [
 ];
 
 let listo = false;
+
+/**
+ * Un valor de configuración guardado en la base (llaves que la app se crea sola). Si no existe, se
+ * crea con `crear()`; si dos instancias lo crean a la vez, gana el primero y las dos devuelven ese.
+ */
+export async function obtenerConfig(db, clave, crear) {
+  const leer = async () => (await db.execute({ sql: 'SELECT valor FROM horario_config WHERE clave = ?', args: [clave] })).rows[0]?.valor;
+  const hay = await leer();
+  if (hay !== undefined) return hay;
+  await db.execute({ sql: 'INSERT OR IGNORE INTO horario_config (clave, valor) VALUES (?, ?)', args: [clave, crear()] });
+  return leer();
+}
 
 /** Crea las tablas si faltan. Una vez por instancia, salvo `forzar` (pruebas). */
 export async function prepararEsquemaHorarios(db, { forzar = false } = {}) {

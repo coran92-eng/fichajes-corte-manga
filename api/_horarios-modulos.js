@@ -12,7 +12,8 @@
 import { validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado } from './_tareas-lib.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
 import { areaDePlaza, comprobarPeticion, sumarDiasIso } from './_horarios-reglas.js';
-import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, clavePublicaPush } from './_push.js';
+import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, llavesVapid } from './_push.js';
+import { atenderMotor, esDelMotor, llaveDeLaApp } from './_horarios-motor.js';
 import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
 import { avisarTelegram as avisarTelegramReal, conEnlacePanel, escTelegram } from './_telegram.js';
 
@@ -26,6 +27,7 @@ function dependencias(deps = {}) {
     avisarTelegram: deps.avisarTelegram || avisarTelegramReal,
     fetch: deps.fetch || globalThis.fetch,
     ahora: deps.ahora || Date.now,
+    obtenerClaves: deps.obtenerClaves,
   };
 }
 
@@ -75,7 +77,7 @@ async function verMisDias(db, emp, ficha, d) {
   for (const p of (await db.execute({
     sql: 'SELECT dia, valor FROM horario_preferencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [emp.nombre],
   })).rows) prefs[p.dia] = p.valor;
-  const base = { empleado: emp.nombre, tieneFicha: !!ficha, preferencias: prefs, clavePush: clavePublicaPush() };
+  const base = { empleado: emp.nombre, tieneFicha: !!ficha, preferencias: prefs, clavePush: (await llavesVapid(db)).publica };
   if (!semana) {
     const prox = await db.execute({
       sql: `SELECT lunes, abre_en FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))
@@ -289,11 +291,19 @@ async function cambiarGestion(db, req, esAdmin) {
   return [400, { error: 'Cambio no reconocido' }];
 }
 
-async function lanzarMotor(q, d) {
+async function lanzarMotor(db, q, d) {
   const token = process.env.GITHUB_DISPATCH_TOKEN;
   const repo = process.env.GITHUB_REPO || 'coran92-eng/fichajes-corte-manga';
-  if (!token) return [503, { error: 'Falta configurar GITHUB_DISPATCH_TOKEN en Vercel (ver SETUP-HORARIOS.md).' }];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
+  if (!token) {
+    // Sin llave de GitHub: se apunta y lo hace la siguiente pasada del motor (cada hora, a y 7).
+    await db.execute({
+      sql: 'INSERT OR REPLACE INTO horario_solicitudes (centro, lunes, accion, creado_en) VALUES (?, ?, ?, ?)',
+      args: [q.centro || 'Corte de Manga', q.lunes, q.accion, d.ahora()],
+    });
+    const que = q.accion === 'generar' ? 'Se generará' : 'Se abrirá el plazo';
+    return [202, { ok: true, mensaje: `Apuntado. ${que} en la próxima pasada del motor (cada hora, a y 7). Te llegará un aviso.` }];
+  }
   const r = await d.fetch(`https://api.github.com/repos/${repo}/actions/workflows/horarios.yml/dispatches`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
@@ -378,9 +388,18 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return res.status(status).json(cuerpo);
   };
 
+  if (q.modulo === 'motor-clave') {
+    // Llave pública de la app: con ella se cifran los datos de la plantilla que van en el repositorio.
+    return responder([200, { clave_publica: (await llaveDeLaApp(db)).publica }]);
+  }
+
+  if (q.modulo === 'motor') {
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    return responder(await atenderMotor(db, req, { obtenerClaves: d.obtenerClaves }));
+  }
+
   if (q.modulo === 'avisos') {
-    const clave = process.env.MOTOR_SECRET;
-    if (!clave || req.headers?.['x-motor-clave'] !== clave) return responder([403, { error: 'No autorizado' }]);
+    if (!(await esDelMotor(req, { obtenerClaves: d.obtenerClaves }))) return responder([403, { error: 'No autorizado' }]);
     if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
     return responder(await atenderAviso(db, req.body || {}, d));
   }
@@ -391,7 +410,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (q.accion) {
       if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
       if (!['generar', 'abrir'].includes(q.accion)) return responder([400, { error: 'Acción desconocida' }]);
-      return responder(await lanzarMotor(q, d));
+      return responder(await lanzarMotor(db, q, d));
     }
     if (req.method === 'GET') return responder(await verGestion(db, q));
     return responder(await cambiarGestion(db, req, esAdmin));
@@ -402,7 +421,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!emp) return responder([401, { error: 'Entra con tu PIN para ver tus horarios.' }]);
     const ficha = await fichaDe(db, emp.nombre);
     if (q.modulo === 'push') {
-      if (req.method === 'GET') return responder([200, { clave: clavePublicaPush() }]);
+      if (req.method === 'GET') return responder([200, { clave: (await llavesVapid(db)).publica }]);
       if (req.method === 'POST') { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); return responder([200, { ok: true }]); }
       if (req.method === 'DELETE') { await borrarSuscripcion(db, String(req.body?.endpoint || q.endpoint || '')); return responder([200, { ok: true }]); }
     }

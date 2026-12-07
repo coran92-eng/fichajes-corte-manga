@@ -25,11 +25,3 @@ test('los avisos llegan a quien toca y las suscripciones caducadas se borran', a
   const todos = await enviarPush(db, 'todos', { titulo: 'Plazo abierto' }, { enviar });
   assert.equal(todos.enviados, 2);
 });
-
-test('sin llaves VAPID no se envía nada y no falla', async () => {
-  const db = baseDePrueba();
-  await prepararEsquemaHorarios(db, { forzar: true });
-  await guardarSuscripcion(db, 'Paola', sub(1));
-  const r = await enviarPush(db, 'todos', { titulo: 'x' });
-  assert.deepEqual(r, { enviados: 0, borrados: 0, sinConfigurar: true });
-});

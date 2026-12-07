@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { baseDePrueba } from './ayuda.mjs';
 import { prepararEsquemaHorarios, ESQUEMA_HORARIOS } from '../api/_horarios-esquema.js';
 
-const TABLAS = ['horario_fichas', 'horario_preferencias', 'horario_festivos', 'horario_especiales',
+const TABLAS = ['horario_fichas', 'horario_preferencias', 'horario_festivos', 'horario_especiales', 'horario_config', 'horario_solicitudes',
   'horario_ausencias', 'horario_semanas', 'horario_plazas', 'horario_peticiones', 'horario_huecos',
   'push_suscripciones'];
 
-test('el esquema de horarios se prepara dos veces sin fallar y crea sus 10 tablas', async () => {
+test('el esquema de horarios se prepara dos veces sin fallar y crea sus 12 tablas', async () => {
   const db = baseDePrueba();
   await prepararEsquemaHorarios(db, { forzar: true });
   await prepararEsquemaHorarios(db, { forzar: true });

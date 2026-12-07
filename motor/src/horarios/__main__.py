@@ -56,24 +56,65 @@ def _validar(a) -> int:
     return 1 if incidencias else 0
 
 
+APP_URL = "https://fichaje-corte-manga.vercel.app"
+
+
 def _bd(a):
+    """sqlite local (--sqlite), Turso directo (si están sus variables) o, en GitHub Actions, a través de
+    la app con el token OIDC (sin secretos)."""
     import os
-    from .bd import BdSqlite, BdTurso
+    from .bd import BdApp, BdSqlite, BdTurso, token_oidc
     if a.sqlite:
         return BdSqlite(a.sqlite)
     url, token = os.environ.get("TURSO_DATABASE_URL"), os.environ.get("TURSO_AUTH_TOKEN")
-    if not url or not token:
-        raise SystemExit("Faltan TURSO_DATABASE_URL y TURSO_AUTH_TOKEN (o --sqlite RUTA)")
-    return BdTurso(url, token)
+    if url and token:
+        return BdTurso(url, token)
+    if os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"):
+        return BdApp(os.environ.get("APP_URL") or APP_URL, token_oidc())
+    raise SystemExit("Sin base de datos: --sqlite RUTA, TURSO_DATABASE_URL + TURSO_AUTH_TOKEN, "
+                     "o GitHub Actions con permiso id-token")
 
 
 DOTACION = Path(__file__).resolve().parents[2] / "datos" / "dotacion.json"
 
 
 def _sembrar(a) -> int:
+    import json
+    import shutil
+    import tempfile
     from .bd import sembrar
-    faltan = sembrar(_bd(a), Path(a.datos), a.centro)
+    bd = _bd(a)
+    carpeta = Path(a.datos)
+    with tempfile.TemporaryDirectory() as tmp:
+        if not (carpeta / "plantilla.json").exists() and (carpeta / "plantilla.cifrada.json").exists():
+            datos = json.loads(bd.descifrar(json.loads((carpeta / "plantilla.cifrada.json").read_text(encoding="utf-8"))))
+            for n in ("festivos.json", "especiales.json"):
+                if (carpeta / n).exists():
+                    shutil.copy(carpeta / n, Path(tmp) / n)
+            (Path(tmp) / "plantilla.json").write_text(json.dumps(datos["plantilla"], ensure_ascii=False), encoding="utf-8")
+            (Path(tmp) / "ausencias.json").write_text(json.dumps(datos.get("ausencias", []), ensure_ascii=False), encoding="utf-8")
+            carpeta = Path(tmp)
+        faltan = sembrar(bd, carpeta, a.centro)
     print("Sembrado." + (f" No están en Fichajes (revisa el nombre): {', '.join(faltan)}" if faltan else ""))
+    return 0
+
+
+def _cifrar(a) -> int:
+    """Cifra plantilla.json y ausencias.json con la llave pública de la app (para el repositorio)."""
+    import json
+    import urllib.request
+    from .cifrado import cifrar
+    origen = a.clave_publica
+    if origen.startswith("http"):
+        with urllib.request.urlopen(origen, timeout=30) as r:
+            publica = json.loads(r.read())["clave_publica"]
+    else:
+        publica = Path(origen).read_text(encoding="utf-8")
+    carpeta = Path(a.datos)
+    texto = json.dumps({"plantilla": json.loads((carpeta / "plantilla.json").read_text(encoding="utf-8")),
+                        "ausencias": json.loads((carpeta / "ausencias.json").read_text(encoding="utf-8"))}, ensure_ascii=False)
+    Path(a.salida).write_text(json.dumps(cifrar(publica, texto), indent=1), encoding="utf-8")
+    print(f"Cifrado en {a.salida}")
     return 0
 
 
@@ -81,9 +122,18 @@ def _ciclo(a) -> int:
     import os
     from datetime import datetime
     from .ciclo import MADRID, avisador_http, ejecutar_ciclo
+    from .bd import BdApp, asegurar_plantilla
     ahora = datetime.fromisoformat(a.ahora).replace(tzinfo=MADRID) if a.ahora else datetime.now(MADRID)
+    bd = _bd(a)
+    plantilla = asegurar_plantilla(bd, Path(a.dotacion).parent, a.centro, descifrador=getattr(bd, "descifrar", None))
+    print("plantilla:", plantilla)
+    if plantilla == "sin datos":
+        print("Aún no hay plantilla en la base: no se hace nada.")
+        return 0
+    token = bd._token if isinstance(bd, BdApp) else None
+    app_url = os.environ.get("APP_URL") or (APP_URL if token else None)
     hechas = ejecutar_ciclo(
-        _bd(a), a.centro, ahora, avisador_http(os.environ.get("APP_URL"), os.environ.get("MOTOR_SECRET")),
+        bd, a.centro, ahora, avisador_http(app_url, os.environ.get("MOTOR_SECRET"), token),
         Path(a.dotacion), a.segundos,
         abrir=date.fromisoformat(a.abrir) if a.abrir else None,
         generar=date.fromisoformat(a.generar) if a.generar else None)
@@ -119,6 +169,12 @@ def main(argv: list[str] | None = None) -> int:
             o.add_argument("--ahora", help="hora a usar (pruebas), AAAA-MM-DDTHH:MM")
             o.add_argument("--segundos", type=float, default=180)
             o.add_argument("--dotacion", default=str(DOTACION))
+    c = sub.add_parser("cifrar", help="cifra la plantilla con la llave pública de la app (para el repositorio)")
+    c.add_argument("--clave-publica", default=APP_URL + "/api/horarios?modulo=motor-clave",
+                   help="URL de la app o archivo .pem")
+    c.add_argument("--datos", default=str(DOTACION.parent))
+    c.add_argument("--salida", default=str(DOTACION.parent / "plantilla.cifrada.json"))
+    c.set_defaults(func=_cifrar)
     a = p.parse_args(argv)
     return a.func(a)
 

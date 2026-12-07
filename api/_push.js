@@ -1,19 +1,21 @@
 /**
  * Avisos en el móvil (web push) para la app instalada.
  *
- * Hace falta en Vercel: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY y VAPID_SUBJECT (mailto: de gerencia).
- * Se generan una vez con:  npx web-push generate-vapid-keys
- * Sin ellas no se manda nada y todo sigue funcionando (igual que Telegram sin su token).
+ * Las llaves (VAPID) las crea la app la primera vez y las guarda en la base de datos; si en Vercel
+ * están VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY, se usan esas. No hay que configurar nada.
  * En iPhone solo llegan si la app está añadida a la pantalla de inicio (iOS 16.4 o posterior).
  */
 import webpush from 'web-push';
+import { obtenerConfig } from './_horarios-esquema.js';
 
-export function hayPushConfigurado() {
-  return !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
-}
-
-export function clavePublicaPush() {
-  return process.env.VAPID_PUBLIC_KEY || '';
+export async function llavesVapid(db) {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+    return { publica: process.env.VAPID_PUBLIC_KEY, privada: process.env.VAPID_PRIVATE_KEY };
+  }
+  return JSON.parse(await obtenerConfig(db, 'vapid', () => {
+    const k = webpush.generateVAPIDKeys();
+    return JSON.stringify({ publica: k.publicKey, privada: k.privateKey });
+  }));
 }
 
 export async function guardarSuscripcion(db, empleado, sub) {
@@ -30,10 +32,11 @@ export async function borrarSuscripcion(db, endpoint) {
   await db.execute({ sql: 'DELETE FROM push_suscripciones WHERE endpoint = ?', args: [endpoint] });
 }
 
-function envioReal(sub, carga) {
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:gerencia@cortedemanga.es',
-    process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
-  return webpush.sendNotification(sub, carga, { TTL: 60 * 60 * 24 });
+function envioReal(llaves) {
+  return (sub, carga) => webpush.sendNotification(sub, carga, {
+    TTL: 60 * 60 * 24,
+    vapidDetails: { subject: process.env.VAPID_SUBJECT || 'mailto:gerencia@cortedemanga.es', publicKey: llaves.publica, privateKey: llaves.privada },
+  });
 }
 
 /**
@@ -42,8 +45,7 @@ function envioReal(sub, carga) {
  * `enviar` se puede sustituir en pruebas.
  */
 export async function enviarPush(db, destinatarios, { titulo, cuerpo = '', url = '/' }, { enviar } = {}) {
-  if (!enviar && !hayPushConfigurado()) return { enviados: 0, borrados: 0, sinConfigurar: true };
-  const mandar = enviar || envioReal;
+  const mandar = enviar || envioReal(await llavesVapid(db));
   let filas;
   if (destinatarios === 'todos') {
     filas = (await db.execute('SELECT * FROM push_suscripciones')).rows;
