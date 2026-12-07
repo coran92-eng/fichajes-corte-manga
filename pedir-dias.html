@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#2563eb">
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="icono-180.png">
+    <title>Pedir días · Fichaje</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100dvh;
+            padding: 16px;
+            color: #1f2937;
+        }
+        .container { max-width: 560px; margin: 0 auto; display: grid; gap: 14px; }
+        .card { background: white; border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.25); padding: 18px; }
+        .header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+        .header h1 { font-size: 21px; }
+        .sub { color: #6b7280; font-size: 13px; margin-top: 4px; line-height: 1.4; }
+        h2 { font-size: 16px; margin-bottom: 4px; }
+        button { font: inherit; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
+        .btn-volver { background: #6b7280; color: white; padding: 8px 12px; font-size: 13px; }
+        .btn-principal { background: #2563eb; color: white; padding: 11px 16px; font-size: 14px; width: 100%; }
+        .btn-principal:disabled { background: #93c5fd; cursor: default; }
+        .aviso { border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.4; }
+        .aviso.info { background: #eff6ff; color: #1e40af; }
+        .aviso.ok { background: #ecfdf5; color: #065f46; }
+        .aviso.error { background: #fef2f2; color: #991b1b; }
+        .dias { display: grid; gap: 8px; margin-top: 12px; }
+        .dia { border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px; display: grid; gap: 8px; }
+        .dia.mio { border-color: #2563eb; background: #f8fbff; }
+        .dia-cab { display: flex; justify-content: space-between; align-items: baseline; }
+        .dia-nombre { font-weight: 700; text-transform: capitalize; }
+        .plazas { font-size: 12px; color: #6b7280; }
+        .plazas.completo { color: #b91c1c; font-weight: 600; }
+        .opciones { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
+        .op { background: #f3f4f6; color: #374151; padding: 9px 6px; font-size: 13px; }
+        .op:disabled { color: #9ca3af; background: #f9fafb; cursor: default; }
+        .op.elegida { background: #2563eb; color: white; }
+        .op.elegida.libre { background: #059669; }
+        .reglas { font-size: 12px; color: #6b7280; margin-top: 10px; line-height: 1.5; }
+        .pref { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; }
+        .pref:last-of-type { border-bottom: none; }
+        .pref-dia { font-weight: 600; font-size: 14px; }
+        .segmento { display: grid; grid-template-columns: repeat(4, 1fr); background: #f3f4f6; border-radius: 8px; padding: 3px; gap: 3px; }
+        .segmento button { background: transparent; color: #4b5563; font-size: 12px; padding: 7px 2px; font-weight: 600; }
+        .segmento button.activo { background: white; color: #1d4ed8; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+        .acciones { margin-top: 12px; display: grid; gap: 8px; }
+        .guia { font-size: 13px; line-height: 1.5; color: #374151; }
+        .guia ol { padding-left: 18px; margin-top: 6px; }
+        .hidden { display: none !important; }
+        .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #111827; color: white;
+                 padding: 10px 16px; border-radius: 999px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center; }
+        .toast.visible { opacity: 1; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="card header">
+        <div>
+            <h1>Pedir días</h1>
+            <div class="sub" id="saludo">Tus días libres y lo que te va mejor</div>
+        </div>
+        <button class="btn-volver" id="btnVolver" type="button">Volver</button>
+    </div>
+
+    <div class="card hidden" id="sinSesion">
+        <h2>Entra con tu PIN</h2>
+        <p class="sub">Para pedir días tienes que entrar en la app con tu PIN, como para fichar.</p>
+        <div class="acciones"><button class="btn-principal" type="button" onclick="location.href='/'">Ir a entrar</button></div>
+    </div>
+
+    <div class="card hidden" id="semanaCard">
+        <h2 id="semanaTitulo">Semana</h2>
+        <div class="sub" id="semanaPlazo"></div>
+        <div class="dias" id="dias"></div>
+        <div class="reglas">
+            • Un día libre por semana; el segundo lo pone el horario pegado a ese.<br>
+            • Como mucho un sábado, domingo o festivo al mes.<br>
+            • El primero que pide un día se lo queda. Mañana o tarde: se intenta, pero no está garantizado.
+        </div>
+    </div>
+
+    <div class="card hidden" id="sinSemana">
+        <h2>Ahora no hay plazo abierto</h2>
+        <p class="sub" id="proxima">Cuando se abra el plazo de la próxima semana te llegará un aviso.</p>
+    </div>
+
+    <div class="card hidden" id="prefsCard">
+        <h2>Mis preferencias</h2>
+        <p class="sub">Lo que te va mejor cada semana. El horario intenta respetarlo, pero no siempre se puede.</p>
+        <div id="prefs" style="margin-top:10px"></div>
+        <div class="acciones"><button class="btn-principal" id="btnGuardarPrefs" type="button" disabled>Guardar preferencias</button></div>
+    </div>
+
+    <div class="card hidden" id="avisosCard">
+        <h2>Avisos en el móvil</h2>
+        <p class="sub" id="avisosEstado">Te avisamos cuando se abra el plazo para pedir días y cuando salga tu horario.</p>
+        <div class="guia hidden" id="guiaIphone">
+            En iPhone los avisos solo llegan con la app instalada:
+            <ol>
+                <li>Abre esta página en <b>Safari</b>.</li>
+                <li>Toca el botón <b>Compartir</b> (el cuadrado con la flecha).</li>
+                <li>Elige <b>Añadir a pantalla de inicio</b>.</li>
+                <li>Abre la app desde el icono nuevo, entra en «Pedir días» y toca «Activar avisos».</li>
+            </ol>
+        </div>
+        <div class="acciones"><button class="btn-principal" id="btnAvisos" type="button">Activar avisos</button></div>
+    </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="pedir-dias.js"></script>
+<script src="sw-update.js"></script>
+</body>
+</html>

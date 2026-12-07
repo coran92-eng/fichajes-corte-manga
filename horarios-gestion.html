@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2563eb">
+    <title>Horarios automáticos · Fichaje</title>
+    <script src="auth-cliente.js"></script>
+    <script>exigirSesion('login-encargado.html');</script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100dvh; padding: 16px; color: #1f2937;
+        }
+        .container { background: white; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.3); padding: 20px; max-width: 1100px; margin: 0 auto; }
+        .header { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+        .header h1 { font-size: 21px; }
+        button { font: inherit; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; padding: 8px 12px; font-size: 13px; }
+        .gris { background: #6b7280; color: white; }
+        .azul { background: #2563eb; color: white; }
+        .verde { background: #059669; color: white; }
+        .ambar { background: #f59e0b; color: white; }
+        .rojo { background: #fee2e2; color: #991b1b; }
+        button:disabled { opacity: .5; cursor: default; }
+        .tabs { display: flex; gap: 4px; border-bottom: 1px solid #e5e7eb; margin-bottom: 14px; overflow-x: auto; }
+        .tab { background: none; color: #6b7280; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px; font-size: 14px; white-space: nowrap; }
+        .tab.active { color: #2563eb; border-bottom-color: #2563eb; }
+        .hidden { display: none !important; }
+        .sub { color: #6b7280; font-size: 13px; line-height: 1.45; }
+        .lista { display: grid; gap: 8px; }
+        .fila { border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+        .fila b { font-size: 15px; }
+        .chip { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+        .chip.programada { background: #f3f4f6; color: #4b5563; }
+        .chip.abierta { background: #dbeafe; color: #1e40af; }
+        .chip.cerrada, .chip.generando { background: #fef3c7; color: #92400e; }
+        .chip.generada { background: #ede9fe; color: #5b21b6; }
+        .chip.publicada { background: #d1fae5; color: #065f46; }
+        .botones { display: flex; gap: 6px; flex-wrap: wrap; }
+        .detalle { margin-top: 14px; border-top: 1px solid #e5e7eb; padding-top: 14px; display: grid; gap: 14px; }
+        .bloque h3 { font-size: 15px; margin-bottom: 6px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #f3f4f6; vertical-align: middle; }
+        th { color: #6b7280; font-weight: 600; font-size: 12px; }
+        input, select { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; background: white; }
+        input[type=number] { width: 70px; }
+        input[type=date] { width: 138px; }
+        input[type=checkbox] { width: 18px; height: 18px; }
+        .aviso { border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45; }
+        .aviso.info { background: #eff6ff; color: #1e40af; }
+        .aviso.warn { background: #fffbeb; color: #92400e; }
+        .aviso.error { background: #fef2f2; color: #991b1b; }
+        .form { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; background: #f9fafb; padding: 10px; border-radius: 8px; margin-bottom: 10px; }
+        .form label { display: grid; gap: 3px; font-size: 12px; color: #6b7280; font-weight: 600; }
+        .tabla-scroll { overflow-x: auto; }
+        .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #111827; color: white; padding: 10px 16px;
+                 border-radius: 999px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center; }
+        .toast.visible { opacity: 1; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <div>
+            <h1>Horarios automáticos</h1>
+            <div class="sub">Plazos, peticiones del equipo, generar y el informe de horas. La validación sigue en «Horario de turno».</div>
+        </div>
+        <div class="botones">
+            <button class="azul" type="button" onclick="location.href='horario-encargado.html'">Horario de turno</button>
+            <button class="gris" type="button" onclick="history.length > 1 ? history.back() : location.href='/'">Volver</button>
+        </div>
+    </div>
+
+    <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="semanas" type="button">Semanas</button>
+        <button class="tab" data-tab="plantilla" type="button">Plantilla</button>
+        <button class="tab" data-tab="calendario" type="button">Festivos y días especiales</button>
+        <button class="tab" data-tab="ausencias" type="button">Vacaciones y bajas</button>
+    </div>
+
+    <section id="tab-semanas">
+        <div class="lista" id="semanas"></div>
+        <div id="detalleSemana" class="detalle hidden"></div>
+    </section>
+
+    <section id="tab-plantilla" class="hidden">
+        <p class="sub" style="margin-bottom:10px">Contrato y reglas de cada persona para el generador. Solo gerencia puede cambiarlo.</p>
+        <div class="tabla-scroll"><table id="tablaFichas"></table></div>
+        <div id="sinFicha" style="margin-top:10px"></div>
+    </section>
+
+    <section id="tab-calendario" class="hidden">
+        <h3 style="font-size:15px;margin-bottom:6px">Festivos</h3>
+        <p class="sub" style="margin-bottom:8px"><b>Fuerte</b>: la víspera va como un viernes y el festivo como un sábado o domingo. <b>Normal</b>: cada día con su gente de siempre.</p>
+        <div class="form">
+            <label>Fecha<input type="date" id="fFecha"></label>
+            <label>Nombre<input type="text" id="fNombre" placeholder="Sant Joan"></label>
+            <label>Cómo va<select id="fModo"><option value="fuerte">Fuerte</option><option value="normal">Normal</option></select></label>
+            <button class="azul" type="button" id="btnFestivo">Añadir</button>
+        </div>
+        <div class="tabla-scroll"><table id="tablaFestivos"></table></div>
+        <h3 style="font-size:15px;margin:16px 0 6px">Días especiales</h3>
+        <p class="sub" style="margin-bottom:8px">Un día que va con la gente de otro día de la semana (por ejemplo, Nochebuena como un domingo).</p>
+        <div class="form">
+            <label>Fecha<input type="date" id="eFecha"></label>
+            <label>Va como un<select id="ePlantilla"><option value="L">lunes</option><option value="M">martes</option><option value="X">miércoles</option>
+                <option value="J">jueves</option><option value="V">viernes</option><option value="S">sábado</option><option value="D">domingo</option></select></label>
+            <label>Nota<input type="text" id="eNotas" placeholder="Nochebuena"></label>
+            <button class="azul" type="button" id="btnEspecial">Añadir</button>
+        </div>
+        <div class="tabla-scroll"><table id="tablaEspeciales"></table></div>
+    </section>
+
+    <section id="tab-ausencias" class="hidden">
+        <div class="form">
+            <label>Persona<select id="aEmpleado"></select></label>
+            <label>Desde<input type="date" id="aDesde"></label>
+            <label>Hasta<input type="date" id="aHasta"></label>
+            <label>Tipo<select id="aTipo"><option value="vacaciones">Vacaciones</option><option value="baja">Baja</option><option value="compensacion">Compensación de festivo</option></select></label>
+            <button class="azul" type="button" id="btnAusencia">Añadir</button>
+        </div>
+        <p class="sub" style="margin-bottom:8px">Una baja sin fecha de vuelta: deja «Hasta» vacío.</p>
+        <div class="tabla-scroll"><table id="tablaAusencias"></table></div>
+    </section>
+</div>
+<div class="toast" id="toast"></div>
+<script src="horarios-gestion.js"></script>
+<script src="sw-update.js"></script>
+</body>
+</html>

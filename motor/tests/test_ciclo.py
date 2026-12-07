@@ -80,3 +80,13 @@ def test_ordenes_de_consola(tmp_path, capsys):
     assert main(["ciclo", "--sqlite", str(ruta), "--centro", CENTRO, "--abrir", "2027-01-11",
                  "--ahora", "2026-12-10T12:00"]) == 0
     assert "abierto 2027-01-11" in capsys.readouterr().out
+
+
+def test_abrir_a_mano_una_semana_ya_programada_la_deja_abierta_desde_ahora(bd):
+    # Fallo visto en la prueba de pantallas: la semana estaba programada para abrir el 14 dic y, abierta a mano
+    # el 7 dic, la app la daba por cerrada porque su apertura seguía siendo el 14.
+    ahora = hora(2026, 12, 7, 23, 50)
+    ejecutar_ciclo(bd, CENTRO, ahora, lambda a: None, DATOS / "dotacion.json")
+    ejecutar_ciclo(bd, CENTRO, ahora, lambda a: None, DATOS / "dotacion.json", abrir=LUNES)
+    fila = bd.ejecutar("SELECT * FROM horario_semanas WHERE lunes = ?", (LUNES.isoformat(),))[0]
+    assert fila["estado"] == "abierta" and fila["abre_en"] <= int(ahora.timestamp() * 1000) < fila["cierra_en"]

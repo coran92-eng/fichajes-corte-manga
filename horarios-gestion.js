@@ -1,0 +1,272 @@
+// Horarios automáticos — pantalla de gerencia/encargado (api/_horarios-modulos.js, módulo gestion).
+
+const API = '/api/horarios';
+const params = new URLSearchParams(location.search);
+const CENTRO = params.get('centro') || 'Corte de Manga';
+const ESTADOS = {
+    programada: 'Programada', abierta: 'Plazo abierto', cerrada: 'Plazo cerrado', generando: 'Generando…',
+    generada: 'Generada: falta validar', publicada: 'Publicada',
+};
+const TIPOS = { libre: 'Librar', manana: 'Mañana', tarde: 'Tarde' };
+let fichas = [];
+
+const token = () => sessionStorage.getItem('adminToken') || sessionStorage.getItem('encargadoToken') || '';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ddmm = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
+const cuando = (ms) => ms ? new Date(Number(ms)).toLocaleString('es-ES', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' }) : '';
+const diaSemana = (f) => new Date(`${f}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
+
+async function api(metodo, query, cuerpo, { salirSiNoAutorizado = metodo === 'GET' } = {}) {
+    const r = await fetch(`${API}?${new URLSearchParams({ modulo: 'gestion', centro: CENTRO, ...query })}`, {
+        method: metodo,
+        headers: { 'Content-Type': 'application/json', 'x-auth-token': token() },
+        body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+        cache: 'no-store',
+    });
+    if (salirSiNoAutorizado && siNoAutorizado(r, 'login-encargado.html')) return { ok: false, datos: {} };
+    let datos = {};
+    try { datos = await r.json(); } catch { /* sin cuerpo */ }
+    return { ok: r.ok, status: r.status, datos };
+}
+
+function toast(texto) {
+    const t = document.getElementById('toast');
+    t.textContent = texto;
+    t.classList.add('visible');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => t.classList.remove('visible'), 3500);
+}
+
+// ── Semanas ────────────────────────────────────────────────────────────────────────────────
+async function cargarSemanas() {
+    const r = await api('GET', { que: 'semanas' });
+    const cont = document.getElementById('semanas');
+    const semanas = (r.datos.semanas || []).slice().sort((a, b) => a.lunes.localeCompare(b.lunes));
+    if (!semanas.length) {
+        cont.innerHTML = '<div class="aviso info">Aún no hay semanas. El motor las programa solo cada hora, 4 semanas antes de cada lunes. También puedes abrir el plazo de una semana a mano.</div>';
+    } else {
+        cont.innerHTML = semanas.map((s) => {
+            const plazo = s.estado === 'programada' ? `abre ${cuando(s.abre_en)}` : s.estado === 'abierta' ? `cierra ${cuando(s.cierra_en)}` : '';
+            const error = s.resumen?.error ? `<div class="aviso error" style="width:100%">No se pudo generar: ${esc(s.resumen.error)}</div>` : '';
+            return `<div class="fila">
+                <div><b>Semana del ${ddmm(s.lunes)}</b> <span class="chip ${s.estado}">${ESTADOS[s.estado] || s.estado}</span>
+                    <div class="sub">${esc(plazo)}${plazo ? ' · ' : ''}${s.peticiones} ${s.peticiones === 1 ? 'petición' : 'peticiones'}</div></div>
+                <div class="botones">
+                    <button class="gris" data-ver="${s.lunes}" type="button">Ver</button>
+                    ${s.estado === 'programada' ? `<button class="azul" data-abrir="${s.lunes}" type="button">Abrir plazo ya</button>` : ''}
+                    ${s.estado !== 'publicada' ? `<button class="verde" data-generar="${s.lunes}" type="button">${s.estado === 'generada' ? 'Volver a generar' : 'Generar ahora'}</button>` : ''}
+                </div>${error}</div>`;
+        }).join('');
+    }
+    const extra = document.createElement('div');
+    extra.className = 'form';
+    extra.innerHTML = `<label>Otra semana (lunes)<input type="date" id="otraSemana"></label>
+        <button class="azul" type="button" id="btnAbrirOtra">Abrir plazo</button>
+        <button class="verde" type="button" id="btnGenerarOtra">Generar sin peticiones</button>`;
+    cont.appendChild(extra);
+    cont.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => verSemana(b.dataset.ver)));
+    cont.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => lanzar('abrir', b.dataset.abrir, b)));
+    cont.querySelectorAll('[data-generar]').forEach((b) => b.addEventListener('click', () => lanzar('generar', b.dataset.generar, b)));
+    const otra = () => {
+        const v = document.getElementById('otraSemana').value;
+        if (!v || new Date(`${v}T12:00:00Z`).getUTCDay() !== 1) { toast('Elige un lunes'); return null; }
+        return v;
+    };
+    document.getElementById('btnAbrirOtra').addEventListener('click', (e) => { const v = otra(); if (v) lanzar('abrir', v, e.target); });
+    document.getElementById('btnGenerarOtra').addEventListener('click', (e) => { const v = otra(); if (v) lanzar('generar', v, e.target); });
+}
+
+async function lanzar(accion, lunes, boton) {
+    const pregunta = accion === 'abrir'
+        ? `¿Abrir ya el plazo de peticiones de la semana del ${ddmm(lunes)}? Le llegará un aviso a todo el equipo.`
+        : `¿Generar el horario de la semana del ${ddmm(lunes)}? Sustituye lo generado antes que no esté validado (lo validado y lo puesto a mano no se toca).`;
+    if (!confirm(pregunta)) return;
+    boton.disabled = true;
+    const r = await api('POST', { accion, lunes }, null, { salirSiNoAutorizado: false });
+    toast(r.datos.mensaje || r.datos.error || (r.ok ? 'Hecho' : 'No se ha podido'));
+    boton.disabled = false;
+    setTimeout(cargarSemanas, 1500);
+}
+
+function tablaHoras(res) {
+    const horas = res.horas || {};
+    const nombres = Object.keys(horas).sort();
+    if (!nombres.length) return '';
+    const fichaDe = (n) => fichas.find((f) => f.empleado.trim().toLowerCase() === n.trim().toLowerCase());
+    return `<table><tr><th>Persona</th><th>Horas</th><th>Contrato</th></tr>${nombres.map((n) => {
+        const f = fichaDe(n);
+        return `<tr><td>${esc(n)}</td><td>${horas[n]} h</td><td>${f ? `${f.horas_contrato} h${f.horas_max ? ` (hasta ${f.horas_max})` : ''}` : ''}</td></tr>`;
+    }).join('')}</table>`;
+}
+
+function informe(res) {
+    if (!res || !Object.keys(res).length) return '<div class="sub">Aún no se ha generado.</div>';
+    if (res.error) return `<div class="aviso error">No se pudo generar: ${esc(res.error)}</div>`;
+    const faltan = Object.entries(res.horas_que_faltan || {});
+    const sobran = Object.entries(res.horas_sobrantes || {});
+    const podrian = res.podrian_hacerlas || [];
+    const partes = [];
+    partes.push(faltan.length
+        ? `<div class="aviso warn"><b>Faltan horas:</b> ${faltan.map(([a, h]) => `${h} h de ${a}`).join(' y ')}, que van a extras (abajo, los turnos).${podrian.length ? `<br>Podrían hacerlas en vez de extras: ${podrian.map((p) => `${esc(p.empleado)} (hasta ${p.horas_hasta_40} h más)`).join(', ')}.` : ''}</div>`
+        : '<div class="aviso info">No hacen falta extras.</div>');
+    if (sobran.length) partes.push(`<div class="aviso warn"><b>Les sobran horas de contrato:</b> ${sobran.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}. Para ajustar su jornada, habla con ellos.</div>`);
+    if ((res.incidencias || []).length) partes.push(`<div class="aviso error"><b>${res.incidencias.length} reglas sin cumplir</b> — revísalo antes de validar:<br>${res.incidencias.map((i) => `${esc(i.codigo)} ${esc(i.empleado || '')} ${i.fecha ? ddmm(i.fecha) : ''} ${esc(i.detalle || '')}`).join('<br>')}</div>`);
+    if ((res.conflictos || []).length) partes.push(`<div class="aviso info">Turnos que ya estaban puestos a mano y se han respetado: ${res.conflictos.map(esc).join('; ')}.</div>`);
+    partes.push(tablaHoras(res));
+    return partes.join('');
+}
+
+async function verSemana(lunes) {
+    const r = await api('GET', { que: 'semana', lunes });
+    const { semana, peticiones = [], huecos = [] } = r.datos;
+    const div = document.getElementById('detalleSemana');
+    div.classList.remove('hidden');
+    div.innerHTML = `
+        <div class="bloque"><h3>Semana del ${ddmm(lunes)} — ${ESTADOS[semana?.estado] || 'sin programar'}</h3>
+            ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente. Revísalo allí y valídalo: al validar, a cada uno le llega el aviso.</div>' : ''}</div>
+        <div class="bloque"><h3>Informe de horas</h3>${informe(semana?.resumen)}</div>
+        <div class="bloque"><h3>Turnos para extras</h3>${huecos.length ? `<table><tr><th>Día</th><th>Área</th><th>Horario</th><th>Quién lo cubre</th></tr>
+            ${huecos.map((h) => `<tr><td>${diaSemana(h.fecha)}</td><td>${esc(h.area)}</td><td>${esc(h.inicio)}–${esc(h.fin)}</td>
+            <td><input type="text" value="${esc(h.quien)}" data-hueco="${h.id}" placeholder="Nombre del extra"></td></tr>`).join('')}</table>` : '<div class="sub">Ninguno.</div>'}</div>
+        <div class="bloque"><h3>Peticiones del equipo (${peticiones.length})</h3>${peticiones.length ? `<table><tr><th>Persona</th><th>Día</th><th>Pide</th><th>Cuándo</th></tr>
+            ${peticiones.map((p) => `<tr><td>${esc(p.empleado)}</td><td>${diaSemana(p.fecha)}</td><td>${TIPOS[p.tipo] || esc(p.tipo)}</td><td>${cuando(p.creado_en)}</td></tr>`).join('')}</table>` : '<div class="sub">Ninguna.</div>'}</div>`;
+    div.querySelectorAll('[data-hueco]').forEach((inp) => inp.addEventListener('change', async () => {
+        const r2 = await api('PUT', { que: 'hueco' }, { id: inp.dataset.hueco, quien: inp.value }, { salirSiNoAutorizado: false });
+        toast(r2.ok ? 'Guardado' : (r2.datos.error || 'No se ha podido guardar'));
+    }));
+    div.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ── Plantilla ──────────────────────────────────────────────────────────────────────────────
+async function cargarFichas() {
+    const r = await api('GET', { que: 'fichas' });
+    fichas = r.datos.fichas || [];
+    const t = document.getElementById('tablaFichas');
+    t.innerHTML = `<tr><th>Persona</th><th>Sala</th><th>Cocina</th><th>Horas</th><th>Máx.</th><th>Producción</th><th>Abre</th><th>Cierra</th>
+        <th>Turno fijo</th><th>Prefiere</th><th>Alta</th><th>Baja</th><th></th></tr>` + fichas.map((f, i) => {
+        const areas = String(f.areas).split(',');
+        return `<tr data-i="${i}" style="${f.activo ? '' : 'opacity:.5'}">
+            <td><b>${esc(f.empleado)}</b></td>
+            <td><input type="checkbox" data-c="sala" ${areas.includes('sala') ? 'checked' : ''}></td>
+            <td><input type="checkbox" data-c="cocina" ${areas.includes('cocina') ? 'checked' : ''}></td>
+            <td><input type="number" min="0" max="40" step="0.5" data-c="horas_contrato" value="${f.horas_contrato}"></td>
+            <td><input type="number" min="0" max="40" step="0.5" data-c="horas_max" value="${f.horas_max ?? ''}" placeholder="="></td>
+            <td><input type="checkbox" data-c="produccion" ${f.produccion ? 'checked' : ''}></td>
+            <td><input type="checkbox" data-c="puede_abrir" ${f.puede_abrir ? 'checked' : ''}></td>
+            <td><input type="checkbox" data-c="puede_cerrar" ${f.puede_cerrar ? 'checked' : ''}></td>
+            <td><input type="text" data-c="turno_fijo" value="${esc(f.turno_fijo)}" placeholder="—" title="Turno fijo, p. ej. 10:00-18:00" style="width:105px"></td>
+            <td><select data-c="preferencia"><option value="">—</option><option value="manana" ${f.preferencia === 'manana' ? 'selected' : ''}>Mañanas</option><option value="tarde" ${f.preferencia === 'tarde' ? 'selected' : ''}>Tardes</option></select></td>
+            <td><input type="date" data-c="alta" value="${esc(f.alta)}"></td>
+            <td><input type="date" data-c="baja" value="${esc(f.baja)}"></td>
+            <td><button class="azul" type="button" data-guardar="${i}">Guardar</button></td></tr>`;
+    }).join('');
+    t.querySelectorAll('[data-guardar]').forEach((b) => b.addEventListener('click', () => guardarFicha(Number(b.dataset.guardar), b)));
+    const sin = r.datos.sinFicha || [];
+    document.getElementById('sinFicha').innerHTML = sin.length
+        ? `<div class="aviso info">Sin ficha de horario (el generador no los tiene en cuenta): ${sin.map((n) => `<button class="gris" type="button" data-alta="${esc(n)}" style="margin:2px">+ ${esc(n)}</button>`).join('')}</div>`
+        : '';
+    document.querySelectorAll('[data-alta]').forEach((b) => b.addEventListener('click', async () => {
+        const r2 = await api('PUT', { que: 'ficha' }, { empleado: b.dataset.alta, centro: CENTRO, areas: 'sala', horas_contrato: 0 }, { salirSiNoAutorizado: false });
+        toast(r2.ok ? 'Ficha creada: ponle sus horas y guarda' : (r2.datos.error || 'No se ha podido'));
+        cargarFichas();
+    }));
+    const sel = document.getElementById('aEmpleado');
+    sel.innerHTML = fichas.filter((f) => f.activo).map((f) => `<option>${esc(f.empleado)}</option>`).join('');
+}
+
+async function guardarFicha(i, boton) {
+    const fila = document.querySelector(`#tablaFichas tr[data-i="${i}"]`);
+    const v = (c) => fila.querySelector(`[data-c="${c}"]`);
+    const areas = ['sala', 'cocina'].filter((a) => v(a).checked).join(',');
+    const cuerpo = {
+        empleado: fichas[i].empleado, centro: CENTRO, areas, horas_contrato: Number(v('horas_contrato').value),
+        horas_max: v('horas_max').value === '' ? null : Number(v('horas_max').value), produccion: v('produccion').checked,
+        puede_abrir: v('puede_abrir').checked, puede_cerrar: v('puede_cerrar').checked, turno_fijo: v('turno_fijo').value.trim(),
+        preferencia: v('preferencia').value, alta: v('alta').value, baja: v('baja').value,
+    };
+    if (!areas) { toast('Marca al menos sala o cocina'); return; }
+    boton.disabled = true;
+    const r = await api('PUT', { que: 'ficha' }, cuerpo, { salirSiNoAutorizado: false });
+    toast(r.ok ? 'Guardado' : (r.datos.error || 'No se ha podido guardar'));
+    boton.disabled = false;
+}
+
+// ── Calendario y ausencias ─────────────────────────────────────────────────────────────────
+async function cargarCalendario() {
+    const r = await api('GET', { que: 'calendario' });
+    const hoy = new Date().toISOString().slice(0, 10);
+    const festivos = (r.datos.festivos || []).filter((f) => f.fecha >= hoy);
+    document.getElementById('tablaFestivos').innerHTML = '<tr><th>Fecha</th><th>Festivo</th><th>Cómo va</th><th></th></tr>' +
+        festivos.map((f) => `<tr><td>${new Date(`${f.fecha}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}</td>
+        <td>${esc(f.nombre)}</td><td><select data-modo="${f.fecha}" data-nombre="${esc(f.nombre)}"><option value="fuerte" ${f.modo !== 'normal' ? 'selected' : ''}>Fuerte</option><option value="normal" ${f.modo === 'normal' ? 'selected' : ''}>Normal</option></select></td>
+        <td><button class="rojo" type="button" data-borrar-festivo="${f.fecha}">Quitar</button></td></tr>`).join('');
+    document.querySelectorAll('[data-modo]').forEach((s) => s.addEventListener('change', async () => {
+        const r2 = await api('PUT', { que: 'festivo' }, { fecha: s.dataset.modo, nombre: s.dataset.nombre, modo: s.value }, { salirSiNoAutorizado: false });
+        toast(r2.ok ? 'Guardado' : (r2.datos.error || 'No se ha podido'));
+    }));
+    document.querySelectorAll('[data-borrar-festivo]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('¿Quitar este festivo?')) return;
+        await api('DELETE', { que: 'festivo', fecha: b.dataset.borrarFestivo }, null, { salirSiNoAutorizado: false });
+        cargarCalendario();
+    }));
+    const nombres = { L: 'lunes', M: 'martes', X: 'miércoles', J: 'jueves', V: 'viernes', S: 'sábado', D: 'domingo' };
+    document.getElementById('tablaEspeciales').innerHTML = '<tr><th>Fecha</th><th>Va como un</th><th>Nota</th><th></th></tr>' +
+        (r.datos.especiales || []).filter((e) => e.fecha >= hoy).map((e) => `<tr><td>${esc(e.fecha)}</td><td>${nombres[e.plantilla] || 'su día'}</td>
+        <td>${esc(e.notas)}</td><td><button class="rojo" type="button" data-borrar-especial="${e.fecha}">Quitar</button></td></tr>`).join('');
+    document.querySelectorAll('[data-borrar-especial]').forEach((b) => b.addEventListener('click', async () => {
+        await api('DELETE', { que: 'especial', fecha: b.dataset.borrarEspecial }, null, { salirSiNoAutorizado: false });
+        cargarCalendario();
+    }));
+}
+
+async function cargarAusencias() {
+    const r = await api('GET', { que: 'ausencias' });
+    const tipos = { vacaciones: 'Vacaciones', baja: 'Baja', compensacion: 'Compensación de festivo' };
+    const hoy = new Date().toISOString().slice(0, 10);
+    document.getElementById('tablaAusencias').innerHTML = '<tr><th>Persona</th><th>Desde</th><th>Hasta</th><th>Tipo</th><th></th></tr>' +
+        (r.datos.ausencias || []).filter((a) => !a.hasta || a.hasta >= hoy).map((a) => `<tr><td>${esc(a.empleado)}</td><td>${esc(a.desde)}</td>
+        <td>${esc(a.hasta || 'sin fecha')}</td><td>${tipos[a.tipo] || esc(a.tipo)}</td>
+        <td><button class="rojo" type="button" data-borrar-ausencia="${a.id}">Quitar</button></td></tr>`).join('');
+    document.querySelectorAll('[data-borrar-ausencia]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('¿Quitar esta ausencia?')) return;
+        const r2 = await api('DELETE', { que: 'ausencia', id: b.dataset.borrarAusencia }, null, { salirSiNoAutorizado: false });
+        if (!r2.ok) toast(r2.datos.error || 'No se ha podido');
+        cargarAusencias();
+    }));
+}
+
+function enviarFormulario(boton, que, leer, alTerminar) {
+    document.getElementById(boton).addEventListener('click', async (e) => {
+        const cuerpo = leer();
+        if (!cuerpo) return;
+        e.target.disabled = true;
+        const r = await api(que === 'ausencia' ? 'POST' : 'PUT', { que }, cuerpo, { salirSiNoAutorizado: false });
+        e.target.disabled = false;
+        toast(r.ok ? 'Añadido' : (r.datos.error || 'No se ha podido'));
+        if (r.ok) alTerminar();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
+        document.querySelectorAll('section[id^="tab-"]').forEach((s) => s.classList.toggle('hidden', s.id !== `tab-${t.dataset.tab}`));
+    }));
+    enviarFormulario('btnFestivo', 'festivo', () => {
+        const fecha = document.getElementById('fFecha').value;
+        if (!fecha) { toast('Pon la fecha'); return null; }
+        return { fecha, nombre: document.getElementById('fNombre').value, modo: document.getElementById('fModo').value };
+    }, cargarCalendario);
+    enviarFormulario('btnEspecial', 'especial', () => {
+        const fecha = document.getElementById('eFecha').value;
+        if (!fecha) { toast('Pon la fecha'); return null; }
+        return { fecha, plantilla: document.getElementById('ePlantilla').value, notas: document.getElementById('eNotas').value };
+    }, cargarCalendario);
+    enviarFormulario('btnAusencia', 'ausencia', () => {
+        const desde = document.getElementById('aDesde').value;
+        if (!desde) { toast('Pon desde cuándo'); return null; }
+        return { empleado: document.getElementById('aEmpleado').value, desde, hasta: document.getElementById('aHasta').value, tipo: document.getElementById('aTipo').value };
+    }, cargarAusencias);
+    await cargarFichas();
+    await Promise.all([cargarSemanas(), cargarCalendario(), cargarAusencias()]);
+});

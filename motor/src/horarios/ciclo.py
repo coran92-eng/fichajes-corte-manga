@@ -73,8 +73,8 @@ def _abrir(bd: Bd, centro: str, lunes: date, ahora: datetime, avisar, dotacion_j
     bd.lote(sentencias)
     fila = bd.ejecutar("SELECT cierra_en FROM horario_semanas WHERE centro = ? AND lunes = ?", (centro, lunes.isoformat()))
     cierra = max(fila[0]["cierra_en"], _ms(ahora + PLAZO_MINIMO))
-    bd.ejecutar("UPDATE horario_semanas SET estado = 'abierta', cierra_en = ?, actualizado_en = ? WHERE centro = ? AND lunes = ?",
-                (cierra, _ms(ahora), centro, lunes.isoformat()))
+    bd.ejecutar("UPDATE horario_semanas SET estado = 'abierta', abre_en = MIN(abre_en, ?), cierra_en = ?, actualizado_en = ?"
+                " WHERE centro = ? AND lunes = ?", (_ms(ahora), cierra, _ms(ahora), centro, lunes.isoformat()))
     avisar({"tipo": "plazo_abierto", "centro": centro, "lunes": lunes.isoformat(), "cierra_en": cierra})
 
 
