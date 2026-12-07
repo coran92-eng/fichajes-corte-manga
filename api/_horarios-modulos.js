@@ -1,0 +1,419 @@
+/**
+ * Rutas del creador de horarios automático: `/api/horarios?modulo=…`.
+ *
+ * Van dentro de api/horarios.js porque el plan gratuito de Vercel admite 12 funciones y la app ya
+ * usa las 12. Módulos:
+ *   mis-dias      (empleado)  ver la semana abierta, pedir o quitar un día libre / mañana / tarde
+ *   preferencias  (empleado)  lo que le va mejor cada día de la semana, para siempre
+ *   push          (empleado)  activar o quitar los avisos del móvil
+ *   gestion       (encargado o gerencia; contratos y ausencias, solo gerencia)
+ *   avisos        (el motor, con su clave)  avisar al equipo o a gerencia
+ */
+import { validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado } from './_tareas-lib.js';
+import { prepararEsquemaHorarios } from './_horarios-esquema.js';
+import { areaDePlaza, comprobarPeticion, sumarDiasIso } from './_horarios-reglas.js';
+import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, clavePublicaPush } from './_push.js';
+import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
+import { avisarTelegram as avisarTelegramReal, conEnlacePanel, escTelegram } from './_telegram.js';
+
+const PREFERENCIAS = ['manana', 'tarde', 'librar', 'igual'];
+const AREAS = ['sala', 'cocina'];
+
+function dependencias(deps = {}) {
+  return {
+    enviarPush: deps.enviarPush || enviarPushReal,
+    avisarEmpleado: deps.avisarEmpleado || avisarEmpleadoReal,
+    avisarTelegram: deps.avisarTelegram || avisarTelegramReal,
+    fetch: deps.fetch || globalThis.fetch,
+    ahora: deps.ahora || Date.now,
+  };
+}
+
+const ddmm = (fecha) => `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}`;
+
+/** '2027-W02' → '2027-01-11' (lunes de esa semana ISO). */
+export function lunesDeSemanaIso(semana) {
+  const m = /^(\d{4})-W(\d{2})$/.exec(String(semana || ''));
+  if (!m) return '';
+  const enero4 = new Date(Date.UTC(Number(m[1]), 0, 4));
+  const dia = (enero4.getUTCDay() + 6) % 7; // 0 = lunes
+  enero4.setUTCDate(enero4.getUTCDate() - dia + (Number(m[2]) - 1) * 7);
+  return enero4.toISOString().slice(0, 10);
+}
+
+function fechaHora(ms) {
+  return new Date(Number(ms)).toLocaleString('es-ES', {
+    timeZone: 'Europe/Madrid', weekday: 'long', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+async function empleadoDe(db, req) {
+  const testigo = req.headers?.['x-sesion-empleado'] || req.body?.sesion || '';
+  return testigo ? validarSesionEmpleado(db, testigo) : null;
+}
+
+async function fichaDe(db, nombre) {
+  const r = await db.execute({
+    sql: 'SELECT * FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND activo = 1', args: [nombre],
+  });
+  return r.rows[0] || null;
+}
+
+async function semanaAbierta(db, centro) {
+  const r = await db.execute({
+    sql: `SELECT * FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND estado = 'abierta'
+          ORDER BY lunes LIMIT 1`, args: [centro],
+  });
+  return r.rows[0] || null;
+}
+
+// ── mis-dias ───────────────────────────────────────────────────────────────────────────────
+async function verMisDias(db, emp, ficha, d) {
+  const centro = ficha?.centro || emp.centro;
+  const semana = await semanaAbierta(db, centro);
+  const prefs = { 1: 'igual', 2: 'igual', 3: 'igual', 4: 'igual', 5: 'igual', 6: 'igual', 7: 'igual' };
+  for (const p of (await db.execute({
+    sql: 'SELECT dia, valor FROM horario_preferencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [emp.nombre],
+  })).rows) prefs[p.dia] = p.valor;
+  const base = { empleado: emp.nombre, tieneFicha: !!ficha, preferencias: prefs, clavePush: clavePublicaPush() };
+  if (!semana) {
+    const prox = await db.execute({
+      sql: `SELECT lunes, abre_en FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))
+            AND estado = 'programada' ORDER BY lunes LIMIT 1`, args: [centro],
+    });
+    return { ...base, semana: null, proxima: prox.rows[0] || null };
+  }
+  const area = areaDePlaza(ficha);
+  const dias = [];
+  for (let i = 0; i < 7; i++) {
+    const fecha = sumarDiasIso(semana.lunes, i);
+    const pl = await db.execute({
+      sql: 'SELECT plazas FROM horario_plazas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha = ? AND area = ?',
+      args: [semana.centro, fecha, area],
+    });
+    const oc = await db.execute({
+      sql: `SELECT COUNT(*) AS n FROM horario_peticiones WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha = ?
+            AND tipo = 'libre' AND area = ?`, args: [semana.centro, fecha, area],
+    });
+    const plazas = Number(pl.rows[0]?.plazas || 0);
+    const ocupadas = Number(oc.rows[0]?.n || 0);
+    dias.push({ fecha, plazas, ocupadas, quedan: Math.max(0, plazas - ocupadas) });
+  }
+  const mias = (await db.execute({
+    sql: `SELECT id, fecha, tipo FROM horario_peticiones WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
+          AND lunes = ? ORDER BY fecha`, args: [emp.nombre, semana.lunes],
+  })).rows.map((p) => ({ id: Number(p.id), fecha: p.fecha, tipo: p.tipo }));
+  return {
+    ...base, area, dias, mias,
+    semana: { lunes: semana.lunes, cierra_en: Number(semana.cierra_en), cierra_texto: fechaHora(semana.cierra_en) },
+  };
+}
+
+async function pedirDia(db, emp, ficha, body, d) {
+  if (!ficha) return [400, { error: 'Gerencia aún no te ha dado de alta en los horarios.' }];
+  const { fecha, tipo } = body || {};
+  const area = areaDePlaza(ficha);
+  const q = async (sql, args) => (await db.execute({ sql, args })).rows;
+  const semana = (await q(`SELECT * FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND estado = 'abierta'
+    ORDER BY lunes LIMIT 1`, [ficha.centro]))[0];
+  const misPeticiones = semana ? await q(`SELECT fecha, tipo FROM horario_peticiones
+    WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND lunes = ?`, [emp.nombre, semana.lunes]) : [];
+  const contar = `SELECT COUNT(*) FROM horario_peticiones WHERE centro = ? AND fecha = ? AND tipo = 'libre' AND area = ?`;
+  const cupo = `SELECT plazas FROM horario_plazas WHERE centro = ? AND fecha = ? AND area = ?`;
+  const centro = semana?.centro || ficha.centro;
+  const ocupadas = await q(contar.replace('COUNT(*)', 'COUNT(*) AS n'), [centro, fecha || '', area]);
+  const plazas = await q(cupo, [centro, fecha || '', area]);
+  const ok = comprobarPeticion({
+    tipo, fecha, ficha, semana: semana && { ...semana, abre_en: Number(semana.abre_en), cierra_en: Number(semana.cierra_en) },
+    ahora: d.ahora(), misPeticiones, ocupadasDia: Number(ocupadas[0]?.n || 0), plazasDia: Number(plazas[0]?.plazas || 0),
+    festivos: (await q('SELECT fecha FROM horario_festivos', [])).map((f) => f.fecha),
+    ausencias: await q('SELECT desde, hasta FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', [emp.nombre]),
+    peticionesMes: await q(`SELECT fecha, tipo FROM horario_peticiones WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
+      AND substr(fecha, 1, 7) = ?`, [emp.nombre, String(fecha || '').slice(0, 7)]),
+  });
+  if (!ok.ok) return [409, { error: ok.motivo }];
+  // La plaza se comprueba otra vez dentro del mismo INSERT: una sola sentencia es atómica, así que si
+  // dos piden a la vez la última plaza, solo una fila entra (sin transacciones interactivas).
+  const valores = [centro, semana.lunes, ficha.empleado, fecha, tipo, tipo === 'libre' ? area : '', d.ahora()];
+  try {
+    const r = tipo === 'libre'
+      ? await db.execute({
+        sql: `INSERT INTO horario_peticiones (centro, lunes, empleado, fecha, tipo, area, creado_en)
+              SELECT ?, ?, ?, ?, ?, ?, ? WHERE (${contar}) < COALESCE((${cupo}), 0)`,
+        args: [...valores, centro, fecha, area, centro, fecha, area],
+      })
+      : await db.execute({
+        sql: `INSERT INTO horario_peticiones (centro, lunes, empleado, fecha, tipo, area, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        args: valores,
+      });
+    if (!Number(r.rowsAffected)) return [409, { error: 'No quedan plazas ese día.' }];
+    return [201, { ok: true, id: Number(r.lastInsertRowid) }];
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e?.message))) return [409, { error: 'Ya tienes una petición ese día. Quítala antes.' }];
+    throw e;
+  }
+}
+
+async function quitarDia(db, emp, id, d) {
+  const r = await db.execute({
+    sql: `SELECT p.*, s.estado, s.cierra_en FROM horario_peticiones p JOIN horario_semanas s
+          ON s.centro = p.centro AND s.lunes = p.lunes WHERE p.id = ? AND LOWER(TRIM(p.empleado)) = LOWER(TRIM(?))`,
+    args: [Number(id) || 0, emp.nombre],
+  });
+  const p = r.rows[0];
+  if (!p) return [404, { error: 'No encuentro esa petición.' }];
+  if (p.estado !== 'abierta' || d.ahora() >= Number(p.cierra_en)) return [409, { error: 'El plazo ya está cerrado.' }];
+  await db.execute({ sql: 'DELETE FROM horario_peticiones WHERE id = ?', args: [p.id] });
+  return [200, { ok: true }];
+}
+
+async function guardarPreferencias(db, emp, body) {
+  const sentencias = [];
+  for (let dia = 1; dia <= 7; dia++) {
+    const v = body?.[dia] ?? body?.[String(dia)];
+    if (v === undefined) continue;
+    sentencias.push({
+      sql: `INSERT INTO horario_preferencias (empleado, dia, valor) VALUES (?, ?, ?)
+            ON CONFLICT(empleado, dia) DO UPDATE SET valor = excluded.valor`,
+      args: [emp.nombre, dia, PREFERENCIAS.includes(v) ? v : 'igual'],
+    });
+  }
+  if (sentencias.length) await db.batch(sentencias, 'write');
+  return [200, { ok: true }];
+}
+
+// ── gestión ────────────────────────────────────────────────────────────────────────────────
+const jsonSeguro = (s) => { try { return JSON.parse(s || '{}'); } catch { return {}; } };
+
+async function verGestion(db, q) {
+  const centro = q.centro || 'Corte de Manga';
+  if (q.que === 'semanas') {
+    const r = await db.execute({
+      sql: `SELECT s.*, (SELECT COUNT(*) FROM horario_peticiones p WHERE p.centro = s.centro AND p.lunes = s.lunes) AS peticiones
+            FROM horario_semanas s WHERE LOWER(TRIM(s.centro)) = LOWER(TRIM(?)) ORDER BY s.lunes DESC LIMIT 20`, args: [centro],
+    });
+    return [200, { semanas: r.rows.map((s) => ({ ...s, abre_en: Number(s.abre_en), cierra_en: Number(s.cierra_en),
+      peticiones: Number(s.peticiones), resumen: jsonSeguro(s.resumen) })) }];
+  }
+  if (q.que === 'semana') {
+    const args = [centro, q.lunes || ''];
+    const where = 'LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?';
+    const [s, p, h] = await Promise.all([
+      db.execute({ sql: `SELECT * FROM horario_semanas WHERE ${where}`, args }),
+      db.execute({ sql: `SELECT * FROM horario_peticiones WHERE ${where} ORDER BY fecha, creado_en`, args }),
+      db.execute({ sql: `SELECT * FROM horario_huecos WHERE ${where} ORDER BY fecha, inicio`, args }),
+    ]);
+    const semana = s.rows[0] ? { ...s.rows[0], resumen: jsonSeguro(s.rows[0].resumen) } : null;
+    return [200, { semana, peticiones: p.rows, huecos: h.rows }];
+  }
+  if (q.que === 'fichas') {
+    const f = await db.execute({ sql: 'SELECT * FROM horario_fichas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY activo DESC, empleado', args: [centro] });
+    const e = await db.execute({ sql: 'SELECT nombre FROM empleados WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY nombre', args: [centro] });
+    const con = new Set(f.rows.map((x) => String(x.empleado).trim().toLowerCase()));
+    return [200, { fichas: f.rows, sinFicha: e.rows.map((x) => x.nombre).filter((n) => !con.has(String(n).trim().toLowerCase())) }];
+  }
+  if (q.que === 'calendario') {
+    const [f, e] = await Promise.all([
+      db.execute('SELECT * FROM horario_festivos ORDER BY fecha'),
+      db.execute('SELECT * FROM horario_especiales ORDER BY fecha'),
+    ]);
+    return [200, { festivos: f.rows, especiales: e.rows }];
+  }
+  if (q.que === 'ausencias') {
+    const r = await db.execute('SELECT * FROM horario_ausencias ORDER BY desde DESC');
+    return [200, { ausencias: r.rows }];
+  }
+  return [400, { error: 'Falta qué consultar' }];
+}
+
+async function cambiarGestion(db, req, esAdmin) {
+  const q = req.query || {};
+  const b = req.body || {};
+  const soloAdmin = ['ficha', 'ausencia'].includes(q.que);
+  if (soloAdmin && !esAdmin) return [403, { error: 'Solo gerencia puede cambiar contratos y ausencias.' }];
+  if (q.que === 'ficha' && req.method === 'PUT') {
+    const areas = String(b.areas || 'sala').split(',').map((a) => a.trim()).filter((a) => AREAS.includes(a));
+    const horas = Number(b.horas_contrato);
+    if (!b.empleado || !areas.length || !(horas >= 0 && horas <= 40)) return [400, { error: 'Ficha incompleta (nombre, área y horas de 0 a 40).' }];
+    const max = b.horas_max === '' || b.horas_max == null ? null : Math.min(40, Number(b.horas_max));
+    await db.execute({
+      sql: `INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato, horas_max, produccion, puede_abrir, puede_cerrar,
+              turno_fijo, preferencia, alta, baja, activo, actualizado_en) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)
+            ON CONFLICT(empleado) DO UPDATE SET centro = excluded.centro, areas = excluded.areas,
+              horas_contrato = excluded.horas_contrato, horas_max = excluded.horas_max, produccion = excluded.produccion,
+              puede_abrir = excluded.puede_abrir, puede_cerrar = excluded.puede_cerrar, turno_fijo = excluded.turno_fijo,
+              preferencia = excluded.preferencia, alta = excluded.alta, baja = excluded.baja, activo = 1,
+              actualizado_en = excluded.actualizado_en`,
+      args: [String(b.empleado).trim(), b.centro || 'Corte de Manga', areas.join(','), horas, max, b.produccion ? 1 : 0,
+        b.puede_abrir === false ? 0 : 1, b.puede_cerrar === false ? 0 : 1, /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(b.turno_fijo || '') ? b.turno_fijo : '',
+        ['manana', 'tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now()],
+    });
+    return [200, { ok: true }];
+  }
+  if (q.que === 'ficha' && req.method === 'DELETE') {
+    await db.execute({ sql: 'UPDATE horario_fichas SET activo = 0 WHERE empleado = ?', args: [q.empleado || ''] });
+    return [200, { ok: true }];
+  }
+  if (q.que === 'festivo') {
+    if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_festivos WHERE fecha = ?', args: [q.fecha || ''] }); return [200, { ok: true }]; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '')) return [400, { error: 'Fecha no válida' }];
+    await db.execute({
+      sql: `INSERT INTO horario_festivos (fecha, nombre, modo) VALUES (?, ?, ?)
+            ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre, modo = excluded.modo`,
+      args: [b.fecha, b.nombre || '', b.modo === 'normal' ? 'normal' : 'fuerte'],
+    });
+    return [200, { ok: true }];
+  }
+  if (q.que === 'especial') {
+    if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_especiales WHERE fecha = ?', args: [q.fecha || ''] }); return [200, { ok: true }]; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '')) return [400, { error: 'Fecha no válida' }];
+    const plantilla = ['L', 'M', 'X', 'J', 'V', 'S', 'D'].includes(b.plantilla) ? b.plantilla : '';
+    await db.execute({
+      sql: `INSERT INTO horario_especiales (fecha, plantilla, refuerzos, notas) VALUES (?, ?, '[]', ?)
+            ON CONFLICT(fecha) DO UPDATE SET plantilla = excluded.plantilla, notas = excluded.notas`,
+      args: [b.fecha, plantilla, b.notas || ''],
+    });
+    return [200, { ok: true }];
+  }
+  if (q.que === 'ausencia') {
+    if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_ausencias WHERE id = ?', args: [Number(q.id) || 0] }); return [200, { ok: true }]; }
+    if (!b.empleado || !/^\d{4}-\d{2}-\d{2}$/.test(b.desde || '')) return [400, { error: 'Falta la persona o la fecha de inicio.' }];
+    const tipo = ['vacaciones', 'baja', 'compensacion'].includes(b.tipo) ? b.tipo : 'vacaciones';
+    await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES (?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo] });
+    return [200, { ok: true }];
+  }
+  if (q.que === 'hueco' && req.method === 'PUT') {
+    await db.execute({ sql: 'UPDATE horario_huecos SET quien = ? WHERE id = ?', args: [String(b.quien || '').slice(0, 80), Number(b.id) || 0] });
+    return [200, { ok: true }];
+  }
+  return [400, { error: 'Cambio no reconocido' }];
+}
+
+async function lanzarMotor(q, d) {
+  const token = process.env.GITHUB_DISPATCH_TOKEN;
+  const repo = process.env.GITHUB_REPO || 'coran92-eng/fichajes-corte-manga';
+  if (!token) return [503, { error: 'Falta configurar GITHUB_DISPATCH_TOKEN en Vercel (ver SETUP-HORARIOS.md).' }];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
+  const r = await d.fetch(`https://api.github.com/repos/${repo}/actions/workflows/horarios.yml/dispatches`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+    body: JSON.stringify({ ref: process.env.GITHUB_REF_HORARIOS || 'main',
+      inputs: { accion: q.accion, lunes: q.lunes, centro: q.centro || 'Corte de Manga' } }),
+  });
+  if (r.status !== 204) return [502, { error: `GitHub no ha aceptado la orden (${r.status}).` }];
+  return [202, { ok: true, mensaje: q.accion === 'generar' ? 'Generando. Tarda unos 3-5 minutos; te llegará un aviso.' : 'Abriendo el plazo; en un par de minutos lo verá el equipo.' }];
+}
+
+// ── avisos del motor ───────────────────────────────────────────────────────────────────────
+function textoResumen(r = {}) {
+  const lineas = [];
+  const faltan = Object.entries(r.horas_que_faltan || {}).filter(([, h]) => h > 0);
+  lineas.push(faltan.length ? `Faltan ${faltan.map(([a, h]) => `${h} h de ${a}`).join(' y ')} (van a extras).` : 'No hacen falta extras.');
+  const sobran = Object.entries(r.horas_sobrantes || {});
+  if (sobran.length) lineas.push(`Les sobran horas: ${sobran.map(([n, h]) => `${escTelegram(String(n).trim())} ${h} h`).join(', ')}.`);
+  const podrian = r.podrian_hacerlas || [];
+  if (faltan.length && podrian.length) {
+    lineas.push(`Podrían hacer más horas en vez de extras: ${podrian.map((p) => `${escTelegram(String(p.empleado).trim())} (hasta ${p.horas_hasta_40} h)`).join(', ')}.`);
+  }
+  if ((r.incidencias || []).length) lineas.push(`⚠️ ${r.incidencias.length} reglas sin cumplir: revísalo antes de validar.`);
+  return lineas.join('\n');
+}
+
+async function atenderAviso(db, body, d) {
+  const centro = body.centro || 'Corte de Manga';
+  const lunes = body.lunes || '';
+  if (body.tipo === 'plazo_abierto') {
+    const nombres = (await db.execute({
+      sql: 'SELECT empleado FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))', args: [centro],
+    })).rows.map((f) => String(f.empleado).trim());
+    const cierre = body.cierra_en ? fechaHora(body.cierra_en) : '';
+    const cuerpo = `Semana del ${ddmm(lunes)}. ${cierre ? `Tienes hasta el ${cierre}.` : ''}`.trim();
+    await d.enviarPush(db, nombres, { titulo: 'Ya puedes pedir tus días', cuerpo, url: '/pedir-dias.html' });
+    for (const n of nombres) {
+      const chat = await telegramChatDeEmpleado(db, n);
+      if (chat) await d.avisarEmpleado(chat, `📅 <b>Ya puedes pedir tus días</b> para la semana del ${ddmm(lunes)}. ${escTelegram(cierre ? `Tienes hasta el ${cierre}.` : '')}`);
+    }
+    return [200, { ok: true, avisados: nombres.length }];
+  }
+  if (body.tipo === 'horario_generado') {
+    await d.avisarTelegram(conEnlacePanel(`🗓️ <b>Horario generado</b> — semana del ${ddmm(lunes)} (${escTelegram(centro)}).\n${textoResumen(body.resumen)}\nRevísalo y valídalo en Horarios.`, centro));
+    return [200, { ok: true }];
+  }
+  if (body.tipo === 'error') {
+    await d.avisarTelegram(`⚠️ <b>No se pudo generar</b> el horario de la semana del ${ddmm(lunes)}: ${escTelegram(String(body.error || '').slice(0, 300))}`);
+    return [200, { ok: true }];
+  }
+  return [400, { error: 'Aviso desconocido' }];
+}
+
+/** Al validar una semana en la pantalla de horarios: aviso a cada uno y la semana queda publicada. */
+export async function alValidarSemana(db, semana, centro, deps = {}) {
+  const d = dependencias(deps);
+  await prepararEsquemaHorarios(db);
+  const lunes = lunesDeSemanaIso(semana);
+  const r = await db.execute({
+    sql: `SELECT DISTINCT TRIM(empleado) AS empleado FROM horarios WHERE semana = ? AND estado = 'validado'
+          AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))`, args: [semana, centro || ''],
+  });
+  const nombres = r.rows.map((f) => f.empleado);
+  if (nombres.length) {
+    await d.enviarPush(db, nombres, { titulo: 'Ya está tu horario', cuerpo: lunes ? `Semana del ${ddmm(lunes)}` : '', url: '/horario-empleado.html' });
+  }
+  if (lunes) {
+    await db.execute({
+      sql: `UPDATE horario_semanas SET estado = 'publicada', actualizado_en = ? WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?`,
+      args: [Date.now(), centro || '', lunes],
+    });
+  }
+  return nombres.length;
+}
+
+// ── entrada ────────────────────────────────────────────────────────────────────────────────
+export async function atenderModulo(db, req, res, deps = {}) {
+  const d = dependencias(deps);
+  await prepararEsquemaHorarios(db);
+  const q = req.query || {};
+  const responder = ([status, cuerpo]) => {
+    res.setHeader?.('Cache-Control', 'no-store');
+    return res.status(status).json(cuerpo);
+  };
+
+  if (q.modulo === 'avisos') {
+    const clave = process.env.MOTOR_SECRET;
+    if (!clave || req.headers?.['x-motor-clave'] !== clave) return responder([403, { error: 'No autorizado' }]);
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    return responder(await atenderAviso(db, req.body || {}, d));
+  }
+
+  if (q.modulo === 'gestion') {
+    if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
+    const esAdmin = nivelDesdeReq(req) === 'ADMIN';
+    if (q.accion) {
+      if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+      if (!['generar', 'abrir'].includes(q.accion)) return responder([400, { error: 'Acción desconocida' }]);
+      return responder(await lanzarMotor(q, d));
+    }
+    if (req.method === 'GET') return responder(await verGestion(db, q));
+    return responder(await cambiarGestion(db, req, esAdmin));
+  }
+
+  if (['mis-dias', 'preferencias', 'push'].includes(q.modulo)) {
+    const emp = await empleadoDe(db, req);
+    if (!emp) return responder([401, { error: 'Entra con tu PIN para ver tus horarios.' }]);
+    const ficha = await fichaDe(db, emp.nombre);
+    if (q.modulo === 'push') {
+      if (req.method === 'GET') return responder([200, { clave: clavePublicaPush() }]);
+      if (req.method === 'POST') { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); return responder([200, { ok: true }]); }
+      if (req.method === 'DELETE') { await borrarSuscripcion(db, String(req.body?.endpoint || q.endpoint || '')); return responder([200, { ok: true }]); }
+    }
+    if (q.modulo === 'preferencias' && req.method === 'PUT') return responder(await guardarPreferencias(db, emp, req.body));
+    if (q.modulo === 'mis-dias') {
+      if (req.method === 'GET') return responder([200, await verMisDias(db, emp, ficha, d)]);
+      if (req.method === 'POST') return responder(await pedirDia(db, emp, ficha, req.body, d));
+      if (req.method === 'DELETE') return responder(await quitarDia(db, emp, q.id, d));
+    }
+    return responder([405, { error: 'Method not allowed' }]);
+  }
+
+  return responder([400, { error: 'Módulo desconocido' }]);
+}
