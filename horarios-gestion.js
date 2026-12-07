@@ -123,7 +123,7 @@ async function verSemana(lunes) {
     div.classList.remove('hidden');
     div.innerHTML = `
         <div class="bloque"><h3>Semana del ${ddmm(lunes)} — ${ESTADOS[semana?.estado] || 'sin programar'}</h3>
-            ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente. Revísalo allí y valídalo: al validar, a cada uno le llega el aviso.</div>' : ''}</div>
+            ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente: el encargado puede retocarlo ahí y gerencia lo valida en Administración → Horarios, como siempre. Al validar, a cada uno le llega el aviso.</div>' : ''}</div>
         <div class="bloque"><h3>Informe de horas</h3>${informe(semana?.resumen)}</div>
         <div class="bloque"><h3>Turnos para extras</h3>${huecos.length ? `<table><tr><th>Día</th><th>Área</th><th>Horario</th><th>Quién lo cubre</th></tr>
             ${huecos.map((h) => `<tr><td>${diaSemana(h.fecha)}</td><td>${esc(h.area)}</td><td>${esc(h.inicio)}–${esc(h.fin)}</td>

@@ -6,7 +6,7 @@ Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 ## Cómo funciona (resumen)
 1. Cada hora, GitHub ejecuta el motor (`.github/workflows/horarios.yml`): abre los plazos que tocan, cierra los vencidos, genera y avisa.
 2. El plazo de la semana del lunes S abre el lunes S − 4 semanas a las 10:00 y cierra el domingo siguiente a las 23:59. Al abrir, aviso a todo el equipo; al generar, aviso a gerencia por Telegram con el informe de horas.
-3. El horario generado aparece en **Horario de turno** como pendiente. Al validarlo, a cada uno le llega «Ya está tu horario».
+3. El horario generado aparece en **Horario de turno** como pendiente (el encargado lo puede retocar). Gerencia lo valida en **Administración → Horarios**, como siempre, y a cada uno le llega «Ya está tu horario».
 4. Gerencia y encargado: **Horario de turno → Automático**. Empleados: **Pedir días y preferencias** en la pantalla principal.
 
 ## 0. Antes de nada: repositorio privado

@@ -336,7 +336,7 @@ async function atenderAviso(db, body, d) {
     return [200, { ok: true, avisados: nombres.length }];
   }
   if (body.tipo === 'horario_generado') {
-    await d.avisarTelegram(conEnlacePanel(`🗓️ <b>Horario generado</b> — semana del ${ddmm(lunes)} (${escTelegram(centro)}).\n${textoResumen(body.resumen)}\nRevísalo y valídalo en Horarios.`, centro));
+    await d.avisarTelegram(conEnlacePanel(`🗓️ <b>Horario generado</b> — semana del ${ddmm(lunes)} (${escTelegram(centro)}).\n${textoResumen(body.resumen)}\nRevísalo en Horario de turno y valídalo en Administración → Horarios.`, centro));
     return [200, { ok: true }];
   }
   if (body.tipo === 'error') {
