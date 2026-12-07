@@ -1,0 +1,171 @@
+"""Comprueba un cuadrante contra la ley, el convenio y las reglas de la casa."""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date
+
+from .calendario import minimos_dia
+from .modelo import AREAS, N_FRANJAS, Cuadrante, DatosSemana, Trabajador, Turno
+
+MAX_SEMANA = 40.0
+MAX_DIA = 9.0
+MIN_TURNO = 3.0
+DESCANSO_FRANJAS = 24  # 12 h
+FRANJAS_DIA = 48       # 24 h
+
+
+@dataclass(frozen=True)
+class Incidencia:
+    codigo: str
+    trabajador_id: str | None
+    fecha: date | None
+    detalle: str
+
+
+def _media_hora(x: float) -> float:
+    return math.floor(x * 2 + 0.5) / 2
+
+
+def horas_objetivo(t: Trabajador, datos: DatosSemana) -> tuple[float, float]:
+    """(mínimo, máximo) de horas de la semana; se prorratea por días de ausencia."""
+    ausentes = sum(datos.ausente(t.id, d) for d in datos.dias)
+    factor = (7 - ausentes) / 7
+    minimo = _media_hora(t.horas_contrato * factor)
+    maximo = _media_hora(min(t.horas_max or t.horas_contrato, MAX_SEMANA) * factor)
+    return minimo, maximo
+
+
+def _absoluta(datos: DatosSemana, fecha: date, franja: int) -> int:
+    return (fecha - datos.lunes).days * FRANJAS_DIA + franja
+
+
+def hay_produccion(datos: DatosSemana, turnos: list[Turno], fecha: date) -> bool:
+    prod = {t.id for t in datos.trabajadores if t.produccion}
+    return any(x.fecha == fecha and x.trabajador_id in prod and not x.extra for x in turnos)
+
+
+def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
+    inc: list[Incidencia] = []
+    turnos = list(c.turnos)
+    por_persona: dict[str, list[Turno]] = defaultdict(list)
+    for x in turnos:
+        if not x.extra:
+            por_persona[x.trabajador_id].append(x)
+    libres_pedidos = {(p.trabajador_id, p.fecha) for p in datos.peticiones if p.tipo == "libre"}
+    anteriores: dict[str, list[Turno]] = defaultdict(list)
+    for x in datos.historial.turnos_semana_anterior:
+        anteriores[x.trabajador_id].append(x)
+
+    for t in datos.activos():
+        propios = por_persona.get(t.id, [])
+        total = sum(x.horas for x in propios)
+        minimo, maximo = horas_objetivo(t, datos)
+        if total > MAX_SEMANA:
+            inc.append(Incidencia("MAS_DE_40", t.id, None, f"{total} h"))
+        if total > maximo:
+            inc.append(Incidencia("HORAS_EXCEDE", t.id, None, f"{total} h de {maximo} h"))
+        if total < minimo:
+            inc.append(Incidencia("HORAS_POR_DEBAJO", t.id, None, f"{total} h de {minimo} h"))
+
+        por_dia: dict[date, list[Turno]] = defaultdict(list)
+        for x in propios:
+            por_dia[x.fecha].append(x)
+        for fecha, lista in sorted(por_dia.items()):
+            if len(lista) > 1:
+                inc.append(Incidencia("TURNO_PARTIDO", t.id, fecha, f"{len(lista)} turnos"))
+            suma = sum(x.horas for x in lista)
+            if suma > MAX_DIA:
+                inc.append(Incidencia("JORNADA_MAS_9H", t.id, fecha, f"{suma} h"))
+            if any(x.horas < MIN_TURNO for x in lista):
+                inc.append(Incidencia("TURNO_CORTO", t.id, fecha, "turno de menos de 3 h"))
+            if datos.ausente(t.id, fecha):
+                inc.append(Incidencia("AUSENCIA_TRABAJADA", t.id, fecha, "trabaja un día de ausencia"))
+            if (t.id, fecha) in libres_pedidos:
+                inc.append(Incidencia("LIBRE_RESERVADO_TRABAJADO", t.id, fecha, "trabaja un día libre reservado"))
+            if any(a not in t.areas for x in lista for a in x.areas):
+                inc.append(Incidencia("AREA_NO_PERMITIDA", t.id, fecha, "área no permitida"))
+
+        # Descanso de 12 h entre jornadas (incluido el salto desde la semana anterior)
+        jornadas: dict[date, tuple[int, int]] = {}
+        for x in anteriores.get(t.id, []) + propios:
+            ini, fin = _absoluta(datos, x.fecha, x.inicio), _absoluta(datos, x.fecha, x.fin)
+            if x.fecha in jornadas:
+                ini, fin = min(ini, jornadas[x.fecha][0]), max(fin, jornadas[x.fecha][1])
+            jornadas[x.fecha] = (ini, fin)
+        fechas = sorted(jornadas)
+        for a, b in zip(fechas, fechas[1:]):
+            if (b - a).days == 1 and b >= datos.lunes:
+                descanso = jornadas[b][0] - jornadas[a][1]
+                if descanso < DESCANSO_FRANJAS:
+                    inc.append(Incidencia("DESCANSO_12H", t.id, b, f"{descanso / 2} h de descanso"))
+
+        libre = [d not in por_dia or datos.ausente(t.id, d) for d in datos.dias]
+        if not any(libre[i] and libre[i + 1] for i in range(6)):
+            inc.append(Incidencia("SIN_2_DIAS_SEGUIDOS", t.id, None, "no tiene 2 días libres seguidos"))
+
+    inc += _cobertura(c, datos, turnos)
+    for h in c.huecos:
+        if not all(datos.dotacion.extra_permitido(h.area, s) for s in range(h.inicio, h.fin)):
+            inc.append(Incidencia("EXTRA_FUERA_DE_HORARIO", None, h.fecha,
+                                  f"hueco de {h.area} en franjas {h.inicio}-{h.fin}: los extras solo van a sala por la tarde"))
+    return inc
+
+
+def _presentes(c: Cuadrante, del_dia: list[Turno], fecha: date, area: str, s: int) -> int:
+    en_turnos = sum(1 for x in del_dia if x.inicio <= s < x.fin and x.areas[s - x.inicio] == area)
+    en_extras = sum(1 for h in c.huecos if h.fecha == fecha and h.area == area and h.inicio <= s < h.fin)
+    return en_turnos + en_extras
+
+
+def _exigido(m, area: str, s: int, produccion: bool) -> int:
+    if area == "cocina" and s in m.franjas_produccion and not produccion:
+        return 0
+    return m.de(area)[s]
+
+
+def _cobertura(c: Cuadrante, datos: DatosSemana, turnos: list[Turno]) -> list[Incidencia]:
+    inc: list[Incidencia] = []
+    por_id = {t.id: t for t in datos.trabajadores}
+    for fecha in datos.dias:
+        m = minimos_dia(fecha, datos)
+        del_dia = [x for x in turnos if x.fecha == fecha]
+        produccion = hay_produccion(datos, turnos, fecha)
+        for area in AREAS:
+            faltan = []
+            for s in range(N_FRANJAS):
+                req = m.de(area)[s]
+                if area == "cocina" and s in m.franjas_produccion and not produccion:
+                    req = 0
+                if not req:
+                    continue
+                hay = sum(1 for x in del_dia if x.inicio <= s < x.fin and x.areas[s - x.inicio] == area)
+                hay += sum(1 for h in c.huecos if h.fecha == fecha and h.area == area and h.inicio <= s < h.fin)
+                if hay < req:
+                    faltan.append(s)
+            if faltan:
+                inc.append(Incidencia("COBERTURA_INSUFICIENTE", None, fecha, f"{area}: franjas {faltan}"))
+            sobran = [s for s in range(N_FRANJAS) if m.con_tope(area, s) and _presentes(c, del_dia, fecha, area, s)
+                      > _exigido(m, area, s, produccion)]
+            if sobran:
+                inc.append(Incidencia("EXCESO_DE_PERSONAL", None, fecha, f"{area}: franjas {sobran}"))
+
+        if m.cocina_sin_relevo:
+            a, b = m.cocina_sin_relevo
+            quienes = {x.trabajador_id for x in del_dia for s in range(max(a, x.inicio), min(b, x.fin))
+                       if x.areas[s - x.inicio] == "cocina"}
+            if len(quienes) > 1:
+                inc.append(Incidencia("RELEVO_EN_COCINA", None, fecha, f"cocina: {sorted(quienes)}"))
+
+        for franja, codigo, permiso in ((m.apertura, "APERTURA_SIN_PERMISO", "puede_abrir"),
+                                        (m.cierre - 1, "CIERRE_SIN_PERMISO", "puede_cerrar")):
+            if franja < 0:
+                continue
+            presentes = [x for x in del_dia if x.inicio <= franja < x.fin]
+            if presentes and not any(
+                not x.extra and x.trabajador_id in por_id and getattr(por_id[x.trabajador_id], permiso)
+                for x in presentes
+            ):
+                inc.append(Incidencia(codigo, None, fecha, "nadie con permiso"))
+    return inc
