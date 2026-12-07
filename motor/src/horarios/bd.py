@@ -1,0 +1,356 @@
+"""El motor contra la base de datos de Fichajes (Turso en producción, sqlite en pruebas).
+
+Tablas: las de `api/_horarios-esquema.js` más `empleados` y `horarios`, que son de la app.
+El empleado se identifica por su nombre tal como está en `empleados.nombre`.
+Reglas de convivencia con la app:
+- Las filas que escribe el motor van a `horarios` como `pendiente` con `notas = 'auto'`.
+- Nunca se borra ni se cambia una fila `validado` ni una `pendiente` hecha a mano.
+- Donde ya hay una fila a mano para esa persona y ese día, el motor no añade otra.
+"""
+from __future__ import annotations
+
+import json
+import math
+import sqlite3
+import time as _time
+import urllib.request
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from typing import Protocol, Sequence
+
+from .carga import dotacion_de_json
+from .modelo import (
+    N_FRANJAS, Ausencia, Cuadrante, DatosSemana, DiaEspecial, Historial, Hueco, Peticion, Refuerzo,
+    Trabajador, Turno, franja_a_hora,
+)
+from .validador import validar
+
+
+# --- conexión -------------------------------------------------------------------------------
+class Bd(Protocol):
+    def ejecutar(self, sql: str, args: Sequence = ()) -> list[dict]: ...
+
+    def lote(self, sentencias: list[tuple[str, Sequence]]) -> None: ...
+
+
+class BdSqlite:
+    def __init__(self, ruta: str | Path) -> None:
+        self.con = sqlite3.connect(str(ruta))
+        self.con.row_factory = sqlite3.Row
+
+    def ejecutar(self, sql: str, args: Sequence = ()) -> list[dict]:
+        cur = self.con.execute(sql, tuple(args))
+        filas = [dict(f) for f in cur.fetchall()] if cur.description else []
+        self.con.commit()
+        return filas
+
+    def lote(self, sentencias: list[tuple[str, Sequence]]) -> None:
+        with self.con:
+            for sql, args in sentencias:
+                self.con.execute(sql, tuple(args))
+
+
+def _arg(v) -> dict:
+    if v is None:
+        return {"type": "null"}
+    if isinstance(v, bool):
+        return {"type": "integer", "value": str(int(v))}
+    if isinstance(v, int):
+        return {"type": "integer", "value": str(v)}
+    if isinstance(v, float):
+        return {"type": "float", "value": v}
+    return {"type": "text", "value": str(v)}
+
+
+def _valor(c: dict):
+    t = c.get("type")
+    if t == "null":
+        return None
+    if t == "integer":
+        return int(c["value"])
+    if t == "float":
+        return float(c["value"])
+    return c.get("value")
+
+
+class BdTurso:
+    """Turso por HTTP (protocolo Hrana, `/v2/pipeline`), sin dependencias."""
+
+    def __init__(self, url: str, token: str, abrir=urllib.request.urlopen) -> None:
+        self.url = url.replace("libsql://", "https://").rstrip("/") + "/v2/pipeline"
+        self.token = token
+        self._abrir = abrir
+
+    def _pipeline(self, sentencias: list[tuple[str, Sequence]]) -> list[dict]:
+        reqs = [{"type": "execute", "stmt": {"sql": sql, "args": [_arg(a) for a in args]}}
+                for sql, args in sentencias] + [{"type": "close"}]
+        peticion = urllib.request.Request(
+            self.url, data=json.dumps({"requests": reqs}).encode(), method="POST",
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        with self._abrir(peticion, timeout=60) as r:
+            cuerpo = json.loads(r.read())
+        salida = []
+        for res in cuerpo["results"][:len(sentencias)]:
+            if res.get("type") != "ok":
+                raise RuntimeError(f"Turso: {res.get('error')}")
+            salida.append(res["response"]["result"])
+        return salida
+
+    def ejecutar(self, sql: str, args: Sequence = ()) -> list[dict]:
+        res = self._pipeline([(sql, args)])[0]
+        nombres = [c["name"] for c in res["cols"]]
+        return [{n: _valor(v) for n, v in zip(nombres, fila)} for fila in res["rows"]]
+
+    def lote(self, sentencias: list[tuple[str, Sequence]]) -> None:
+        if sentencias:
+            self._pipeline([("BEGIN", ())] + list(sentencias) + [("COMMIT", ())])
+
+
+# --- utilidades -----------------------------------------------------------------------------
+def semana_iso(lunes: date) -> str:
+    a, s, _ = lunes.isocalendar()
+    return f"{a}-W{s:02d}"
+
+
+def _norm(nombre: str) -> str:
+    return " ".join(str(nombre).split()).lower()
+
+
+def _hhmm(franja: int) -> str:
+    return franja_a_hora(franja).strftime("%H:%M")
+
+
+def _franja(hhmm: str, hacia_arriba: bool) -> int:
+    """'HH:MM' → franja; si no cae en media hora exacta se redondea (inicio abajo, fin arriba)."""
+    h, m = (int(x) for x in str(hhmm)[:5].split(":"))
+    minutos = h * 60 + m - (7 * 60 + 30)
+    if minutos < 0:
+        minutos += 24 * 60
+    f = (math.ceil if hacia_arriba else math.floor)(minutos / 30)
+    return max(0, min(N_FRANJAS, f))
+
+
+def _area(rol: str) -> str:
+    return "cocina" if str(rol).strip().lower() == "cocina" else "sala"
+
+
+def _fecha(s) -> date | None:
+    return date.fromisoformat(s) if s else None
+
+
+def _ms(dt: datetime) -> int:
+    return int(dt.timestamp() * 1000)
+
+
+# --- sembrar (una vez, desde los JSON del motor) --------------------------------------------
+def sembrar(bd: Bd, carpeta: Path, centro: str) -> list[str]:
+    """Copia plantilla, festivos, especiales y ausencias de los JSON a las tablas.
+
+    Cada persona se guarda con el nombre exacto que tiene en `empleados`. Devuelve los nombres de
+    la plantilla que no aparecen en `empleados` (se guardan igual, con el nombre del JSON).
+    """
+    carpeta = Path(carpeta)
+    leer = lambda n, d=None: json.loads((carpeta / n).read_text(encoding="utf-8")) if (carpeta / n).exists() else d  # noqa: E731
+    en_app = {_norm(r["nombre"]): r["nombre"] for r in bd.ejecutar("SELECT nombre FROM empleados")}
+    faltan, nombre_de = [], {}
+    sentencias = []
+    for t in leer("plantilla.json")["trabajadores"]:
+        nombre = en_app.get(_norm(t["nombre"]))
+        if nombre is None:
+            faltan.append(t["nombre"])
+            nombre = t["nombre"]
+        nombre_de[t["id"]] = nombre
+        tp = t.get("turno_preferido")
+        sentencias.append((
+            "INSERT OR REPLACE INTO horario_fichas (empleado, centro, areas, horas_contrato, horas_max, produccion,"
+            " puede_abrir, puede_cerrar, turno_fijo, preferencia, alta, baja, activo, actualizado_en)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+            (nombre, centro, ",".join(sorted(t["areas"], key=["sala", "cocina"].index)), float(t["horas_contrato"]),
+             t.get("horas_max"), int(bool(t.get("produccion"))), int(t.get("puede_abrir", True)),
+             int(t.get("puede_cerrar", True)), f"{_hhmm(tp[0])}-{_hhmm(tp[1])}" if tp else "",
+             {"mañana": "manana", "tarde": "tarde"}.get(t.get("preferencia") or "", ""),
+             t["alta"], t.get("baja") or "", int(_time.time() * 1000))))
+    for f in leer("festivos.json", []):
+        sentencias.append(("INSERT OR REPLACE INTO horario_festivos (fecha, nombre, modo) VALUES (?,?,?)",
+                           (f["fecha"], f.get("nombre", ""), f.get("modo", "fuerte"))))
+    for e in leer("especiales.json", []):
+        sentencias.append(("INSERT OR REPLACE INTO horario_especiales (fecha, plantilla, refuerzos, notas)"
+                           " VALUES (?,?,?,?)", (e["fecha"], e.get("plantilla") or "",
+                                                 json.dumps(e.get("refuerzos", [])), e.get("motivo", ""))))
+    sentencias.append(("DELETE FROM horario_ausencias", ()))
+    for a in leer("ausencias.json", []):
+        sentencias.append(("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES (?,?,?,?)",
+                           (nombre_de.get(a["trabajador_id"], a["trabajador_id"]), a["desde"],
+                            a.get("hasta") or "", a["tipo"])))
+    bd.lote(sentencias)
+    return faltan
+
+
+# --- leer una semana ------------------------------------------------------------------------
+def _trabajador(f: dict, centro: str) -> Trabajador:
+    tp = None
+    if f.get("turno_fijo"):
+        a, b = f["turno_fijo"].split("-")
+        tp = (_franja(a, False), _franja(b, True))
+    pref = {"manana": "mañana", "tarde": "tarde"}.get(f.get("preferencia") or "")
+    return Trabajador(
+        id=f["empleado"], nombre=f["empleado"].strip(),
+        areas=frozenset(a.strip() for a in str(f["areas"]).split(",") if a.strip()),
+        horas_contrato=float(f["horas_contrato"]),
+        horas_max=float(f["horas_max"]) if f.get("horas_max") is not None else None,
+        produccion=bool(f["produccion"]), puede_abrir=bool(f["puede_abrir"]), puede_cerrar=bool(f["puede_cerrar"]),
+        preferencia=pref, turno_preferido=tp,
+        alta=_fecha(f.get("alta")) or date(2000, 1, 1), baja=_fecha(f.get("baja")), local=centro,
+    )
+
+
+def _turnos_de_filas(filas: list[dict], ids: dict[str, str]) -> list[Turno]:
+    turnos = []
+    for f in filas:
+        wid = ids.get(_norm(f["empleado"]))
+        if wid is None:
+            continue
+        ini, fin = _franja(f["hora_entrada"], False), _franja(f["hora_salida"], True)
+        if fin <= ini:
+            continue
+        cambio = _franja(f["hora_cambio"], False) if f.get("hora_cambio") and f.get("rol_segunda") else fin
+        cambio = max(ini, min(fin, cambio))
+        areas = tuple(_area(f.get("rol_primera")) for _ in range(ini, cambio)) + \
+            tuple(_area(f.get("rol_segunda")) for _ in range(cambio, fin))
+        turnos.append(Turno(wid, date.fromisoformat(f["fecha"]), ini, fin, areas))
+    return turnos
+
+
+def _historial(bd: Bd, centro: str, lunes: date, ids: dict[str, str]) -> Historial:
+    """Semana anterior (descanso de 12 h) y fines de semana y domingos de las 4 anteriores."""
+    desde = lunes - timedelta(28)
+    filas = bd.ejecutar(
+        "SELECT empleado, fecha, hora_entrada, hora_salida, rol_primera, hora_cambio, rol_segunda FROM horarios"
+        " WHERE estado = 'validado' AND LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha < ?",
+        (centro, desde.isoformat(), lunes.isoformat()))
+    turnos = _turnos_de_filas(filas, ids)
+    anterior = tuple(t for t in turnos if t.fecha >= lunes - timedelta(7))
+    if not turnos:
+        return Historial(turnos_semana_anterior=anterior)
+    fines: dict[str, set] = {}
+    domingos: dict[str, int] = {}
+    for t in turnos:
+        if t.fecha.weekday() >= 5:
+            fines.setdefault(t.trabajador_id, set()).add(t.fecha - timedelta(t.fecha.weekday()))
+        if t.fecha.weekday() == 6 and t.fecha >= lunes - timedelta(21):
+            domingos[t.trabajador_id] = domingos.get(t.trabajador_id, 0) + 1
+    return Historial(
+        turnos_semana_anterior=anterior,
+        fines_trabajados={w: len(s) for w, s in fines.items()},
+        domingos_libres_3_semanas={w: 3 - n for w, n in domingos.items()},
+    )
+
+
+def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> DatosSemana:
+    domingo = lunes + timedelta(6)
+    fichas = bd.ejecutar("SELECT * FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))",
+                         (centro,))
+    trabajadores = tuple(_trabajador(f, centro) for f in fichas)
+    ids = {_norm(t.id): t.id for t in trabajadores}
+    festivos = frozenset(date.fromisoformat(f["fecha"]) for f in bd.ejecutar("SELECT fecha, modo FROM horario_festivos")
+                         if (f["modo"] or "fuerte") != "normal")
+    especiales = tuple(
+        DiaEspecial(date.fromisoformat(e["fecha"]), e["plantilla"] or None,
+                    tuple(Refuerzo(r["desde"], r["hasta"], r["area"], r["personas"])
+                          for r in json.loads(e["refuerzos"] or "[]")))
+        for e in bd.ejecutar("SELECT * FROM horario_especiales WHERE fecha BETWEEN ? AND ?",
+                             (lunes.isoformat(), domingo.isoformat())))
+    ausencias = tuple(
+        Ausencia(ids[_norm(a["empleado"])], date.fromisoformat(a["desde"]), _fecha(a["hasta"]), a["tipo"])
+        for a in bd.ejecutar("SELECT * FROM horario_ausencias") if _norm(a["empleado"]) in ids)
+    tipos = {"libre": "libre", "manana": "mañana", "tarde": "tarde"}
+    peticiones = tuple(
+        Peticion(ids[_norm(p["empleado"])], date.fromisoformat(p["fecha"]), tipos[p["tipo"]])
+        for p in bd.ejecutar("SELECT * FROM horario_peticiones WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
+                             " AND fecha BETWEEN ? AND ? ORDER BY creado_en", (centro, lunes.isoformat(), domingo.isoformat()))
+        if _norm(p["empleado"]) in ids and p["tipo"] in tipos)
+    return DatosSemana(
+        lunes=lunes, local=centro, trabajadores=trabajadores,
+        dotacion=dotacion_de_json(json.loads(Path(dotacion_json).read_text(encoding="utf-8"))),
+        festivos=festivos, especiales=especiales, ausencias=ausencias, peticiones=peticiones,
+        historial=_historial(bd, centro, lunes, ids),
+    )
+
+
+# --- escribir el resultado ------------------------------------------------------------------
+def _fila_de_turno(t: Turno) -> tuple[str, str, str, str, str]:
+    cambio = next((k for k in range(1, len(t.areas)) if t.areas[k] != t.areas[0]), None)
+    if cambio is None:
+        return _hhmm(t.inicio), _hhmm(t.fin), t.areas[0], "", ""
+    return _hhmm(t.inicio), _hhmm(t.fin), t.areas[0], _hhmm(t.inicio + cambio), t.areas[cambio]
+
+
+def resumen_resultado(resultado, datos: DatosSemana, conflictos: list[str]) -> dict:
+    horas: dict[str, float] = {}
+    for t in resultado.cuadrante.turnos:
+        horas[t.trabajador_id] = horas.get(t.trabajador_id, 0) + t.horas
+    return {
+        "estado_solver": resultado.estado,
+        "segundos": round(resultado.segundos, 1),
+        "horas": horas,
+        "horas_sobrantes": dict(getattr(resultado, "horas_sobrantes", {}) or {}),
+        "incidencias": [{"codigo": i.codigo, "empleado": i.trabajador_id,
+                         "fecha": i.fecha.isoformat() if i.fecha else None, "detalle": i.detalle}
+                        for i in (resultado.incidencias or validar(resultado.cuadrante, datos))],
+        "conflictos": conflictos,
+    }
+
+
+def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: DatosSemana,
+                         extra_resumen: dict | None = None) -> dict:
+    domingo = lunes + timedelta(6)
+    rango = (lunes.isoformat(), domingo.isoformat())
+    a_mano = {(_norm(f["empleado"]), f["fecha"]) for f in bd.ejecutar(
+        "SELECT empleado, fecha FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
+        " AND NOT (estado = 'pendiente' AND notas = 'auto')", (centro,) + rango)}
+    semana = semana_iso(lunes)
+    ahora = int(_time.time() * 1000)
+    sentencias: list[tuple[str, Sequence]] = [
+        ("DELETE FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
+         " AND estado = 'pendiente' AND notas = 'auto'", (centro,) + rango),
+        ("DELETE FROM horario_huecos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?",
+         (centro, lunes.isoformat())),
+    ]
+    conflictos = []
+    for t in sorted(resultado.cuadrante.turnos, key=lambda t: (t.fecha, t.inicio, t.trabajador_id)):
+        if (_norm(t.trabajador_id), t.fecha.isoformat()) in a_mano:
+            conflictos.append(f"{t.trabajador_id.strip()} {t.fecha.isoformat()}: ya tenía un turno puesto a mano")
+            continue
+        entrada, salida, rol1, cambio, rol2 = _fila_de_turno(t)
+        sentencias.append((
+            "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en,"
+            " notas, rol_primera, hora_cambio, rol_segunda, hora_descanso) VALUES (?,?,?,?,?,?,'pendiente',?,'auto',?,?,?,'')",
+            (t.trabajador_id, centro, t.fecha.isoformat(), entrada, salida, semana, ahora, rol1, cambio, rol2)))
+    for h in resultado.cuadrante.huecos:
+        sentencias.append(("INSERT INTO horario_huecos (centro, lunes, fecha, area, inicio, fin) VALUES (?,?,?,?,?,?)",
+                           (centro, lunes.isoformat(), h.fecha.isoformat(), h.area, _hhmm(h.inicio), _hhmm(h.fin))))
+    resumen = resumen_resultado(resultado, datos, conflictos) | (extra_resumen or {})
+    sentencias.append((
+        "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen, actualizado_en)"
+        " VALUES (?, ?, 0, 0, 'generada', ?, ?) ON CONFLICT (centro, lunes) DO UPDATE SET estado = 'generada',"
+        " resumen = excluded.resumen, actualizado_en = excluded.actualizado_en",
+        (centro, lunes.isoformat(), json.dumps(resumen, ensure_ascii=False), ahora)))
+    bd.lote(sentencias)
+    return resumen
+
+
+def cuadrante_de_bd(bd: Bd, centro: str, lunes: date) -> Cuadrante:
+    """El cuadrante de la semana tal como está en la base (turnos del motor y a mano, y huecos)."""
+    domingo = lunes + timedelta(6)
+    filas = bd.ejecutar(
+        "SELECT * FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?",
+        (centro, lunes.isoformat(), domingo.isoformat()))
+    ids = {_norm(f["empleado"]): f["empleado"] for f in filas}
+    huecos = tuple(Hueco(date.fromisoformat(h["fecha"]), h["area"], _franja(h["inicio"], False), _franja(h["fin"], True))
+                   for h in bd.ejecutar("SELECT * FROM horario_huecos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
+                                        " AND lunes = ?", (centro, lunes.isoformat())))
+    return Cuadrante(lunes, tuple(_turnos_de_filas(filas, ids)), huecos)
+
+
+__all__ = ["Bd", "BdSqlite", "BdTurso", "semana_iso", "sembrar", "cargar_datos_bd", "guardar_resultado_bd",
+           "cuadrante_de_bd", "resumen_resultado"]

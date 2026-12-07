@@ -47,13 +47,10 @@ def _turno_json(t: Turno) -> dict:
             "fin": t.fin, "areas": list(t.areas), "extra": t.extra}
 
 
-def cargar_datos(carpeta: Path, lunes: date) -> DatosSemana:
-    carpeta = Path(carpeta)
-    plantilla = _leer(carpeta / "plantilla.json")
-    local = plantilla["local"]
-    dot = _leer(carpeta / "dotacion.json")
+def dotacion_de_json(dot: dict) -> Dotacion:
+    """Mínimos por franja, topes y reglas de extras tal como están en `dotacion.json`."""
     extras = dot.get("extras", {})
-    dotacion = Dotacion(
+    return Dotacion(
         plantillas={k: {a: tuple(v) for a, v in cols.items()} for k, cols in dot["plantillas"].items()},
         franjas_produccion=frozenset(dot["franjas_produccion"]),
         extras_areas=frozenset(extras.get("areas", ["sala"])),
@@ -63,6 +60,13 @@ def cargar_datos(carpeta: Path, lunes: date) -> DatosSemana:
         topes={k: ({a: (0, 36) for a in v} if isinstance(v, list) else {a: tuple(r) for a, r in v.items()})
                for k, v in dot.get("topes", {}).items()},
     )
+
+
+def cargar_datos(carpeta: Path, lunes: date) -> DatosSemana:
+    carpeta = Path(carpeta)
+    plantilla = _leer(carpeta / "plantilla.json")
+    local = plantilla["local"]
+    dotacion = dotacion_de_json(_leer(carpeta / "dotacion.json"))
     # Solo cuentan para la gente los festivos «fuertes»; uno «normal» se cubre como un día cualquiera
     # (Coran, 7 dic 2026: se elige en cada festivo).
     festivos = frozenset(date.fromisoformat(f["fecha"]) for f in _leer(carpeta / "festivos.json")
