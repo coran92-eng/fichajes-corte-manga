@@ -480,6 +480,10 @@ function configurarBotones() {
         window.location.href = url;
     });
 
+    document.getElementById('btnPedirDias')?.addEventListener('click', () => {
+        window.location.href = '/pedir-dias.html';
+    });
+
     document.getElementById('btnVerTareas')?.addEventListener('click', () => irATareas());
     document.getElementById('btnVerCaja')?.addEventListener('click', () => irACaja());
 

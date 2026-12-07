@@ -1,0 +1,178 @@
+"""Modelo de datos del motor de horarios.
+
+Franjas de media hora: la franja 0 empieza a las 07:30 y la 35 a la 01:00 del
+día siguiente (N_FRANJAS = 36). Una jornada pertenece al día en que empieza.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from typing import Literal
+
+Area = Literal["sala", "cocina"]
+AREAS: tuple[Area, ...] = ("sala", "cocina")
+N_FRANJAS = 36
+_INICIO = datetime(2000, 1, 1, 7, 30)
+
+
+def franja_a_hora(s: int) -> time:
+    return (_INICIO + timedelta(minutes=30 * s)).time()
+
+
+def hora_a_franja(h: time) -> int:
+    minutos = h.hour * 60 + h.minute - (7 * 60 + 30)
+    if minutos < 0:
+        minutos += 24 * 60
+    if minutos % 30:
+        raise ValueError(f"{h} no cae en una media hora exacta")
+    return minutos // 30
+
+
+@dataclass(frozen=True)
+class Trabajador:
+    id: str
+    nombre: str
+    areas: frozenset[Area]
+    horas_contrato: float
+    horas_max: float | None
+    produccion: bool
+    puede_abrir: bool
+    puede_cerrar: bool
+    preferencia: Literal["mañana", "tarde"] | None
+    turno_preferido: tuple[int, int] | None
+    alta: date
+    baja: date | None
+    local: str
+    # Lo que le va mejor cada día de la semana (1 = lunes … 7 = domingo): 'manana', 'tarde' o 'librar'.
+    # Deseo, no garantía (Coran, 7 dic 2026).
+    preferencias_dia: tuple[tuple[int, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Ausencia:
+    trabajador_id: str
+    desde: date
+    hasta: date | None
+    tipo: Literal["vacaciones", "baja", "compensacion"]
+
+    def cubre(self, fecha: date) -> bool:
+        return self.desde <= fecha and (self.hasta is None or fecha <= self.hasta)
+
+
+@dataclass(frozen=True)
+class Dotacion:
+    plantillas: dict[str, dict[Area, tuple[int, ...]]]
+    franjas_produccion: frozenset[int]
+    # Dónde se pueden usar extras (Coran, 7 dic 2026: solo sala y por la tarde).
+    extras_areas: frozenset[Area] = frozenset({"sala"})
+    extras_desde: int = 16  # 15:30
+    # Por plantilla y área, franjas [desde, hasta) donde no puede haber más gente que el mínimo
+    # (Coran, 7 dic 2026: sala L-J todo el día, sala V hasta las 17:30, cocina siempre).
+    topes: dict[str, dict[Area, tuple[int, int]]] = field(default_factory=dict)
+    # Por plantilla, franja desde la que la cocina la lleva una sola persona hasta que cierra
+    # (Coran, 7 dic 2026: «no es viable que los viernes haya un corte en cocina a mitad del servicio»).
+    cocina_sin_relevo: dict[str, int] = field(default_factory=dict)
+
+    def con_tope(self, letra: str, area: str, franja: int) -> bool:
+        rango = self.topes.get(letra, {}).get(area)
+        return rango is not None and rango[0] <= franja < rango[1]
+
+    def extra_permitido(self, area: str, franja: int) -> bool:
+        return area in self.extras_areas and franja >= self.extras_desde
+
+
+@dataclass(frozen=True)
+class Refuerzo:
+    desde: int
+    hasta: int
+    area: Area
+    personas: int
+
+
+@dataclass(frozen=True)
+class DiaEspecial:
+    fecha: date
+    plantilla: str | None
+    refuerzos: tuple[Refuerzo, ...] = ()
+
+
+@dataclass(frozen=True)
+class Peticion:
+    trabajador_id: str
+    fecha: date
+    tipo: Literal["libre", "mañana", "tarde"]
+
+
+@dataclass(frozen=True)
+class Turno:
+    trabajador_id: str
+    fecha: date
+    inicio: int
+    fin: int
+    areas: tuple[Area, ...]
+    extra: bool = False
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.inicio < self.fin <= N_FRANJAS:
+            raise ValueError(f"turno fuera de rango: {self.inicio}-{self.fin}")
+        if len(self.areas) != self.fin - self.inicio:
+            raise ValueError("areas debe tener una entrada por franja")
+
+    @property
+    def horas(self) -> float:
+        return (self.fin - self.inicio) / 2
+
+
+@dataclass(frozen=True)
+class Historial:
+    turnos_semana_anterior: tuple[Turno, ...] = ()
+    fines_trabajados: dict[str, int] = field(default_factory=dict)
+    domingos_libres_3_semanas: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DatosSemana:
+    lunes: date
+    local: str
+    trabajadores: tuple[Trabajador, ...]
+    dotacion: Dotacion
+    festivos: frozenset[date]
+    especiales: tuple[DiaEspecial, ...]
+    ausencias: tuple[Ausencia, ...]
+    peticiones: tuple[Peticion, ...]
+    historial: Historial
+
+    @property
+    def dias(self) -> tuple[date, ...]:
+        return tuple(self.lunes + timedelta(i) for i in range(7))
+
+    def activos(self) -> tuple[Trabajador, ...]:
+        domingo = self.lunes + timedelta(6)
+        return tuple(
+            t for t in self.trabajadores
+            if t.alta <= domingo and (t.baja is None or t.baja >= self.lunes)
+        )
+
+    def ausente(self, trabajador_id: str, fecha: date) -> bool:
+        """Ausente por vacaciones, baja o compensación, o porque ese día aún no estaba de alta
+        o ya se había ido de la empresa."""
+        t = next((x for x in self.trabajadores if x.id == trabajador_id), None)
+        if t and (fecha < t.alta or (t.baja is not None and fecha > t.baja)):
+            return True
+        return any(a.trabajador_id == trabajador_id and a.cubre(fecha) for a in self.ausencias)
+
+
+@dataclass(frozen=True)
+class Hueco:
+    """Una persona que falta en [inicio, fin) para cubrir el mínimo."""
+    fecha: date
+    area: Area
+    inicio: int
+    fin: int
+
+
+@dataclass(frozen=True)
+class Cuadrante:
+    lunes: date
+    turnos: tuple[Turno, ...]
+    huecos: tuple[Hueco, ...] = ()

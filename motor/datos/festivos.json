@@ -1,0 +1,92 @@
+[
+ {
+  "fecha": "2026-12-08",
+  "nombre": "Inmaculada",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2026-12-25",
+  "nombre": "Navidad",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2026-12-26",
+  "nombre": "Sant Esteve",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-01-01",
+  "nombre": "Año Nuevo",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-01-06",
+  "nombre": "Reyes",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-03-26",
+  "nombre": "Viernes Santo",
+  "modo": "normal"
+ },
+ {
+  "fecha": "2027-03-29",
+  "nombre": "Lunes de Pascua",
+  "modo": "normal"
+ },
+ {
+  "fecha": "2027-05-01",
+  "nombre": "Fiesta del Trabajo",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-05-17",
+  "nombre": "Segunda Pascua",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-06-24",
+  "nombre": "Sant Joan",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-09-11",
+  "nombre": "Diada",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-09-24",
+  "nombre": "La Mercè",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-10-12",
+  "nombre": "Hispanidad",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-11-01",
+  "nombre": "Todos los Santos",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-12-06",
+  "nombre": "Constitución",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-12-08",
+  "nombre": "Inmaculada",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2027-12-25",
+  "nombre": "Navidad",
+  "modo": "fuerte"
+ },
+ {
+  "fecha": "2028-01-01",
+  "nombre": "Año Nuevo",
+  "modo": "fuerte"
+ }
+]

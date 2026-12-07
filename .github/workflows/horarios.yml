@@ -1,0 +1,77 @@
+name: Horarios automáticos
+
+# Cada hora: abre los plazos que tocan, cierra los vencidos, genera y avisa (motor/src/horarios/ciclo.py).
+# Lo que se pide desde la app («Abrir plazo ya», «Generar ahora») se hace en la siguiente pasada.
+# Sin secretos: el motor habla con la app con el token OIDC de GitHub (api/_horarios-motor.js), y la
+# app solo acepta este workflow en la rama main de este repositorio.
+on:
+  schedule:
+    - cron: "7 * * * *"
+  workflow_dispatch:
+    inputs:
+      accion:
+        description: "Qué hacer"
+        type: choice
+        options: [ciclo, generar, abrir, sembrar]
+        default: ciclo
+      lunes:
+        description: "Lunes de la semana (AAAA-MM-DD), para generar o abrir"
+        required: false
+        default: ""
+      centro:
+        description: "Centro"
+        required: false
+        default: "Corte de Manga"
+
+# Nunca dos a la vez: dos ciclos simultáneos podrían generar la misma semana dos veces.
+concurrency:
+  group: horarios
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  ciclo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Opcionales: si están, el motor va directo a Turso; si no, a través de la app.
+      TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+      TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+      MOTOR_SECRET: ${{ secrets.MOTOR_SECRET }}
+      APP_URL: ${{ vars.APP_URL || 'https://fichaje-corte-manga.vercel.app' }}
+      ACCION: ${{ inputs.accion || 'ciclo' }}
+      LUNES: ${{ inputs.lunes }}
+      CENTRO: ${{ inputs.centro || 'Corte de Manga' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: motor/pyproject.toml
+      - name: Plantilla cifrada
+        # La plantilla va cifrada con la llave de la app. Si no está en main, se busca en la rama
+        # `datos-horarios` (así se puede actualizar sin tocar el código de la app).
+        run: |
+          if [ ! -f motor/datos/plantilla.cifrada.json ]; then
+            if git fetch --depth=1 origin datos-horarios 2>/dev/null; then
+              git show FETCH_HEAD:plantilla.cifrada.json > motor/datos/plantilla.cifrada.json && echo "Plantilla cifrada de la rama datos-horarios"
+            else
+              echo "Sin plantilla cifrada"
+            fi
+          fi
+      - name: Instalar el motor
+        run: pip install -e motor
+      - name: Ejecutar
+        run: |
+          set -euo pipefail
+          case "$ACCION" in
+            ciclo)   python -m horarios ciclo --centro "$CENTRO" ;;
+            generar) python -m horarios ciclo --centro "$CENTRO" --generar "$LUNES" ;;
+            abrir)   python -m horarios ciclo --centro "$CENTRO" --abrir "$LUNES" ;;
+            sembrar) python -m horarios sembrar --centro "$CENTRO" ;;
+            *) echo "Acción desconocida: $ACCION"; exit 1 ;;
+          esac

@@ -4,9 +4,10 @@
   "description": "App de fichajes con Turso y Vercel",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test \"tests/*.test.mjs\""
   },
   "dependencies": {
-    "@libsql/client": "^0.5.6"
+    "@libsql/client": "^0.5.6",
+    "web-push": "^3.6.7"
   }
 }

@@ -4,3 +4,12 @@ node_modules/
 .DS_Store
 .vercel
 .claude/
+.superpowers/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+motor/salida/
+# Datos personales de la plantilla: no se publican (ver SETUP-HORARIOS.md)
+motor/datos/plantilla.json
+motor/datos/ausencias.json
+motor/datos/referencia/

@@ -2,6 +2,7 @@ import { getDbClient } from "./_db.js";
 import { centroDeEmpleado, centroCanonico, telegramChatDeEmpleado, esEncargadoOSuperior } from "./_tareas-lib.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { escTelegram } from "./_telegram.js";
+import { atenderModulo, alValidarSemana } from "./_horarios-modulos.js";
 
 // El esquema se prepara una vez por instancia, no en cada petición. Antes
 // eran ocho viajes a la base de datos antes de la consulta —cuatro de ellos
@@ -47,6 +48,12 @@ export default async function handler(req, res) {
     const t0 = Date.now();
     await prepararEsquema(db);
     const msEsquema = Date.now() - t0;
+
+    // Creador de horarios automático (peticiones, preferencias, gestión, avisos): vive aquí porque
+    // Vercel gratuito admite 12 funciones y ya están todas usadas. Ver api/_horarios-modulos.js.
+    if (req.query?.modulo) {
+      return await atenderModulo(db, req, res);
+    }
 
     // Modo diagnóstico: dice cuánto ocupa la tabla y en qué se va el tiempo.
     // Sirve para no volver a suponer cuando una pantalla no carga.
@@ -241,6 +248,11 @@ export default async function handler(req, res) {
                 WHERE semana = ? AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))`,
           args: [estado, semana, centro || ''],
         });
+        // Semana validada = publicada: aviso en el móvil a cada uno con turno esa semana. Si el
+        // aviso falla, la validación ya está hecha y no se deshace.
+        if (estado === 'validado' && Number(r.rowsAffected || 0) > 0) {
+          try { await alValidarSemana(db, semana, centro || ''); } catch (e) { console.error("Aviso de horario publicado:", e); }
+        }
         return res.status(200).json({ success: true, filas: Number(r.rowsAffected || 0) });
       }
 

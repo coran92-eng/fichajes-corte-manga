@@ -1,0 +1,130 @@
+"""El motor lee y escribe la base de datos de Fichajes (Turso; en pruebas, sqlite)."""
+from datetime import date, timedelta
+
+import pytest
+
+from conftest import DATOS
+from esquema import bd_sembrada, crear_esquema
+from horarios.bd import BdSqlite, cargar_datos_bd, guardar_resultado_bd, sembrar, semana_iso
+from horarios.calendario import minimos_dia
+from horarios.carga import cargar_datos
+from horarios.generador import generar
+from horarios.validador import validar
+
+LUNES = date(2027, 1, 11)
+CENTRO = "Corte de Manga"
+
+
+@pytest.fixture
+def bd(tmp_path):
+    # Nombres como los escribe la app: con mayúscula y, a veces, un espacio de más («Maikel »).
+    return bd_sembrada(tmp_path / "fichajes.db", CENTRO)
+
+
+def test_semana_iso():
+    assert semana_iso(LUNES) == "2027-W02" and semana_iso(date(2026, 12, 28)) == "2026-W53"
+
+
+def test_sembrar_encuentra_nombres_y_avisa_de_los_que_no_estan(tmp_path):
+    b = BdSqlite(tmp_path / "x.db")
+    crear_esquema(b)
+    b.ejecutar("INSERT INTO empleados (nombre, centro) VALUES ('maikel ', ?)", (CENTRO,))
+    faltan = sembrar(bd=b, carpeta=DATOS, centro=CENTRO)
+    assert "Maikel" not in faltan and "Albert" in faltan
+    fichas = {r["empleado"] for r in b.ejecutar("SELECT empleado FROM horario_fichas")}
+    assert "maikel " in fichas  # se guarda el nombre exacto que tiene la app
+
+
+def test_cargar_desde_la_base_igual_que_desde_los_archivos(bd):
+    a = cargar_datos(DATOS, LUNES)
+    b = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    assert sorted(t.horas_contrato for t in a.activos()) == sorted(t.horas_contrato for t in b.activos())
+    assert {t.id.strip().lower() for t in b.activos()} == {t.id for t in a.activos()}
+    jecko = next(t for t in b.trabajadores if t.id == "Jecko")
+    assert jecko.turno_preferido == (5, 21) and jecko.produccion and jecko.areas == frozenset({"cocina"})
+    assert b.festivos == a.festivos
+    for d in range(7):
+        f = LUNES + timedelta(d)
+        assert minimos_dia(f, a) == minimos_dia(f, b)
+    assert [x.ausente("Niko", LUNES) for x in [b]] == [True]  # ausente esa semana
+
+
+def test_generar_y_guardar_en_la_tabla_de_horarios(bd):
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    r = generar(datos, limite_segundos=20)
+    guardar_resultado_bd(bd, CENTRO, LUNES, r, datos)
+    filas = bd.ejecutar("SELECT * FROM horarios WHERE semana = '2027-W02'")
+    assert filas and all(f["estado"] == "pendiente" and f["notas"] == "auto" for f in filas)
+    assert {f["rol_primera"] for f in filas} <= {"sala", "cocina"}
+    assert all(len(f["hora_entrada"]) == 5 and len(f["hora_salida"]) == 5 for f in filas)
+    # Lo guardado, leído de vuelta, es el mismo cuadrante y cumple todo.
+    from horarios.bd import cuadrante_de_bd
+    c = cuadrante_de_bd(bd, CENTRO, LUNES)
+    assert len(c.turnos) == len(r.cuadrante.turnos) and len(c.huecos) == len(r.cuadrante.huecos)
+    assert validar(c, datos) == []
+    semana = bd.ejecutar("SELECT estado, resumen FROM horario_semanas WHERE lunes = ?", (LUNES.isoformat(),))
+    assert semana[0]["estado"] == "generada" and '"horas"' in semana[0]["resumen"]
+
+
+def test_regenerar_no_toca_lo_validado_ni_lo_hecho_a_mano(bd):
+    for estado, notas, empleado in (("validado", "", "Albert"), ("pendiente", "", "Carlos")):
+        bd.ejecutar("INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado,"
+                    " creado_en, notas, rol_primera) VALUES (?, ?, '2027-01-11', '07:30', '15:30', '2027-W02', ?, 1,"
+                    " ?, 'sala')", (empleado, CENTRO, estado, notas))
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    for _ in range(2):
+        guardar_resultado_bd(bd, CENTRO, LUNES, generar(datos, limite_segundos=10), datos)
+    a_mano = bd.ejecutar("SELECT empleado, estado FROM horarios WHERE notas = '' ORDER BY empleado")
+    assert [(f["empleado"], f["estado"]) for f in a_mano] == [("Albert", "validado"), ("Carlos", "pendiente")]
+    # Y no se duplica nadie ese día: donde hay fila a mano, el motor no pone otra.
+    dobles = bd.ejecutar("SELECT empleado, fecha, COUNT(*) n FROM horarios GROUP BY empleado, fecha HAVING n > 1")
+    assert dobles == []
+
+
+def test_historial_sale_de_la_semana_anterior_validada(bd):
+    bd.ejecutar("INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado,"
+                " creado_en, notas, rol_primera) VALUES ('Carlos', ?, '2027-01-10', '17:30', '01:30', '2027-W01',"
+                " 'validado', 1, '', 'sala')", (CENTRO,))
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    t = datos.historial.turnos_semana_anterior
+    assert len(t) == 1 and (t[0].trabajador_id, t[0].inicio, t[0].fin) == ("Carlos", 20, 36)
+
+
+def test_turso_por_http_manda_y_lee_bien():
+    import io
+    import json as _json
+    from horarios.bd import BdTurso
+    enviado = {}
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def abrir(req, timeout):
+        enviado["url"], enviado["auth"] = req.full_url, req.headers["Authorization"]
+        enviado["cuerpo"] = _json.loads(req.data)
+        res = {"type": "ok", "response": {"type": "execute", "result": {
+            "cols": [{"name": "nombre"}, {"name": "horas"}, {"name": "baja"}, {"name": "h"}],
+            "rows": [[{"type": "text", "value": "Paola"}, {"type": "integer", "value": "30"},
+                      {"type": "null"}, {"type": "float", "value": 7.5}]]}}}
+        return Resp(_json.dumps({"results": [res, {"type": "ok", "response": {"type": "close"}}]}).encode())
+
+    bd = BdTurso("libsql://cdm-x.turso.io", "tk", abrir=abrir)
+    filas = bd.ejecutar("SELECT ? AS a, ? AS b, ? AS c", ("x", 3, None))
+    assert enviado["url"] == "https://cdm-x.turso.io/v2/pipeline" and enviado["auth"] == "Bearer tk"
+    args = enviado["cuerpo"]["requests"][0]["stmt"]["args"]
+    assert args == [{"type": "text", "value": "x"}, {"type": "integer", "value": "3"}, {"type": "null"}]
+    assert filas == [{"nombre": "Paola", "horas": 30, "baja": None, "h": 7.5}]
+
+
+def test_preferencias_habituales_y_informe_en_el_resumen(bd):
+    bd.ejecutar("INSERT INTO horario_preferencias (empleado, dia, valor) VALUES ('Paola', 1, 'tarde'),"
+                " ('Paola', 2, 'librar'), ('Paola', 3, 'igual')")
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    paola = next(t for t in datos.trabajadores if t.id == "Paola")
+    assert dict(paola.preferencias_dia) == {1: "tarde", 2: "librar"}
+    resumen = guardar_resultado_bd(bd, CENTRO, LUNES, generar(datos, limite_segundos=10), datos)
+    assert {"horas_que_faltan", "podrian_hacerlas", "horas_sobrantes"} <= set(resumen)
