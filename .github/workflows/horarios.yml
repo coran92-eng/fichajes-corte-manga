@@ -62,6 +62,19 @@ jobs:
       - name: Instalar el motor
         if: steps.config.outputs.listo == 'si'
         run: pip install -e motor
+      - name: Datos de la plantilla (solo para sembrar)
+        # La plantilla real no está en el repositorio (datos personales): va en dos secretos.
+        if: steps.config.outputs.listo == 'si' && env.ACCION == 'sembrar'
+        env:
+          PLANTILLA_JSON: ${{ secrets.PLANTILLA_JSON }}
+          AUSENCIAS_JSON: ${{ secrets.AUSENCIAS_JSON }}
+        run: |
+          if [ -z "$PLANTILLA_JSON" ]; then
+            echo "Falta el secreto PLANTILLA_JSON (ver SETUP-HORARIOS.md, paso 5)."; exit 1
+          fi
+          printf '%s' "$PLANTILLA_JSON" > motor/datos/plantilla.json
+          printf '%s' "${AUSENCIAS_JSON:-[]}" > motor/datos/ausencias.json
+          python -c "import json; json.load(open('motor/datos/plantilla.json')); json.load(open('motor/datos/ausencias.json')); print('JSON correcto')"
       - name: Ejecutar
         if: steps.config.outputs.listo == 'si'
         run: |

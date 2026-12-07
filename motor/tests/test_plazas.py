@@ -6,7 +6,7 @@ from horarios.plazas import plazas_libranza, reserva_viable
 from fabricas import LUNES, SABADO
 
 
-def test_plazas_semana_11_enero(datos):  # Niko de vacaciones, Noelia de baja
+def test_plazas_semana_11_enero(datos):  # dos personas ausentes esa semana
     p = plazas_libranza(datos)
     dias = [datos.lunes + timedelta(i) for i in range(7)]
     # Picos tras las revisiones de Coran: L-J y domingo 2 en sala; cocina nunca más de 1.

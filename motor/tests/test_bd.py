@@ -46,7 +46,7 @@ def test_cargar_desde_la_base_igual_que_desde_los_archivos(bd):
     for d in range(7):
         f = LUNES + timedelta(d)
         assert minimos_dia(f, a) == minimos_dia(f, b)
-    assert [x.ausente("Niko", LUNES) for x in [b]] == [True]  # vacaciones de Niko
+    assert [x.ausente("Niko", LUNES) for x in [b]] == [True]  # ausente esa semana
 
 
 def test_generar_y_guardar_en_la_tabla_de_horarios(bd):

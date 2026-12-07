@@ -9,11 +9,9 @@ Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 3. El horario generado aparece en **Horario de turno** como pendiente (el encargado lo puede retocar). Gerencia lo valida en **Administración → Horarios**, como siempre, y a cada uno le llega «Ya está tu horario».
 4. Gerencia y encargado: **Horario de turno → Automático**. Empleados: **Pedir días y preferencias** en la pantalla principal.
 
-## 0. Antes de nada: repositorio privado
-El motor guarda en `motor/datos/` la plantilla (nombres, horas, vacaciones y bajas). Son datos personales: el repositorio **tiene que ser privado** antes de juntar esta rama con `main`.
-
-GitHub → `fichajes-corte-manga` → **Settings** → **General** → abajo del todo, **Change repository visibility** → **Make private**.
-(Vercel sigue desplegando igual. GitHub Actions da 2.000 minutos al mes gratis en privados; esto gasta unos 800.)
+## 0. Datos personales
+La plantilla real (nombres, horas, vacaciones y bajas) **no está en el repositorio**, que es público: solo se carga una vez en la base de datos con dos secretos (paso 5). Las pruebas que la usan se saltan en GitHub y corren en local.
+Aun así, conviene hacer **privado** el repositorio (Settings → General → abajo del todo, Change repository visibility → Make private): Vercel sigue igual y GitHub Actions da 2.000 minutos al mes gratis (esto gasta unos 800).
 
 ## 1. Generar las claves (en el Mac, en la carpeta del proyecto)
 ```bash
@@ -56,7 +54,11 @@ Vercel → proyecto de Fichajes → **Settings** → **Environment Variables** (
 Después: **Deployments** → el último → **Redeploy**.
 
 ## 5. Cargar la plantilla en la base de datos (una vez)
-GitHub → **Actions** → **Horarios automáticos** → **Run workflow** → acción **sembrar** → Run.
+1. En GitHub, dos secretos más (como en el paso 2), con el contenido de los archivos que están en el baúl, carpeta `07 Diseño/Datos para sembrar`:
+   - `PLANTILLA_JSON` → todo el texto de `plantilla.json`
+   - `AUSENCIAS_JSON` → todo el texto de `ausencias.json`
+2. GitHub → **Actions** → **Horarios automáticos** → **Run workflow** → acción **sembrar** → Run.
+3. Después puedes borrar esos dos secretos: ya no hacen falta (los cambios se hacen en la app).
 En el registro del paso «Ejecutar» sale si algún nombre de `motor/datos/plantilla.json` no está igual en Fichajes. Si sale alguno, corrígelo en **Automático → Plantilla**.
 
 ## 6. Repasar en la app (Horario de turno → Automático)
