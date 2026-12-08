@@ -197,10 +197,18 @@
             transform: none;
         }
 
+        /* Flota arriba: en el iPad del bar la página suele estar bajada y un
+           aviso en su sitio quedaba fuera de la pantalla. */
         .message {
+            position: fixed;
+            top: max(12px, env(safe-area-inset-top));
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(560px, calc(100vw - 24px));
+            z-index: 2500;
             padding: 15px;
-            border-radius: 8px;
-            margin-bottom: 20px;
+            border-radius: 10px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
             text-align: center;
             font-weight: 600;
             display: none;

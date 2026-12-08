@@ -729,14 +729,11 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             }
 
             if (data.motivo === 'red') {
-                btnElements.forEach(btn => btn.disabled = false);
-                const seguir = confirm(
-                    'Solo se puede fichar desde el local.\n\n' +
-                    'Si tienes que fichar desde fuera, un responsable puede autorizarlo.\n\n' +
-                    'Aceptar = pedir autorización\nCancelar = volver'
-                );
-                if (!seguir) return;
-                const clave = prompt('Contraseña del responsable:');
+                const clave = await pedirClaveResponsable({
+                    titulo: 'Fuera del local',
+                    texto: 'Solo se puede fichar desde el local. Si hay un motivo real, un responsable puede autorizarlo.',
+                    error: passwordResponsable ? 'Contraseña incorrecta. Prueba otra vez.' : '',
+                });
                 if (!clave) return;
                 return registrarFichaje(tipo, horaPrevista, clave, motivo);
             }
@@ -746,14 +743,11 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             // autorizar ese fichaje concreto, igual que con la excepción de
             // red: queda registrado como excepción, no como algo normal.
             if (data.motivo === 'identidad') {
-                btnElements.forEach(btn => btn.disabled = false);
-                const seguir = confirm(
-                    'Para fichar hace falta tu PIN o tu móvil.\n\n' +
-                    'Un encargado puede autorizar este fichaje.\n\n' +
-                    'Aceptar = pedir autorización\nCancelar = volver'
-                );
-                if (!seguir) return;
-                const clave = prompt('Contraseña de encargado o gerencia:');
+                const clave = await pedirClaveResponsable({
+                    titulo: 'Hace falta un encargado',
+                    texto: `Para fichar la ${ETIQUETA_TIPO[tipo] || 'fichaje'} de ${empleado} sin su móvil, un encargado o gerencia tiene que autorizarlo aquí.`,
+                    error: passwordResponsable ? 'Contraseña incorrecta. Prueba otra vez.' : '',
+                });
                 if (!clave) return;
                 return registrarFichaje(tipo, horaPrevista, clave, motivo);
             }
@@ -813,6 +807,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
         mostrarMensaje('✗ Error al guardar. Intenta de nuevo.', 'error');
     } finally {
         btnElements.forEach(btn => btn.disabled = false);
+        actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
     }
 }
 
@@ -1068,11 +1063,70 @@ function reproducirSonidoConfirmacion() {
     } catch {}
 }
 
+// Flota arriba de la pantalla (ver .message en index.html): en el iPad del bar la
+// página suele estar bajada y un aviso en su sitio no se veía.
 function mostrarMensaje(texto, tipo) {
     const msgEl = document.getElementById('message');
     msgEl.textContent = texto;
     msgEl.className = `message ${tipo}`;
-    setTimeout(() => { msgEl.className = 'message'; }, 3000);
+    clearTimeout(mostrarMensaje.t);
+    mostrarMensaje.t = setTimeout(() => { msgEl.className = 'message'; }, tipo === 'error' ? 6000 : 3500);
+}
+
+/** Pide la contraseña y la comprueba; si falla, vuelve a pedirla. true si queda autorizado. */
+async function autorizarConResponsable({ titulo, texto }) {
+    let error = '';
+    for (;;) {
+        const clave = await pedirClaveResponsable({ titulo, texto, error });
+        if (!clave) return false;
+        if (await validarResponsable(clave)) return true;
+        error = 'Contraseña incorrecta. Prueba otra vez.';
+    }
+}
+
+/**
+ * Pide la contraseña de encargado o gerencia dentro de la propia pantalla.
+ * Antes iba con confirm() y prompt(): en el iPad del bar (app en la pantalla de
+ * inicio) esas ventanas del sistema pueden no abrirse, y la contraseña se veía
+ * escrita delante de todos. Devuelve la clave, o null si se cancela.
+ */
+function pedirClaveResponsable({ titulo, texto, error = '' }) {
+    return new Promise(resolve => {
+        document.getElementById('autorizaModal')?.remove();
+        const velo = document.createElement('div');
+        velo.id = 'autorizaModal';
+        velo.setAttribute('role', 'dialog');
+        velo.setAttribute('aria-modal', 'true');
+        velo.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+        velo.innerHTML = `
+            <form style="background:#fff;border-radius:16px;padding:20px;width:min(420px,100%);box-shadow:0 20px 50px rgba(0,0,0,.3);font-family:inherit">
+                <h3 style="margin:0 0 8px;font-size:18px;color:#111827"></h3>
+                <p data-texto style="margin:0 0 14px;font-size:15px;line-height:1.45;color:#374151"></p>
+                <label style="display:block;font-size:13px;font-weight:600;color:#4b5563;margin-bottom:6px">Contraseña de encargado o gerencia</label>
+                <input type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+                    style="width:100%;box-sizing:border-box;font-size:17px;padding:12px;border:1px solid #d1d5db;border-radius:10px">
+                <p data-error style="margin:8px 0 0;font-size:14px;font-weight:600;color:#b91c1c;min-height:0"></p>
+                <div style="display:flex;gap:10px;margin-top:16px">
+                    <button type="button" data-cancelar style="flex:1;padding:13px;border:none;border-radius:10px;background:#e5e7eb;color:#111827;font-size:16px;font-weight:600">Volver</button>
+                    <button type="submit" data-autorizar style="flex:1;padding:13px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-size:16px;font-weight:600">Autorizar</button>
+                </div>
+            </form>`;
+        velo.querySelector('h3').textContent = titulo;
+        velo.querySelector('[data-texto]').textContent = texto;
+        velo.querySelector('[data-error]').textContent = error;
+        const input = velo.querySelector('input');
+        const cerrar = (valor) => { velo.remove(); resolve(valor); };
+        velo.querySelector('form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const clave = input.value.trim();
+            if (!clave) { velo.querySelector('[data-error]').textContent = 'Escribe la contraseña.'; input.focus(); return; }
+            cerrar(clave);
+        });
+        velo.querySelector('[data-cancelar]').addEventListener('click', () => cerrar(null));
+        velo.addEventListener('keydown', (e) => { if (e.key === 'Escape') cerrar(null); });
+        document.body.appendChild(velo);
+        setTimeout(() => input.focus(), 50);
+    });
 }
 
 let undoTimer = null;
@@ -1545,7 +1599,12 @@ function notaDeEstado(tipo, ultimo) {
         + 'Si no es así, ficha tu salida para cerrarlo, o pide a un encargado que te lo arregle en «Arreglar fichajes».';
 }
 
+// El último estado pintado: al terminar un fichaje (bien o mal) se vuelve a él,
+// en vez de dejar todos los botones encendidos.
+let estadoBotones = { tipo: null, ultimo: null };
+
 function actualizarEstadoBotones(tipo, ultimo = null) {
+    estadoBotones = { tipo, ultimo };
     const btnEntrada = document.getElementById('btnEntrada');
     const btnSalida = document.getElementById('btnSalida');
     const btnDescansoIni = document.getElementById('btnDescansoIni');
@@ -2465,12 +2524,11 @@ async function confirmarEntrada() {
     // autoriza y ese tiempo queda registrado. Un fichaje que no refleja el
     // trabajo real no protege a nadie.
     document.getElementById('entAutorizar').onclick = async () => {
-        const clave = prompt('Contraseña del responsable para autorizar la entrada anticipada:');
-        if (!clave) return;
-        if (!(await validarResponsable(clave))) {
-            mostrarMensaje('✗ Contraseña incorrecta: no se ha fichado', 'error');
-            return;
-        }
+        const ok = await autorizarConResponsable({
+            titulo: 'Entrada anticipada',
+            texto: `Un encargado o gerencia autoriza empezar ${formatoEspera(faltan)} antes de las ${horaPrevista}.`,
+        });
+        if (!ok) return;
         cerrarEntModal();
         await registrarFichaje('entrada', horaPrevista, '',
             `Entrada anticipada autorizada por un responsable (${formatoEspera(faltan)} antes de las ${horaPrevista}).`);
@@ -2555,12 +2613,11 @@ function avisarSalidaAnticipada(horaSalida, faltan) {
         // le mandan a casa), un responsable lo autoriza y queda registrado. Un
         // fichaje que no refleja la jornada real no protege a nadie.
         document.getElementById('salAutorizar').onclick = async () => {
-            const clave = prompt('Contraseña del responsable para autorizar la salida anticipada:');
-            if (!clave) return;
-            if (!(await validarResponsable(clave))) {
-                mostrarMensaje('✗ Contraseña incorrecta: no se ha fichado', 'error');
-                return;
-            }
+            const ok = await autorizarConResponsable({
+                titulo: 'Salida anticipada',
+                texto: `Un encargado o gerencia autoriza salir ${formatoEspera(faltan)} antes de las ${horaSalida}.`,
+            });
+            if (!ok) return;
             cerrarSalModal();
             resolve('autorizado');
         };
