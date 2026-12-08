@@ -1,12 +1,15 @@
 name: Horarios automáticos
 
-# Cada hora: abre los plazos que tocan, cierra los vencidos, genera y avisa (motor/src/horarios/ciclo.py).
+# Cada 15 minutos: mira quién no ha fichado o no ha cerrado el turno (api/_reloj.js) y pasa el ciclo del
+# motor: abre los plazos que tocan, cierra los vencidos, genera y avisa (motor/src/horarios/ciclo.py).
+# GitHub no garantiza la hora exacta (a veces se salta pasadas): la app del iPad del bar también hace de
+# reloj cada 5 minutos.
 # Lo que se pide desde la app («Abrir plazo ya», «Generar ahora») se hace en la siguiente pasada.
 # Sin secretos: el motor habla con la app con el token OIDC de GitHub (api/_horarios-motor.js), y la
 # app solo acepta este workflow en la rama main de este repositorio.
 on:
   schedule:
-    - cron: "7 * * * *"
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:
       accion:
@@ -46,6 +49,13 @@ jobs:
       LUNES: ${{ inputs.lunes }}
       CENTRO: ${{ inputs.centro || 'Corte de Manga' }}
     steps:
+      - name: Reloj de avisos
+        if: ${{ env.ACCION == 'ciclo' }}
+        continue-on-error: true
+        run: |
+          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=fichajes-horarios" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          curl -sf -X POST -H "Authorization: Bearer $TOKEN" "$APP_URL/api/horarios?modulo=reloj"; echo
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:

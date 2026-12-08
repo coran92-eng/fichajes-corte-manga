@@ -16,6 +16,12 @@ import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, ll
 import { atenderMotor, esDelMotor, llaveDeLaApp } from './_horarios-motor.js';
 import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
 import { avisarTelegram as avisarTelegramReal, conEnlacePanel, escTelegram } from './_telegram.js';
+import { GERENCIA, avisarGerencia } from './_avisos.js';
+import { revisarReloj } from './_reloj.js';
+import { quienPide } from './_acceso.js';
+
+// El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
+const RELOJ_CADA_MS = 4 * 60_000;
 
 const PREFERENCIAS = ['manana', 'tarde', 'librar', 'igual'];
 const AREAS = ['sala', 'cocina'];
@@ -346,11 +352,23 @@ async function atenderAviso(db, body, d) {
     return [200, { ok: true, avisados: nombres.length }];
   }
   if (body.tipo === 'horario_generado') {
-    await d.avisarTelegram(conEnlacePanel(`🗓️ <b>Horario generado</b> — semana del ${ddmm(lunes)} (${escTelegram(centro)}).\n${textoResumen(body.resumen)}\nRevísalo en Horario de turno y valídalo en Administración → Horarios.`, centro));
+    const resumen = textoResumen(body.resumen);
+    await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'horario_generado', centro,
+      titulo: `Horario de la semana del ${ddmm(lunes)} listo para revisar`,
+      texto: resumen.replace(/<[^>]+>/g, '').slice(0, 300) || 'Revísalo y valídalo.',
+      url: '/horarios-gestion.html',
+      telegram: { html: conEnlacePanel(`🗓️ <b>Horario generado</b> — semana del ${ddmm(lunes)} (${escTelegram(centro)}).\n${resumen}\nRevísalo en Horario de turno y valídalo en Administración → Horarios.`, centro) },
+    }, d);
     return [200, { ok: true }];
   }
   if (body.tipo === 'error') {
-    await d.avisarTelegram(`⚠️ <b>No se pudo generar</b> el horario de la semana del ${ddmm(lunes)}: ${escTelegram(String(body.error || '').slice(0, 300))}`);
+    const motivo = String(body.error || '').slice(0, 300);
+    await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'motor_error', centro,
+      titulo: `No se pudo generar el horario del ${ddmm(lunes)}`, texto: motivo, url: '/horarios-gestion.html',
+      telegram: { html: `⚠️ <b>No se pudo generar</b> el horario de la semana del ${ddmm(lunes)}: ${escTelegram(motivo)}` },
+    }, d);
     return [200, { ok: true }];
   }
   return [400, { error: 'Aviso desconocido' }];
@@ -366,8 +384,17 @@ export async function alValidarSemana(db, semana, centro, deps = {}) {
           AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))`, args: [semana, centro || ''],
   });
   const nombres = r.rows.map((f) => f.empleado);
+  // Si la semana ya estaba publicada, esto es un cambio: que se note en el aviso.
+  const yaPublicada = lunes ? (await db.execute({
+    sql: `SELECT 1 FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ? AND estado = 'publicada'`,
+    args: [centro || '', lunes],
+  })).rows.length > 0 : false;
   if (nombres.length) {
-    await d.enviarPush(db, nombres, { titulo: 'Ya está tu horario', cuerpo: lunes ? `Semana del ${ddmm(lunes)}` : '', url: '/horario-empleado.html' });
+    await d.enviarPush(db, nombres, {
+      titulo: yaPublicada ? 'Ha cambiado tu horario' : 'Ya está tu horario',
+      cuerpo: lunes ? `Semana del ${ddmm(lunes)}${yaPublicada ? '. Míralo por si te afecta.' : ''}` : '',
+      url: '/horario-empleado.html',
+    });
   }
   if (lunes) {
     await db.execute({
@@ -402,6 +429,46 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!(await esDelMotor(req, { obtenerClaves: d.obtenerClaves }))) return responder([403, { error: 'No autorizado' }]);
     if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
     return responder(await atenderAviso(db, req.body || {}, d));
+  }
+
+  if (q.modulo === 'push-gerencia') {
+    // Los avisos urgentes de gerencia llegan al móvil de quien tenga la sesión de gerencia.
+    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    if (req.method === 'GET') {
+      const n = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', args: [GERENCIA] });
+      return responder([200, { clave: (await llavesVapid(db)).publica, activos: Number(n.rows[0]?.n || 0) }]);
+    }
+    if (req.method === 'POST' && q.accion === 'prueba') {
+      const r = await d.enviarPush(db, [GERENCIA], {
+        titulo: 'Aviso de prueba', cuerpo: 'Así te llegarán los avisos urgentes de gerencia.', url: '/hoy.html',
+      });
+      if (!r.enviados) return responder([404, { error: 'Este móvil no tiene los avisos de gerencia activados.' }]);
+      return responder([200, { enviados: r.enviados }]);
+    }
+    if (req.method === 'POST') {
+      try { await guardarSuscripcion(db, GERENCIA, req.body?.suscripcion); } catch (e) { return responder([400, { error: e.message }]); }
+      return responder([200, { ok: true }]);
+    }
+    if (req.method === 'DELETE') {
+      await db.execute({ sql: 'DELETE FROM push_suscripciones WHERE endpoint = ? AND empleado = ?', args: [String(req.body?.endpoint || ''), GERENCIA] });
+      return responder([200, { ok: true }]);
+    }
+    return responder([405, { error: 'Method not allowed' }]);
+  }
+
+  if (q.modulo === 'reloj') {
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    const centro = q.centro || req.body?.centro || '';
+    const motor = await esDelMotor(req, { obtenerClaves: d.obtenerClaves });
+    if (!motor && !(await quienPide(db, req, centro))) return responder([401, { error: 'No autorizado' }]);
+    const ahora = d.ahora();
+    const ultima = Number((await db.execute("SELECT valor FROM horario_config WHERE clave = 'reloj_ultima'")).rows[0]?.valor || 0);
+    if (ultima && ahora - ultima < RELOJ_CADA_MS) return responder([200, { ok: true, omitido: true }]);
+    await db.execute({
+      sql: "INSERT INTO horario_config (clave, valor) VALUES ('reloj_ultima', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
+      args: [String(ahora)],
+    });
+    return responder([200, { ok: true, ...(await revisarReloj(db, ahora, d)) }]);
   }
 
   if (q.modulo === 'gestion') {

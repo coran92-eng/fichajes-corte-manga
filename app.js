@@ -128,6 +128,21 @@ function arrancar() {
     inicializar();
     actualizarReloj();
     setInterval(actualizarReloj, 1000);
+    latirRelojDeAvisos();
+    setInterval(latirRelojDeAvisos, 5 * 60 * 1000);
+}
+
+/**
+ * La app hace de reloj de los avisos: mientras esté abierta y a la vista (el
+ * iPad del bar lo está todo el día), cada 5 minutos le pide al servidor que
+ * mire quién no ha fichado o no ha cerrado el turno. El servidor no repite
+ * avisos ni hace más de una pasada cada 4 minutos, así que da igual cuántos
+ * aparatos lo pidan. GitHub hace lo mismo cada 15 minutos, de respaldo.
+ */
+function latirRelojDeAvisos() {
+    if (document.visibilityState !== 'visible') return;
+    const centro = encodeURIComponent(centroActual || '');
+    fetch(`/api/horarios?modulo=reloj&centro=${centro}`, { method: 'POST' }).catch(() => {});
 }
 
 /**

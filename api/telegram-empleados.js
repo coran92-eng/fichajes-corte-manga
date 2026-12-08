@@ -60,6 +60,7 @@ import {
   crearApertura as cajaCrearApertura, confirmarApertura as cajaConfirmarApertura,
   guardarCierre as cajaGuardarCierre,
 } from "./caja.js";
+import { avisarGerencia } from './_avisos.js';
 import { avisarEmpleado, hayBotEmpleadosConfigurado, responderCallbackEmpleado } from "./_telegram-empleados.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 
@@ -474,11 +475,8 @@ async function completarTarea(db, req, empleado, instanciaId, extra = {}) {
   // Mismo aviso al dueño que si se hubiera completado desde la app: el canal
   // de origen no debería cambiar lo que él ve.
   const horaTexto = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }).format(ahora);
-  await avisarTelegram(conEnlacePanel(
-    `✅ <b>${escTelegram(t.nombre)}</b> completada por ${escTelegram(empleado.nombre)} a las ${horaTexto} (por Telegram)`
-    + (fueraDePlazo ? ' — fuera de plazo ⚠️' : ''),
-    centro
-  ));
+  // Una tarea hecha ya no avisa a gerencia (se ve en «Hoy»), venga de donde venga.
+  void horaTexto;
 
   return { ok: true, estado: estadoFinal, nombre: t.nombre };
 }
@@ -660,11 +658,11 @@ async function ficharPorUbicacion(db, req, empleado, chatId, message) {
   await avisarEmpleado(chatId, `✅ Registrado: ${VERBO_FICHAJE_LARGO[tipo]} a las ${hora.slice(0, 5)}.`);
 
   const VERBO_CORTO = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'vuelta de descanso' };
-  await avisarTelegram(conEnlacePanel(
-    `📍 <b>${escTelegram(empleado.nombre)}</b> ha fichado su ${VERBO_CORTO[tipo]} a las ${hora.slice(0, 5)} por Telegram `
-    + `(a ${distanciaRedondeada} m del local).`,
-    centro
-  ));
+  await avisarGerencia(db, {
+    nivel: 'resumen', tipo: 'fichaje_telegram', centro,
+    titulo: `${empleado.nombre} fichó su ${VERBO_CORTO[tipo]} por Telegram`,
+    texto: `A las ${hora.slice(0, 5)}, a ${distanciaRedondeada} m del local.`, url: '/panel.html',
+  });
 }
 
 // ── Solicitud de corrección de fichaje desde el chat ──────────
@@ -708,11 +706,16 @@ async function guardarSolicitudCorreccion(db, req, empleado, chatId, fecha, tipo
     empleado: empleado.nombre, centro, payload: { tipo_fichaje: tipoFichaje, fecha, hora_propuesta: hora, origen: 'telegram' },
   });
 
-  await avisarTelegram(conEnlacePanel(
-    `✏️ <b>${escTelegram(empleado.nombre)}</b> ha pedido corregir su ${escTelegram(tipoFichaje.replace(/_/g, ' '))} `
-    + `del ${fecha} a las ${escTelegram(hora)} (por Telegram).\nMotivo: ${escTelegram(motivo)}`,
-    centro
-  ));
+  await avisarGerencia(db, {
+    nivel: 'momento', tipo: 'correccion', centro,
+    titulo: `${empleado.nombre} pide corregir un fichaje`,
+    texto: `Su ${tipoFichaje.replace(/_/g, ' ')} del ${fecha} a las ${hora}. Motivo: ${motivo}`, url: '/hoy.html',
+    telegram: { html: conEnlacePanel(
+      `✏️ <b>${escTelegram(empleado.nombre)}</b> ha pedido corregir su ${escTelegram(tipoFichaje.replace(/_/g, ' '))} `
+      + `del ${fecha} a las ${escTelegram(hora)} (por Telegram).\nMotivo: ${escTelegram(motivo)}`,
+      centro
+    ) },
+  });
   await avisarEmpleado(chatId, '✅ Solicitud enviada. Te aviso en cuanto se resuelva.');
 }
 
@@ -948,10 +951,14 @@ async function crearNotaTurno(db, req, empleado, cfg, chatId, tipo, argumentos) 
 
   const emoji = tipo === 'incidencia' ? '🔧' : '📦';
   const titulo = tipo === 'incidencia' ? 'Nueva incidencia' : 'Se ha acabado algo';
-  await avisarTelegram(conEnlacePanel(
-    `${emoji} ${titulo} en ${escTelegram(centro)}: ${escTelegram(texto)} (por Telegram).\n(${escTelegram(empleado.nombre)})`,
-    centro
-  ));
+  await avisarGerencia(db, {
+    nivel: 'momento', tipo: tipo === 'incidencia' ? 'incidencia' : 'falta', centro,
+    titulo: `${titulo} en ${centro}`, texto: `${texto} (${empleado.nombre}, por Telegram)`, url: '/hoy.html',
+    telegram: { html: conEnlacePanel(
+      `${emoji} ${titulo} en ${escTelegram(centro)}: ${escTelegram(texto)} (por Telegram).\n(${escTelegram(empleado.nombre)})`,
+      centro
+    ) },
+  });
   await avisarEmpleado(chatId, '✅ Anotado. Gracias.');
 }
 

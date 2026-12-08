@@ -48,7 +48,8 @@ export async function enviarPush(db, destinatarios, { titulo, cuerpo = '', url =
   const mandar = enviar || envioReal(await llavesVapid(db));
   let filas;
   if (destinatarios === 'todos') {
-    filas = (await db.execute('SELECT * FROM push_suscripciones')).rows;
+    // 'todos' es el equipo: los móviles de gerencia (guardados como '__gerencia__') no entran.
+    filas = (await db.execute("SELECT * FROM push_suscripciones WHERE empleado <> '__gerencia__'")).rows;
   } else {
     const nombres = [...new Set((destinatarios || []).map((n) => String(n).trim().toLowerCase()).filter(Boolean))];
     if (!nombres.length) return { enviados: 0, borrados: 0 };

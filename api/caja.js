@@ -27,6 +27,7 @@ import {
   totalDesglose, semaforoCaja,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
+import { avisarGerencia } from "./_avisos.js";
 
 const TURNOS = ['manana', 'tarde'];
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -243,12 +244,19 @@ export async function guardarCierre(db, req, { id, desglose, fondoDefinido, tpvE
   const cabecera = semaforo === 'rojo'
     ? `🔴 <b>Descuadre en el cierre de caja</b>`
     : `${EMOJI_SEMAFORO[semaforo]} Cierre de caja confirmado`;
-  await avisarTelegram(conEnlacePanel(
-    `${cabecera}\n${escTelegram(ETIQUETA_TURNO[turno.turno])} · ${turno.fecha} · ${escTelegram(turno.centro)} · ${escTelegram(turno.empleado)}\n`
-    + `Diferencia efectivo: ${difEfectivo >= 0 ? '+' : ''}${difEfectivo.toFixed(2)} € · `
-    + `Diferencia tarjeta: ${difTarjeta >= 0 ? '+' : ''}${difTarjeta.toFixed(2)} €`,
-    turno.centro
-  ));
+  // Verde no avisa; naranja o rojo, al momento.
+  const difs = `Efectivo ${difEfectivo >= 0 ? '+' : ''}${difEfectivo.toFixed(2)} € · tarjeta ${difTarjeta >= 0 ? '+' : ''}${difTarjeta.toFixed(2)} €`;
+  await avisarGerencia(db, {
+    nivel: semaforo === 'verde' ? 'silencio' : 'momento', tipo: 'caja', centro: turno.centro,
+    titulo: semaforo === 'rojo' ? `Descuadre en la caja de ${turno.centro}` : `Caja en naranja en ${turno.centro}`,
+    texto: `${ETIQUETA_TURNO[turno.turno] || turno.turno} · ${turno.fecha} · ${turno.empleado}. ${difs}`, url: '/caja-admin.html',
+    telegram: { html: conEnlacePanel(
+      `${cabecera}\n${escTelegram(ETIQUETA_TURNO[turno.turno])} · ${turno.fecha} · ${escTelegram(turno.centro)} · ${escTelegram(turno.empleado)}\n`
+      + `Diferencia efectivo: ${difEfectivo >= 0 ? '+' : ''}${difEfectivo.toFixed(2)} € · `
+      + `Diferencia tarjeta: ${difTarjeta >= 0 ? '+' : ''}${difTarjeta.toFixed(2)} €`,
+      turno.centro
+    ) },
+  });
 
   return { ok: true, semaforo, dif_efectivo: difEfectivo, dif_tarjeta: difTarjeta, efectivo_neto: efectivoNeto, turno };
 }
@@ -283,12 +291,11 @@ export async function reabrirTurno(db, req, { id, motivo, nivel }) {
   });
 
   const ETIQUETA_TURNO = { manana: 'Turno 1 (mañana)', tarde: 'Turno 2 (tarde)' };
-  await avisarTelegram(conEnlacePanel(
-    `♻️ <b>Cierre reabierto</b> por ${nivel === 'ADMIN' ? 'gerencia' : 'encargado'}\n`
-    + `${escTelegram(ETIQUETA_TURNO[turno.turno] || turno.turno)} · ${turno.fecha} · ${escTelegram(turno.centro)}\n`
-    + `Motivo: ${escTelegram(texto)}`,
-    turno.centro
-  ));
+  await avisarGerencia(db, {
+    nivel: 'resumen', tipo: 'caja_reabierta', centro: turno.centro,
+    titulo: `Cierre de caja reabierto por ${nivel === 'ADMIN' ? 'gerencia' : 'encargado'}`,
+    texto: `${ETIQUETA_TURNO[turno.turno] || turno.turno} · ${turno.fecha}. Motivo: ${texto}`, url: '/caja-admin.html',
+  });
 
   return { ok: true, turno };
 }

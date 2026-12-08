@@ -702,26 +702,8 @@ export default async function handler(req, res) {
       },
     });
 
-    // El aviso de "se ha pasado de plazo" ya existía (marcarVencidas); este es
-    // el complemento — que se sepa también cuando SÍ se hace, para poder
-    // comparar una cosa con la otra sin tener que entrar a mirar el panel.
-    try {
-      const horaTexto = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }).format(ahora);
-      const texto = conEnlacePanel(
-        `✅ <b>${escTelegram(t.nombre)}</b> completada por ${escTelegram(empleado)} a las ${horaTexto}`
-        + (fueraDePlazo ? ' — fuera de plazo ⚠️' : '')
-        + await comoVaElDia(db, centro, t.fecha_operativa),
-        centro
-      );
-
-      // Con foto, se manda la propia imagen en vez de solo decir que la hay:
-      // así se ve de un vistazo si de verdad está hecha, sin entrar al panel.
-      if (b.foto_b64) {
-        await avisarTelegramConFoto(texto, b.foto_b64, b.mime || 'image/jpeg');
-      } else {
-        await avisarTelegram(texto);
-      }
-    } catch {}
+    // Una tarea hecha ya no avisa a gerencia: se ve en «Hoy» y en «Cómo va el
+    // bar», con su foto. Avisar de cada una era ruido (fase 1 de gerencia).
 
     return res.status(200).json({
       success: true,

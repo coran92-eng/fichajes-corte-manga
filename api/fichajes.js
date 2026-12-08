@@ -8,6 +8,7 @@ import {
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
+import { avisarGerencia } from "./_avisos.js";
 
 // «Deshacer» del móvil: el propio empleado puede borrar su fichaje solo justo después de hacerlo.
 const DESHACER_MS = 2 * 60_000;
@@ -334,6 +335,7 @@ async function avisarFichajeTelegram(db, { empleado, tipo, centro, timestamp, ho
       }
     } catch {}
 
+    let retraso = null;
     const horaReal = String(hora).slice(0, 5);
     const emoji = tipo === 'entrada' ? '🟢' : '🔵';
     const verbo = tipo === 'entrada' ? 'ha fichado su entrada' : 'ha fichado su salida';
@@ -350,13 +352,21 @@ async function avisarFichajeTelegram(db, { empleado, tipo, centro, timestamp, ho
       } else if (Math.abs(diff) <= margen) {
         texto += tipo === 'entrada' ? 'puntual ✅' : 'a su hora ✅';
       } else if (diff > 0) {
+        retraso = diff;
         texto += tipo === 'entrada' ? `${diff} min tarde ⚠️` : `${diff} min más tarde de lo previsto ⚠️`;
       } else {
         texto += tipo === 'entrada' ? `${-diff} min antes de su hora` : `${-diff} min antes de lo previsto`;
       }
     }
 
-    await avisarTelegram(conEnlacePanel(texto, centro));
+    // Cada entrada y salida ya no avisa: solo una entrada con retraso, y en el
+    // resumen de la mañana. El detalle está en el registro y en «Cómo va el bar».
+    const tarde = tipo === 'entrada' && retraso !== null;
+    await avisarGerencia(db, {
+      nivel: tarde ? 'resumen' : 'silencio', tipo: 'llegada_tarde', centro,
+      titulo: `${empleado} llegó ${retraso} min tarde`,
+      texto: `Entrada a las ${horaReal}; su turno empezaba a las ${prevista}.`, url: '/panel.html',
+    });
   } catch {}
 }
 
@@ -395,8 +405,11 @@ async function avisarDispositivoCompartido(db, req, cfg, { empleado, centro, dev
     });
     if (parejaYaFormada.rows.length) return;
 
-    const texto = `📱 El mismo móvil ha fichado como ${escTelegram(empleado)} y como ${escTelegram(otroNombre)} en ${escTelegram(centro)}.\nPuede que alguien le haya dejado el móvil a un compañero.`;
-    await avisarTelegram(conEnlacePanel(texto, centro));
+    await avisarGerencia(db, {
+      nivel: 'resumen', tipo: 'movil_compartido', centro,
+      titulo: `El mismo móvil ha fichado como ${empleado} y como ${otroNombre}`,
+      texto: 'Puede que alguien le haya dejado el móvil a un compañero.', url: '/panel.html',
+    });
   } catch {}
 }
 
@@ -788,8 +801,11 @@ export default async function handler(req, res) {
           empleado, centro,
           payload: { tipo, hora, red: huellaRed(ipDeReq(req)) },
         });
-        const texto = `📡 ${escTelegram(empleado)} ha fichado su ${tipo === 'entrada' ? 'entrada' : 'salida'} desde fuera del local (autorizado con contraseña de responsable).`;
-        await avisarTelegram(conEnlacePanel(texto, centro)).catch(() => {});
+        await avisarGerencia(db, {
+          nivel: 'resumen', tipo: 'fuera_del_local', centro,
+          titulo: `${empleado} fichó desde fuera del local`,
+          texto: `Su ${tipo === 'entrada' ? 'entrada' : 'salida'}, autorizada con contraseña de responsable.`, url: '/panel.html',
+        }).catch(() => {});
       }
 
       if (sinPinAutorizado) {
@@ -799,8 +815,11 @@ export default async function handler(req, res) {
           empleado, centro, device_id: idDispositivo(req),
           payload: { tipo, hora },
         }).catch(() => {});
-        const texto = `🔓 La ${tipo === 'entrada' ? 'entrada' : 'salida'} de ${escTelegram(empleado)} en ${escTelegram(centro)} se ha autorizado sin PIN (con contraseña de encargado o gerencia).`;
-        await avisarTelegram(conEnlacePanel(texto, centro)).catch(() => {});
+        await avisarGerencia(db, {
+          nivel: 'resumen', tipo: 'sin_pin', centro,
+          titulo: `${empleado} fichó sin PIN`,
+          texto: `Su ${tipo === 'entrada' ? 'entrada' : 'salida'}, autorizada con contraseña de encargado o gerencia.`, url: '/panel.html',
+        }).catch(() => {});
       }
 
       if (ventanaQrUsada !== null) {
