@@ -5,6 +5,7 @@
  *    momento a gerencia (antes solo iba al resumen de la mañana). Una vez por turno.
  *  - No ha fichado: el reloj (api/_reloj.js) avisa a los `sin_entrada_min` minutos.
  *  - No ha cerrado el turno: a la persona a los 30 min; a gerencia a los `sin_salida_min`.
+ *  - Recordatorio a la persona `recordatorio_min` antes de su turno publicado (0 = no).
  *
  * Los tres se ajustan en «Hoy» (gerencia) y se guardan en horario_config.
  */
@@ -13,8 +14,9 @@ import { msDeMadrid, fechaMadrid } from './_reloj.js';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
-export const UMBRALES = { tarde_min: 5, sin_entrada_min: 15, sin_salida_min: 60 };
-const RANGOS = { tarde_min: [1, 120], sin_entrada_min: [5, 180], sin_salida_min: [15, 600] };
+export const UMBRALES = { tarde_min: 5, sin_entrada_min: 15, sin_salida_min: 60, recordatorio_min: 30 };
+// recordatorio_min = 0: sin recordatorio antes del turno.
+const RANGOS = { tarde_min: [1, 120], sin_entrada_min: [5, 180], sin_salida_min: [15, 600], recordatorio_min: [0, 120] };
 const CLAVE = (k) => `aviso_${k}`;
 
 export async function umbralesAvisos(db) {
@@ -28,9 +30,11 @@ export async function umbralesAvisos(db) {
 }
 
 export async function guardarUmbrales(db, cuerpo = {}) {
+  const actuales = await umbralesAvisos(db);
   const nuevos = {};
   for (const [k, [a, b]] of Object.entries(RANGOS)) {
-    const v = Math.round(Number(cuerpo[k]));
+    // Lo que no se manda se queda como estaba.
+    const v = Math.round(Number(cuerpo[k] ?? actuales[k]));
     if (!Number.isFinite(v) || v < a || v > b) throw new Error(`${k} debe estar entre ${a} y ${b} minutos`);
     nuevos[k] = v;
   }

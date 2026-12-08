@@ -10,6 +10,8 @@
  *    descanso). 30 min después de su hora de salida, push a la persona; pasados
  *    `sin_salida_min` (60 por defecto), a gerencia. Sin horario ese día, a
  *    gerencia cuando lleva 14 h.
+ *  - Recordatorio: `recordatorio_min` (30) antes de su turno publicado, push a
+ *    la persona si aún no ha fichado.
  *  Los umbrales se ajustan en «Hoy» (api/_puntualidad.js).
  *
  * Cada aviso lleva clave: el reloj puede pasar cada 5 min sin repetir nada.
@@ -58,13 +60,35 @@ function tramo(h) {
 export async function revisarReloj(db, ahora = Date.now(), deps = {}) {
   const fechas = [fechaMadrid(ahora - 24 * HORA), fechaMadrid(ahora)];
   const turnos = (await db.execute({
-    sql: `SELECT empleado, centro, fecha, hora_entrada, hora_salida FROM horarios
+    sql: `SELECT empleado, centro, fecha, hora_entrada, hora_salida, estado FROM horarios
           WHERE fecha IN (?, ?) AND LOWER(TRIM(COALESCE(estado,''))) <> 'rechazado'`,
     args: fechas,
   })).rows.filter((h) => horaValida(h.hora_entrada) && horaValida(h.hora_salida));
 
-  const salida = { noFichados: 0, sinSalidaPersona: 0, sinSalidaGerencia: 0 };
+  const salida = { noFichados: 0, sinSalidaPersona: 0, sinSalidaGerencia: 0, recordatorios: 0 };
   const umbral = await umbralesAvisos(db);
+
+  // ── Recordatorio antes del turno (solo lo publicado, y si aún no ha fichado) ──
+  if (umbral.recordatorio_min > 0) {
+    for (const h of turnos) {
+      if (String(h.estado || '').trim().toLowerCase() !== 'validado') continue;
+      const { ini } = tramo(h);
+      if (ahora < ini - umbral.recordatorio_min * MIN || ahora >= ini - 5 * MIN) continue;
+      const ya = await db.execute({
+        sql: `SELECT 1 FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = 'entrada'
+              AND timestamp BETWEEN ? AND ? LIMIT 1`,
+        args: [h.empleado, ini - 3 * HORA, ahora],
+      });
+      if (ya.rows.length) continue;
+      const hora = String(h.hora_entrada).slice(0, 5);
+      const r = await avisarPersona(db, h.empleado, {
+        titulo: `Hoy entras a las ${hora}`,
+        cuerpo: `Tu turno: ${hora} → ${String(h.hora_salida).slice(0, 5)}. Al llegar, ficha con el código del iPad.`,
+        url: '/mi-semana.html',
+      }, `recordatorio|${h.empleado}|${h.fecha}|${hora}`, deps);
+      if (!r?.repetido) salida.recordatorios++;
+    }
+  }
 
   // ── No ha fichado ─────────────────────────────────────────────────────────
   for (const h of turnos) {
