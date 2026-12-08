@@ -14,6 +14,14 @@ let mes = mesActual;
 let datos = null;
 let diaAbierto = null;
 
+/** Sesión que el servidor ya no acepta (p. ej. le cambiaron el PIN): se olvida para que «entrar» pida el PIN otra vez. */
+function olvidarSesionCaducada() {
+    try {
+        localStorage.removeItem('sesionEmpleado');
+        sessionStorage.setItem('avisoPin', 'Tu sesión ya no vale (puede que te hayan cambiado el PIN). Entra otra vez.');
+    } catch {}
+}
+
 function toast(t) {
     const el = $('toast');
     el.textContent = t;
@@ -41,6 +49,7 @@ async function cargar() {
     catch { $('dias').innerHTML = '<div class="vacio">Sin conexión. Prueba otra vez.</div>'; return; }
     const b = await r.json().catch(() => ({}));
     if (r.status === 401 || r.status === 403) {
+        if (r.status === 401) olvidarSesionCaducada();
         $('quien').textContent = '';
         $('contenido').innerHTML = '<div class="card"><div class="vacio">Entra con tu PIN en la pantalla de fichar, en tu móvil, para ver tus horas.</div></div>';
         return;
