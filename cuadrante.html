@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/icono.svg" type="image/svg+xml">
+    <script src="/api-cliente.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#203828">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icono-180.png">
+    <title>Cuadrante de la semana</title>
+    <script src="auth-cliente.js"></script>
+    <script>
+        // Gerencia y encargado llevan su menú; el equipo entra desde su «Horario».
+        if (sessionStorage.getItem('adminToken') || sessionStorage.getItem('encargadoToken')) {
+            document.write('<script src="/nav-gerencia.js" defer><\/script>');
+        }
+    </script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #fff; color: #111; padding: 14px; }
+        main { max-width: 1500px; margin: 0 auto; }
+        .cabecera { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+        h1 { font-size: 22px; }
+        .sub { color: #6b7280; font-size: 14px; }
+        .controles { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .semana { display: flex; align-items: center; gap: 4px; background: #f3f4f6; border-radius: 10px; padding: 4px; }
+        .semana b { min-width: 150px; text-align: center; font-size: 14px; }
+        select, button { font: inherit; font-size: 14px; }
+        select { padding: 7px 9px; border-radius: 10px; border: 1px solid #e5e7eb; background: #fff; }
+        button { border: none; border-radius: 9px; padding: 8px 12px; font-weight: 600; cursor: pointer; }
+        .plano { background: transparent; font-size: 18px; padding: 2px 10px; }
+        .gris { background: #e5e7eb; color: #111; }
+        .verde { background: #059669; color: #fff; }
+        button:disabled { opacity: .5; cursor: default; }
+        .chip { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; margin-left: 6px; vertical-align: middle; }
+        .c-propuesta { background: #fef3c7; color: #92400e; }
+        .c-publicado { background: #d1fae5; color: #065f46; }
+        .leyenda { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #374151; margin: 6px 0 14px; }
+        .leyenda span { display: inline-flex; align-items: center; gap: 5px; }
+        .leyenda i { width: 16px; height: 12px; border: 1px solid #9ca3af; display: inline-block; }
+        .aviso { border: 2px solid #f59e0b; background: #fffbeb; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
+        .vacio { text-align: center; color: #6b7280; padding: 40px 10px; }
+
+        /* ── La rejilla, como el Excel ── */
+        .dias { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 26px 34px; align-items: start; }
+        .dia h3 { text-align: center; font-size: 12px; font-weight: 500; margin-bottom: 4px; }
+        .marco { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        table.rejilla { border-collapse: collapse; table-layout: fixed; font-size: 9.5px; }
+        .rejilla td, .rejilla th { border: 1px solid #c9c9c9; height: 21px; padding: 0; }
+        .rejilla col.media { width: 13px; }
+        .rejilla col.nombre { width: 64px; }
+        .rejilla col.total { width: 30px; }
+        .rejilla thead th { background: #d9d9d9; font-weight: 600; text-align: center; height: 18px; }
+        .rejilla thead th.fecha { color: #e11d1d; font-size: 12px; font-weight: 800; text-align: left; padding-left: 3px; white-space: nowrap; }
+        .rejilla td.nombre { background: #d9d9d9; font-weight: 700; padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            position: sticky; left: 0; z-index: 1; font-size: 9px; text-transform: uppercase; }
+        .rejilla td.total { text-align: center; font-weight: 700; font-size: 11px; border-left: 2px solid #111; border-right: 2px solid #111; }
+        .rejilla tbody tr:last-child td.total { border-bottom: 2px solid #111; }
+        .rejilla tbody tr:first-child td.total { border-top: 2px solid #111; }
+        .rejilla td.banda { text-align: center; font-weight: 800; letter-spacing: 1.5em; font-size: 10px; }
+        .rejilla tfoot td { height: 16px; border-top: 2px solid #111; border-bottom: 2px solid #111; }
+        .rejilla tfoot td:first-child { border-left: 2px solid #111; }
+        .rejilla tfoot td:last-child { border-right: 2px solid #111; }
+        .rejilla .pendiente td.nombre::after { content: ' ·'; color: #d97706; }
+
+        @media print {
+            @page { size: A4 landscape; margin: 8mm; }
+            body { padding: 0; }
+            .nav-gerencia, .controles, .acciones, .aviso, .no-imprimir { display: none !important; }
+            .dias { grid-template-columns: 1fr 1fr; gap: 4px 14px; }
+            .dia { break-inside: avoid; }
+            .dia h3 { font-size: 7px; margin-bottom: 1px; }
+            h1 { font-size: 13px; } .sub { font-size: 8px; } .leyenda { font-size: 7px; margin: 2px 0 4px; } .cabecera { margin-bottom: 2px; }
+            .rejilla tfoot td { height: 5px; }
+            .rejilla col.media { width: 6.2px; }
+            .rejilla col.nombre { width: 46px; }
+            .rejilla col.total { width: 20px; }
+            .rejilla td, .rejilla th { height: 9.5px; font-size: 6px; }
+            .rejilla td.nombre { font-size: 6px; position: static; }
+            .rejilla thead th.fecha { font-size: 7.5px; }
+            .rejilla td.total { font-size: 7px; }
+            .rejilla td.banda { font-size: 6.5px; }
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <div class="cabecera">
+        <div>
+            <h1>Cuadrante <span class="chip" id="estado"></span></h1>
+            <p class="sub" id="titulo">Cargando…</p>
+        </div>
+        <div class="controles">
+            <div class="semana">
+                <button class="plano" id="btnAntes" type="button" aria-label="Semana anterior">‹</button>
+                <b id="semanaTexto">—</b>
+                <button class="plano" id="btnDespues" type="button" aria-label="Semana siguiente">›</button>
+            </div>
+            <select id="selCentro" aria-label="Local"></select>
+            <span class="acciones" id="acciones"></span>
+        </div>
+    </div>
+    <div class="leyenda" id="leyenda"></div>
+    <div class="aviso hidden" id="aviso" style="display:none"></div>
+    <div class="dias" id="dias"><div class="vacio">Cargando…</div></div>
+</main>
+<script src="/cuadrante.js"></script>
+</body>
+</html>

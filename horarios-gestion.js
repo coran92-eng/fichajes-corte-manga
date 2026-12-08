@@ -123,6 +123,7 @@ async function verSemana(lunes) {
     div.classList.remove('hidden');
     div.innerHTML = `
         <div class="bloque"><h3>Semana del ${ddmm(lunes)} — ${ESTADOS[semana?.estado] || 'sin programar'}</h3>
+            <p style="margin:6px 0 8px"><a class="boton azul" style="display:inline-block;padding:8px 12px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600" href="/cuadrante.html?centro=${encodeURIComponent(CENTRO)}&lunes=${lunes}">Ver cuadrante</a></p>
             ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente: el encargado puede retocarlo ahí y gerencia lo valida en Administración → Horarios, como siempre. Al validar, a cada uno le llega el aviso.</div>' : ''}</div>
         <div class="bloque"><h3>Informe de horas</h3>${informe(semana?.resumen)}</div>
         <div class="bloque"><h3>Turnos para extras</h3>${huecos.length ? `<table><tr><th>Día</th><th>Área</th><th>Horario</th><th>Quién lo cubre</th></tr>

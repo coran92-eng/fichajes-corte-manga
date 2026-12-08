@@ -310,6 +310,31 @@
             </div>
         </div>
 
+        <a href="#" id="btnCuadrante" style="display:block;margin:0 0 10px;padding:11px 14px;border-radius:10px;background:#2563eb;color:white;font-weight:600;text-decoration:none;text-align:center">
+            Ver el cuadrante del equipo
+        </a>
+        <script>
+            // El cuadrante de la semana elegida, con el estilo del Excel (solo si ya está publicado).
+            // «2026-W50» → lunes 2026-12-07 (semana ISO: la que contiene el 4 de enero es la 1).
+            function lunesDeSemanaIso(v) {
+                const m = /^(\d{4})-W(\d{2})$/.exec(v || '');
+                if (!m) return '';
+                const d = new Date(Date.UTC(+m[1], 0, 4));
+                d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + (+m[2] - 1) * 7);
+                return d.toISOString().slice(0, 10);
+            }
+            function urlCuadrante(semana, centro) {
+                const q = new URLSearchParams();
+                if (centro) q.set('centro', centro);
+                const lunes = lunesDeSemanaIso(semana);
+                if (lunes) q.set('lunes', lunes);
+                return `/cuadrante.html?${q}`;
+            }
+            document.getElementById('btnCuadrante').addEventListener('click', (e) => {
+                e.preventDefault();
+                location.href = urlCuadrante(document.getElementById('selSemana').value, new URLSearchParams(location.search).get('centro'));
+            });
+        </script>
         <a href="/cambios-turno.html" id="btnCambios" style="display:none;margin:0 0 12px;padding:11px 14px;border-radius:10px;background:#7c3aed;color:white;font-weight:600;text-decoration:none;text-align:center">
             Cambiar o ceder un turno
         </a>

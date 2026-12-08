@@ -247,6 +247,11 @@ function configurarEventos() {
         window.location.href = 'login-encargado.html';
     });
     document.getElementById('btnEnviar').addEventListener('click', enviarHorario);
+    document.getElementById('btnCuadrante')?.addEventListener('click', () => {
+        const w = findWeek(semanaActual);
+        const lunes = w ? formatISO(w.startDate) : '';
+        window.location.href = `cuadrante.html?${new URLSearchParams({ centro: centroActual || '', lunes })}`;
+    });
     document.getElementById('btnResumenDia')?.addEventListener('click', () => {
         window.location.href = 'resumen-dia.html';
     });
