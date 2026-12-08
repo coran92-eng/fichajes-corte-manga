@@ -33,7 +33,8 @@ export const ESQUEMA_HORARIOS = [
   `CREATE TABLE IF NOT EXISTS horario_festivos (
     fecha TEXT PRIMARY KEY,
     nombre TEXT NOT NULL DEFAULT '',
-    modo TEXT NOT NULL DEFAULT 'fuerte'
+    modo TEXT NOT NULL DEFAULT 'fuerte',
+    centros TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE TABLE IF NOT EXISTS horario_especiales (
     fecha TEXT PRIMARY KEY,
@@ -46,7 +47,8 @@ export const ESQUEMA_HORARIOS = [
     empleado TEXT NOT NULL,
     desde TEXT NOT NULL,
     hasta TEXT NOT NULL,
-    tipo TEXT NOT NULL DEFAULT 'vacaciones'
+    tipo TEXT NOT NULL DEFAULT 'vacaciones',
+    horas_dia REAL
   )`,
   `CREATE TABLE IF NOT EXISTS horario_semanas (
     centro TEXT NOT NULL,

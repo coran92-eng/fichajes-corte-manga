@@ -95,7 +95,7 @@
         <h2 class="seccion">Saldo por persona</h2>
         <div class="tabla" id="tabla"><div class="vacio">Cargando…</div></div>
         <p class="nota"><b>Quedan</b>: días de vacaciones que tocan menos los ya cogidos y los planificados. <b>Semanas · sueltos</b>: cuántas son semanas completas de lunes a domingo y cuántos días sueltos.
-            <b>Festivos pendientes</b>: los que venían de antes + los trabajados (con fichaje ese día) − los compensados con días libres − los pagados. <b>Previstos</b>: festivos que aún no han llegado y en los que ya trabaja según el horario.</p>
+            <b>Bolsa de festivos</b>: horas generadas trabajando festivos (el turno entero) menos las compensadas. <b>Quedará</b>: descontando las compensaciones ya apuntadas que aún no han llegado. Toca «Ver» para los movimientos.</p>
     </div>
 
     <div class="card">
@@ -111,6 +111,7 @@
             <label>Tipo<select id="aTipo"><option value="vacaciones">Vacaciones</option><option value="compensacion">Compensación de festivo</option><option value="baja">Baja</option></select></label>
             <label>Desde<input type="date" id="aDesde"></label>
             <label>Hasta<input type="date" id="aHasta"></label>
+            <label id="aHorasL" class="hidden">Horas por día (opcional)<input type="number" id="aHoras" min="0.5" max="16" step="0.25" placeholder="las de su turno"></label>
             <button class="azul" type="button" id="btnApuntar">Apuntar</button>
         </div>
         <p class="nota">Una baja sin fecha de vuelta: deja «Hasta» vacío. Si coincide con otra persona del local, se apunta igual y te dice con quién.</p>
@@ -122,12 +123,17 @@
     <form class="hoja" id="hoja">
         <b id="hojaTitulo">Saldo</b>
         <label>Días de vacaciones que le tocan este año<input type="number" id="sVac" min="0" max="400" step="0.5"></label>
-        <label>Festivos pendientes de años anteriores<input type="number" id="sPrev" min="0" max="400" step="0.5"></label>
-        <label>Festivos pagados en dinero este año<input type="number" id="sPag" min="0" max="400" step="0.5"></label>
         <div style="display:flex;gap:8px"><button class="gris" type="button" id="btnCerrar" style="flex:1">Cancelar</button><button class="azul" type="submit" style="flex:1">Guardar</button></div>
     </form>
 </div>
+<div class="velo hidden" id="veloBolsa">
+    <div class="hoja" style="max-width:560px;max-height:88dvh;overflow-y:auto">
+        <div style="display:flex;justify-content:space-between;align-items:center"><b id="bolsaTitulo">Bolsa de festivos</b><button class="gris" type="button" id="btnCerrarBolsa">Cerrar</button></div>
+        <div id="bolsa"></div>
+    </div>
+</div>
 <div id="toast"></div>
+<script src="/bolsa-festivos.js"></script>
 <script src="/vacaciones.js"></script>
 </body>
 </html>

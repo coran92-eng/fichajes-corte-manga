@@ -109,7 +109,7 @@
     </div>
 
     <div class="card">
-        <h2>Vacaciones y festivos <button class="mini" type="button" id="btnSaldo">Editar saldo</button></h2>
+        <h2>Vacaciones <button class="mini" type="button" id="btnSaldo">Días que le tocan</button></h2>
         <div class="grid2" id="saldo"></div>
         <h2 style="margin-top:14px">Ausencias de este año</h2>
         <div class="lista-simple" id="ausencias"></div>
@@ -117,13 +117,17 @@
             <label>Tipo<select id="aTipo"><option value="vacaciones">Vacaciones</option><option value="compensacion">Compensación de festivo</option><option value="baja">Baja</option></select></label>
             <label>Desde<input type="date" id="aDesde"></label>
             <label>Hasta<input type="date" id="aHasta"></label>
+            <label>Horas por día (solo compensación)<input type="number" id="aHoras" min="0.5" max="16" step="0.25" placeholder="las de su turno"></label>
             <button class="azul" type="button" id="btnAusencia">Apuntar</button>
         </div>
     </div>
 
+    <div class="card"><h2>Bolsa de horas de festivos</h2><div id="bolsa"><div class="vacio">Cargando…</div></div></div>
+
     <div class="card"><h2>Próximos turnos</h2><div class="lista-simple" id="proximos"></div></div>
 </main>
 <div id="toast"></div>
+<script src="/bolsa-festivos.js"></script>
 <script src="/persona.js"></script>
 </body>
 </html>

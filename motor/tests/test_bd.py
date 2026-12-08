@@ -128,3 +128,16 @@ def test_preferencias_habituales_y_informe_en_el_resumen(bd):
     assert dict(paola.preferencias_dia) == {1: "tarde", 2: "librar"}
     resumen = guardar_resultado_bd(bd, CENTRO, LUNES, generar(datos, limite_segundos=10), datos)
     assert {"horas_que_faltan", "podrian_hacerlas", "horas_sobrantes"} <= set(resumen)
+
+
+def test_los_festivos_de_otro_local_no_cuentan(bd):
+    # Cada local tiene sus festivos (Barcelona y Madrid no comparten los locales ni algunos autonómicos).
+    try:
+        bd.ejecutar("ALTER TABLE horario_festivos ADD COLUMN centros TEXT NOT NULL DEFAULT ''")
+    except Exception:
+        pass
+    bd.ejecutar("INSERT INTO horario_festivos (fecha, nombre, modo, centros) VALUES ('2027-01-13', 'Solo Madrid', 'fuerte', 'La Sastreria MDR')")
+    bd.ejecutar("INSERT INTO horario_festivos (fecha, nombre, modo, centros) VALUES ('2027-01-14', 'De los dos de Barcelona', 'fuerte', 'Corte de Manga,La Sastreria BCN')")
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    assert date(2027, 1, 13) not in datos.festivos
+    assert date(2027, 1, 14) in datos.festivos

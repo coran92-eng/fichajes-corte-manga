@@ -323,6 +323,11 @@ def _historial(bd: Bd, centro: str, lunes: date, ids: dict[str, str]) -> Histori
     )
 
 
+def _festivo_del_centro(centros: str | None, centro: str) -> bool:
+    lista = [_norm(c) for c in (centros or "").split(",") if c.strip()]
+    return not lista or _norm(centro) in lista
+
+
 def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> DatosSemana:
     domingo = lunes + timedelta(6)
     fichas = bd.ejecutar("SELECT * FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))",
@@ -333,8 +338,10 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
             prefs.setdefault(_norm(p["empleado"]), []).append((int(p["dia"]), p["valor"]))
     trabajadores = tuple(_trabajador(f, centro, tuple(prefs.get(_norm(f["empleado"]), ()))) for f in fichas)
     ids = {_norm(t.id): t.id for t in trabajadores}
-    festivos = frozenset(date.fromisoformat(f["fecha"]) for f in bd.ejecutar("SELECT fecha, modo FROM horario_festivos")
-                         if (f["modo"] or "fuerte") != "normal")
+    # «centros» vacío: festivo de todos los locales; si no, solo de los que lista (Barcelona y Madrid
+    # no tienen los mismos). SELECT * para no fallar si la app aún no ha añadido la columna.
+    festivos = frozenset(date.fromisoformat(f["fecha"]) for f in bd.ejecutar("SELECT * FROM horario_festivos")
+                         if (f["modo"] or "fuerte") != "normal" and _festivo_del_centro(f.get("centros"), centro))
     especiales = tuple(
         DiaEspecial(date.fromisoformat(e["fecha"]), e["plantilla"] or None,
                     tuple(Refuerzo(r["desde"], r["hasta"], r["area"], r["personas"])
