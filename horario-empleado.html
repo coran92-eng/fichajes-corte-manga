@@ -310,6 +310,20 @@
             </div>
         </div>
 
+        <a href="#" id="btnCuadrante" style="display:block;margin:0 0 10px;padding:11px 14px;border-radius:10px;background:#2563eb;color:white;font-weight:600;text-decoration:none;text-align:center">
+            Ver el cuadrante del equipo
+        </a>
+        <script>
+            // El cuadrante de la semana elegida, con el estilo del Excel (solo si ya está publicado).
+            document.getElementById('btnCuadrante').addEventListener('click', (e) => {
+                e.preventDefault();
+                const w = (typeof findWeek === 'function') ? findWeek(document.getElementById('selSemana').value) : null;
+                const d = w ? w.days[0] : new Date();
+                const lunes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                const centro = new URLSearchParams(location.search).get('centro') || '';
+                location.href = `/cuadrante.html?${new URLSearchParams({ centro, lunes })}`;
+            });
+        </script>
         <a href="/cambios-turno.html" id="btnCambios" style="display:none;margin:0 0 12px;padding:11px 14px;border-radius:10px;background:#7c3aed;color:white;font-weight:600;text-decoration:none;text-align:center">
             Cambiar o ceder un turno
         </a>

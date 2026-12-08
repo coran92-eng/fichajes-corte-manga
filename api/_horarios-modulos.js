@@ -22,6 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
+import { cuadranteSemana, lunesValido } from './_cuadrante.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
@@ -482,6 +483,24 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return responder([200, { ok: true }]);
     }
     return responder([405, { error: 'Method not allowed' }]);
+  }
+
+  if (q.modulo === 'cuadrante') {
+    // La semana con el estilo del Excel. Gerencia y encargado ven también la propuesta;
+    // el equipo, solo la semana publicada de su local.
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    if (!q.centro) return responder([400, { error: 'Falta el local' }]);
+    if (!lunesValido(q.lunes)) return responder([400, { error: 'Hace falta el lunes de la semana (AAAA-MM-DD).' }]);
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    if (quien.rol === 'responsable') return responder([200, await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes })]);
+    if (quien.rol !== 'empleado') return responder([403, { error: 'No tienes acceso a esto.' }]);
+    if (String(quien.centro || '').trim().toLowerCase() !== String(q.centro).trim().toLowerCase()) {
+      return responder([403, { error: 'Ese horario es de otro local.' }]);
+    }
+    const c = await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes, soloValidado: true });
+    if (!c.publicado) return responder([404, { error: 'El horario de esa semana aún no está publicado.' }]);
+    return responder([200, c]);
   }
 
   if (q.modulo === 'propinas') {

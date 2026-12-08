@@ -77,7 +77,7 @@ function pintar(h) {
 
     bloques.push(tarjeta('Horarios por validar', h.semanas.map((s) => item(
         `Semana del ${ddmm(s.lunes)}${s.centro ? ` · ${esc(s.centro)}` : ''}`, textoHoras(s.resumen),
-        `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
+        `<a class="boton azul" href="/cuadrante.html?centro=${encodeURIComponent(s.centro || '')}&lunes=${esc(s.lunes)}">Ver cuadrante</a><a class="boton gris" href="/horario-encargado.html">Retocar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
     ))));
 
     // Solo gerencia valida las propinas: el encargado no ve aquí lo que él mismo ha enviado.

@@ -1,0 +1,114 @@
+/**
+ * Cuadrante de la semana con el estilo del Excel de Albert (gerencia, 8 dic 2026).
+ *
+ * Por día: una fila por persona del equipo del local (en su orden de alta) y,
+ * además, quien tenga turno ese día sin ser del equipo (los extras). Cada fila
+ * es un turno (con sus tramos por puesto: sala, cocina, extra…), un día libre
+ * o una ausencia (baja, vacaciones…). Las horas cuentan de punta a punta,
+ * descanso incluido, como en el Excel.
+ *
+ * Gerencia y el encargado ven también la propuesta sin validar; el equipo, solo
+ * cuando la semana está publicada (todo validado), y solo la de su local.
+ */
+const HASTA_ABIERTA = '9999-12-31';
+const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+const norm = (s) => String(s || '').trim().toLowerCase();
+const hhmm = (x) => String(x || '').slice(0, 5);
+const minutos = (x) => { const [h, m] = hhmm(x).split(':').map(Number); return h * 60 + m; };
+const sumarDias = (fecha, n) => new Date(Date.parse(`${fecha}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+function duracion(e, s) {
+  let m = minutos(s) - minutos(e);
+  if (m <= 0) m += 24 * 60;
+  return m;
+}
+
+function tramosDe(h) {
+  const rol1 = norm(h.rol_primera) || 'sala';
+  const cambio = hhmm(h.hora_cambio);
+  if (!cambio || !norm(h.rol_segunda)) return [{ desde: hhmm(h.hora_entrada), hasta: hhmm(h.hora_salida), rol: rol1 }];
+  return [
+    { desde: hhmm(h.hora_entrada), hasta: cambio, rol: rol1 },
+    { desde: cambio, hasta: hhmm(h.hora_salida), rol: norm(h.rol_segunda) },
+  ];
+}
+
+export function lunesValido(lunes) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(lunes || ''))) return false;
+  const d = new Date(`${lunes}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.getUTCDay() === 1;
+}
+
+/** ¿La semana está publicada? Hay turnos y ninguno pendiente de validar. */
+export async function semanaPublicada(db, { centro, lunes }) {
+  const r = (await db.execute({
+    sql: `SELECT SUM(CASE WHEN LOWER(TRIM(estado)) = 'validado' THEN 1 ELSE 0 END) AS validados,
+                 SUM(CASE WHEN LOWER(TRIM(estado)) NOT IN ('validado', 'rechazado') THEN 1 ELSE 0 END) AS pendientes
+          FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?`,
+    args: [centro, lunes, sumarDias(lunes, 6)],
+  })).rows[0];
+  const validados = Number(r?.validados || 0), pendientes = Number(r?.pendientes || 0);
+  return { publicado: validados > 0 && pendientes === 0, validados, pendientes };
+}
+
+export async function cuadranteSemana(db, { centro, lunes, soloValidado = false }) {
+  const domingo = sumarDias(lunes, 6);
+  const turnos = (await db.execute({
+    sql: `SELECT empleado, fecha, hora_entrada, hora_salida, estado, rol_primera, hora_cambio, rol_segunda, hora_descanso
+          FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?
+          ORDER BY fecha, hora_entrada`,
+    args: [centro, lunes, domingo],
+  })).rows.filter((h) => {
+    const e = norm(h.estado);
+    return e !== 'rechazado' && (!soloValidado || e === 'validado');
+  });
+  const equipo = (await db.execute({
+    sql: `SELECT empleado, alta, baja FROM horario_fichas
+          WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND activo = 1 ORDER BY rowid`,
+    args: [centro],
+  })).rows;
+  const ausencias = (await db.execute({
+    sql: "SELECT empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)",
+    args: [domingo, lunes],
+  })).rows.map((a) => ({ k: norm(a.empleado), desde: a.desde, hasta: a.hasta || HASTA_ABIERTA, tipo: norm(a.tipo) || 'ausencia' }));
+  const { publicado, pendientes } = await semanaPublicada(db, { centro, lunes });
+
+  const dias = [];
+  for (let i = 0; i < 7; i++) {
+    const fecha = sumarDias(lunes, i);
+    const delDia = turnos.filter((h) => h.fecha === fecha);
+    const porPersona = new Map();
+    for (const h of delDia) {
+      const k = norm(h.empleado);
+      if (!porPersona.has(k)) porPersona.set(k, { nombre: String(h.empleado).trim(), turnos: [] });
+      porPersona.get(k).turnos.push(h);
+    }
+    const ausente = (k) => ausencias.find((a) => a.k === k && a.desde <= fecha && fecha <= a.hasta);
+    const fila = (nombre) => {
+      const k = norm(nombre);
+      const a = ausente(k);
+      if (a) return { empleado: nombre, tipo: 'ausencia', ausencia: a.tipo, tramos: [], descanso: '', horas: 0, pendiente: false };
+      const p = porPersona.get(k);
+      if (!p) return { empleado: nombre, tipo: 'libre', tramos: [], descanso: '', horas: 0, pendiente: false };
+      const min = p.turnos.reduce((n, h) => n + duracion(h.hora_entrada, h.hora_salida), 0);
+      return {
+        empleado: p.nombre, tipo: 'turno',
+        tramos: p.turnos.flatMap(tramosDe),
+        descanso: hhmm(p.turnos.find((h) => h.hora_descanso)?.hora_descanso || ''),
+        horas: Math.round((min / 60) * 100) / 100,
+        pendiente: p.turnos.some((h) => norm(h.estado) !== 'validado'),
+      };
+    };
+    const filas = [];
+    const vistos = new Set();
+    for (const e of equipo) {
+      if ((e.alta && e.alta > fecha) || (e.baja && e.baja < fecha)) continue;
+      filas.push(fila(String(e.empleado).trim()));
+      vistos.add(norm(e.empleado));
+    }
+    // Quien trabaja ese día sin ser del equipo (extras), detrás, por orden de entrada.
+    for (const [k, p] of porPersona) if (!vistos.has(k)) filas.push(fila(p.nombre));
+    dias.push({ fecha, nombre: DIAS[i], filas });
+  }
+  return { centro, lunes, domingo, publicado, pendientes, dias };
+}
