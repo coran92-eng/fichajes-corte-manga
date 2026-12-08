@@ -102,7 +102,7 @@ function pintar(inf) {
     $('tabla').innerHTML = `<table>
         <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th><th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
         <tbody>${filas.map((f) => `<tr>
-            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}</td>
+            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button></td>
             <td><b>${num(f.trabajado_h)}</b></td>
             <td>${num(f.esperado_h)}</td>
             <td>${celdaDif(f)}</td>
@@ -116,21 +116,43 @@ function pintar(inf) {
     $('btnDescargar').disabled = false;
 }
 
+/** Descarga un archivo de la API (lleva la sesión en la cabecera, así que no vale un enlace normal). */
+async function bajar(url, nombre) {
+    const r = await fetch(url);
+    if (!r.ok) {
+        const e = await r.json().catch(() => ({}));
+        throw new Error(e.error || 'No se pudo descargar.');
+    }
+    const obj = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a');
+    a.href = obj;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(obj), 5000);
+}
+
+async function descargarRegistro(nombre, boton) {
+    if (!ultimo?.dias_contados) { toast('Este mes aún no tiene días cerrados.'); return; }
+    boton.disabled = true;
+    try {
+        await bajar(`/api/horarios?modulo=registro&empleado=${encodeURIComponent(nombre)}&desde=${ultimo.desde}&hasta=${ultimo.hasta}`,
+            `Registro de jornada ${nombre} ${ultimo.desde} a ${ultimo.hasta}.pdf`);
+    } catch (e) {
+        toast(e.message);
+    } finally {
+        boton.disabled = false;
+    }
+}
+
 async function descargar() {
     const centro = $('selCentro').value;
     const b = $('btnDescargar');
     b.disabled = true;
     try {
-        const r = await fetch(`/api/horarios?modulo=nominas&mes=${mes}&centro=${encodeURIComponent(centro)}&formato=csv`);
-        if (!r.ok) throw new Error();
-        const url = URL.createObjectURL(await r.blob());
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Horas ${MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)} - ${centro}.csv`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        await bajar(`/api/horarios?modulo=nominas&mes=${mes}&centro=${encodeURIComponent(centro)}&formato=csv`,
+            `Horas ${MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)} - ${centro}.csv`);
         if (ultimo && !ultimo.cerrado) toast('Ojo: el mes aún no ha terminado. Las horas llegan hasta ayer.');
     } catch {
         toast('No se pudo descargar. Prueba otra vez.');
@@ -143,4 +165,8 @@ $('btnAntes').addEventListener('click', () => moverMes(-1));
 $('btnDespues').addEventListener('click', () => moverMes(1));
 $('selCentro').addEventListener('change', () => { localStorage.setItem('nominasCentro', $('selCentro').value); cargar(); });
 $('btnDescargar').addEventListener('click', descargar);
+$('tabla').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-registro]');
+    if (b) descargarRegistro(b.dataset.registro, b);
+});
 cargarCentros().then(cargar);
