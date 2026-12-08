@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/icono.svg" type="image/svg+xml">
+    <script src="/api-cliente.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#203828">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icono-180.png">
+    <title>Mi semana · Fichaje</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif; background: #f6f7f5; min-height: 100dvh; color: #1f2937; }
+        main { max-width: 520px; margin: 0 auto; padding-bottom: 32px; }
+        .cabecera { background: #203828; color: #fff; padding: calc(18px + env(safe-area-inset-top)) 20px 20px; border-radius: 0 0 22px 22px; }
+        .arriba { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .volver { background: none; border: none; color: #d7e6db; font: 600 15px inherit; padding: 6px 0; cursor: pointer; }
+        .resumen { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+        h1 { font-size: 26px; font-weight: 800; }
+        .sub { font-size: 14px; color: #d7e6db; margin-top: 2px; }
+        .total { text-align: right; }
+        .total b { font-size: 26px; font-weight: 800; display: block; }
+        .total span { font-size: 12px; color: #d7e6db; }
+        .semana { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; background: rgba(255,255,255,.1); border-radius: 12px; }
+        .semana button { background: none; border: none; color: #fff; font-size: 22px; padding: 8px 16px; cursor: pointer; min-height: 44px; }
+        .semana b { font-size: 15px; }
+        .lista { padding: 14px 16px 0; display: flex; flex-direction: column; gap: 8px; }
+        .dia { background: #fff; border: 1px solid #e5e7eb; border-radius: 14px; padding: 12px 14px; display: flex; gap: 14px; align-items: flex-start; }
+        .dia.hoy { border: 2px solid #203828; }
+        .dia.libre, .dia.ausencia { background: #eceeeb; border-color: transparent; align-items: center; padding: 10px 14px; }
+        .dia.revision { background: #fffbeb; border-color: #fcd34d; }
+        .fecha { width: 40px; flex-shrink: 0; text-align: center; }
+        .fecha small { display: block; font-size: 12px; font-weight: 700; color: #6b7280; }
+        .fecha b { font-size: 22px; font-weight: 800; line-height: 1.1; }
+        .dia.libre .fecha b, .dia.ausencia .fecha b { font-size: 18px; color: #6b7280; }
+        .cuerpo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+        .linea { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .hora { font-size: 20px; font-weight: 800; color: #111827; white-space: nowrap; }
+        .chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+        .chip { padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+        .chip.hoy { background: #203828; color: #fff; }
+        .detalle { font-size: 13px; color: #4b5563; line-height: 1.4; }
+        .estado { font-size: 16px; font-weight: 700; color: #6b7280; }
+        .dia.revision .estado { color: #92400e; }
+        .acciones { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+        .boton { min-height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 700; text-decoration: none; }
+        .boton.verde { background: #203828; color: #fff; }
+        .boton.blanco { background: #fff; color: #203828; border: 1px solid #cfd8d2; }
+        .vacio { text-align: center; color: #6b7280; padding: 40px 20px; font-size: 15px; line-height: 1.5; }
+    </style>
+</head>
+<body>
+<main>
+    <header class="cabecera">
+        <div class="arriba"><button class="volver" id="btnVolver" type="button">‹ Volver</button></div>
+        <div class="resumen">
+            <div>
+                <h1>Mi semana</h1>
+                <div class="sub" id="subtitulo">Cargando…</div>
+            </div>
+            <div class="total" id="total"></div>
+        </div>
+        <div class="semana">
+            <button type="button" id="btnAntes" aria-label="Semana anterior">‹</button>
+            <b id="semanaTexto">—</b>
+            <button type="button" id="btnDespues" aria-label="Semana siguiente">›</button>
+        </div>
+    </header>
+    <section class="lista" id="lista"><div class="vacio">Cargando…</div></section>
+    <div class="acciones">
+        <a class="boton verde" id="enlaceEquipo" href="/cuadrante.html">Ver el cuadrante del equipo</a>
+        <a class="boton blanco" href="/cambios-turno.html">Cambiar o ceder un turno</a>
+    </div>
+</main>
+<script src="/mi-semana.js"></script>
+<script src="/sw-update.js"></script>
+</body>
+</html>

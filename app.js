@@ -723,9 +723,11 @@ function configurarBotones() {
 
     document.getElementById('btnSolicitarCorreccion')?.addEventListener('click', abrirModalSolicitud);
     document.getElementById('btnVerHorario')?.addEventListener('click', () => {
-        const url = centroActual
-            ? `/horario-empleado.html?centro=${encodeURIComponent(centroActual)}`
-            : '/horario-empleado.html';
+        // Con su PIN, cada uno va a «Mi semana»; sin sesión, el horario de siempre.
+        let conSesion = false;
+        try { conSesion = !!JSON.parse(localStorage.getItem('sesionEmpleado') || 'null')?.sesion; } catch { /* sin almacenamiento */ }
+        const url = conSesion ? '/mi-semana.html'
+            : centroActual ? `/horario-empleado.html?centro=${encodeURIComponent(centroActual)}` : '/horario-empleado.html';
         window.location.href = url;
     });
 

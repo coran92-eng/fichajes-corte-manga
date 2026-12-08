@@ -519,7 +519,7 @@ export async function alValidarSemana(db, semana, centro, deps = {}) {
     await d.enviarPush(db, nombres, {
       titulo: yaPublicada ? 'Ha cambiado tu horario' : 'Ya está tu horario',
       cuerpo: lunes ? `Semana del ${ddmm(lunes)}${yaPublicada ? '. Míralo por si te afecta.' : ''}` : '',
-      url: '/horario-empleado.html',
+      url: lunes ? `/mi-semana.html?lunes=${lunes}` : '/mi-semana.html',
     });
   }
   if (lunes) {
@@ -578,7 +578,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!lunesValido(q.lunes)) return responder([400, { error: 'Hace falta el lunes de la semana (AAAA-MM-DD).' }]);
     const quien = await quienPide(db, req);
     if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
-    if (quien.rol === 'responsable') return responder([200, await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes })]);
+    if (quien.rol === 'responsable') {
+      // Las peticiones y si se han cumplido: solo gerencia.
+      return responder([200, await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes, conPeticiones: quien.nivel === 'ADMIN' })]);
+    }
     if (quien.rol !== 'empleado') return responder([403, { error: 'No tienes acceso a esto.' }]);
     if (String(quien.centro || '').trim().toLowerCase() !== String(q.centro).trim().toLowerCase()) {
       return responder([403, { error: 'Ese horario es de otro local.' }]);

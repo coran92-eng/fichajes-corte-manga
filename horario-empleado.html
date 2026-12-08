@@ -2,6 +2,10 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <script>
+        // Con su PIN, cada uno ve «Mi semana» (avisos y enlaces antiguos llegan aquí).
+        try { if (JSON.parse(localStorage.getItem('sesionEmpleado') || 'null')?.sesion) location.replace('/mi-semana.html'); } catch {}
+    </script>
     <link rel="icon" href="/icono.svg" type="image/svg+xml">
     <script src="/api-cliente.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">

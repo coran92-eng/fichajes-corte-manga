@@ -193,7 +193,7 @@ export async function resolverCambio(db, { id, aprobar, nota = '' }, por, req, d
   const notaLimpia = String(nota || '').trim().slice(0, 200);
   const avisarALos2 = async (cuerpo) => {
     for (const quien of [c.solicitante, c.companero]) {
-      await avisarPersona(db, quien, { titulo: 'Cambio de turno', cuerpo, url: '/horario-empleado.html' }, `cambio|${c.id}|${quien}|fin`, deps);
+      await avisarPersona(db, quien, { titulo: 'Cambio de turno', cuerpo, url: '/mi-semana.html' }, `cambio|${c.id}|${quien}|fin`, deps);
     }
   };
   if (!aprobar) {
