@@ -285,7 +285,7 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
               actualizado_en = excluded.actualizado_en`,
       args: [String(b.empleado).trim(), b.centro || 'Corte de Manga', areas.join(','), horas, max, b.produccion ? 1 : 0,
         b.puede_abrir === false ? 0 : 1, b.puede_cerrar === false ? 0 : 1, /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(b.turno_fijo || '') ? b.turno_fijo : '',
-        ['manana', 'tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now()],
+        ['manana', 'tarde', 'solo_manana', 'solo_tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now()],
     });
     return [200, { ok: true }];
   }

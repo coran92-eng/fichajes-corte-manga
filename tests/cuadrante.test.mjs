@@ -106,3 +106,27 @@ test('pide un lunes válido', async () => {
   assert.equal((await llamar(ENC, { centro: CM, lunes: '2026-12-08' })).statusCode, 400);
   assert.equal((await llamar(ENC, { centro: CM, lunes: 'x' })).statusCode, 400);
 });
+
+test('los turnos para extras salen como filas: «EXTRA 1», «EXTRA 2»… o el nombre de quien lo cubre', async () => {
+  const hueco = (fecha, area, inicio, fin, quien = '', centro = CM) => db.execute({
+    sql: 'INSERT INTO horario_huecos (centro, lunes, fecha, area, inicio, fin, quien) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    args: [centro, LUNES, fecha, area, inicio, fin, quien],
+  });
+  await hueco('2026-12-10', 'cocina', '18:00', '23:00');
+  await hueco('2026-12-10', 'sala', '20:00', '00:00', 'Liam');
+  await hueco('2026-12-10', 'sala', '19:00', '23:00');
+  await hueco('2026-12-07', 'sala', '19:00', '00:00', 'Bruno');            // Bruno ya tiene su turno ese día
+  await hueco('2026-12-10', 'sala', '10:00', '14:00', '', OTRO);           // otro local
+  const r = await llamar(ENC, { centro: CM, lunes: LUNES });
+  const jue = r.body.dias[3];
+  const extras = jue.filas.filter((f) => f.hueco);
+  assert.deepEqual(extras.map((f) => [f.empleado, f.area, f.tramos[0].desde, f.tramos[0].hasta, f.horas, f.por_cubrir]), [
+    ['EXTRA 1', 'sala', '19:00', '23:00', 4, true],
+    ['Liam', 'sala', '20:00', '00:00', 4, false],
+    ['EXTRA 2', 'cocina', '18:00', '23:00', 5, true],
+  ]);
+  assert.ok(extras.every((f) => f.tipo === 'turno' && f.tramos[0].rol === 'extra'));
+  assert.ok(jue.filas.findIndex((f) => f.hueco) > jue.filas.findIndex((f) => f.empleado === 'Jacko'), 'van detrás del equipo');
+  assert.equal(r.body.dias[0].filas.filter((f) => f.empleado === 'Bruno').length, 1, 'sin duplicar a quien ya tiene turno');
+  assert.ok(!r.body.dias.flatMap((d) => d.filas).some((f) => f.hueco && f.tramos[0].desde === '10:00'), 'otro local no sale');
+});

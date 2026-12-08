@@ -69,6 +69,7 @@ function filaHtml(f) {
         const texto = (f.ausencia === 'baja' ? 'BAJA' : String(f.ausencia).toUpperCase()).split('').join(' ');
         return `<tr>${nombre}<td class="banda" colspan="${MEDIAS}" style="background:${color}">${esc(texto)}</td><td class="total"></td></tr>`;
     }
+    if (f.hueco) return filaHueco(f, nombre);
     // Barra continua, como en la plantilla: sin raya entre medias horas del mismo color.
     const cs = celdasDeFila(f);
     const celdas = cs.map((c, i) => {
@@ -78,6 +79,17 @@ function filaHtml(f) {
         return `<td style="background:${c};${izq}${der}"></td>`;
     }).join('');
     return `<tr class="${f.pendiente ? 'pendiente' : ''}">${nombre}${celdas}<td class="total">${horas(f.horas)}</td></tr>`;
+}
+
+// Turno para extras: una barra rosa con el área dentro; «EXTRA n» resaltado si nadie lo cubre todavía.
+function filaHueco(f, nombre) {
+    const cs = celdasDeFila(f);
+    const a = cs.findIndex(Boolean);
+    if (a < 0) return `<tr>${nombre}${'<td></td>'.repeat(MEDIAS)}<td class="total">${horas(f.horas)}</td></tr>`;
+    let b = a;
+    while (b + 1 < MEDIAS && cs[b + 1]) b++;
+    const celdaNombre = f.por_cubrir ? nombre.replace('<td class="nombre"', '<td class="nombre por-cubrir"') : nombre;
+    return `<tr class="hueco">${celdaNombre}${'<td></td>'.repeat(a)}<td class="barra" colspan="${b - a + 1}" style="background:${COLOR.extra}">${esc((f.area || '').toUpperCase())}</td>${'<td></td>'.repeat(MEDIAS - b - 1)}<td class="total">${horas(f.horas)}</td></tr>`;
 }
 
 function diaHtml(d) {
@@ -113,6 +125,9 @@ function pintar(c) {
     const aviso = $('aviso');
     aviso.style.display = !c.publicado && c.pendientes ? 'block' : 'none';
     aviso.textContent = 'Es la propuesta: el equipo todavía no la ve. Los nombres con un punto tienen turnos sin validar.';
+    const sinCubrir = c.dias.reduce((n, dd) => n + dd.filas.filter((f) => f.por_cubrir).length, 0);
+    $('huecos').style.display = sinCubrir ? 'block' : 'none';
+    $('huecos').textContent = `${sinCubrir} ${sinCubrir === 1 ? 'turno' : 'turnos'} sin cubrir esta semana (filas EXTRA en rosa). Para poner quién lo cubre: Horarios automáticos → Ver la semana → Turnos para extras.`;
     $('acciones').innerHTML = (hay ? '<button class="gris" type="button" data-imprimir>Imprimir / PDF</button>' : '')
         + (esGerencia && !c.publicado && c.pendientes ? ' <button class="verde" type="button" data-validar>Validar y publicar</button>' : '');
 }

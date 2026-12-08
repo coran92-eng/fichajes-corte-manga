@@ -59,6 +59,8 @@
         .rejilla tbody tr:last-child td.total { border-bottom: 2px solid #111; }
         .rejilla tbody tr:first-child td.total { border-top: 2px solid #111; }
         .rejilla td.banda { text-align: center; font-weight: 800; letter-spacing: 1.5em; font-size: 10px; }
+        .rejilla td.barra { text-align: center; font-weight: 800; font-size: 8.5px; color: #111; letter-spacing: .5px; overflow: hidden; white-space: nowrap; }
+        .rejilla td.nombre.por-cubrir { background: #fde2ef; color: #be185d; }
         .rejilla tfoot td { height: 16px; border-top: 2px solid #111; border-bottom: 2px solid #111; }
         .rejilla tfoot td:first-child { border-left: 2px solid #111; }
         .rejilla tfoot td:last-child { border-right: 2px solid #111; }
@@ -81,6 +83,7 @@
             .rejilla thead th.fecha { font-size: 7.5px; }
             .rejilla td.total { font-size: 7px; }
             .rejilla td.banda { font-size: 6.5px; }
+            .rejilla td.barra { font-size: 5.5px; }
             * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
     </style>
@@ -104,6 +107,7 @@
     </div>
     <div class="leyenda" id="leyenda"></div>
     <div class="aviso hidden" id="aviso" style="display:none"></div>
+    <div class="aviso" id="huecos" style="display:none;border-color:#ec4899;background:#fdf2f8"></div>
     <div class="dias" id="dias"><div class="vacio">Cargando…</div></div>
 </main>
 <script src="/cuadrante.js"></script>

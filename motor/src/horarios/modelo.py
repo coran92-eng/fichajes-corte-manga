@@ -46,6 +46,9 @@ class Trabajador:
     # Lo que le va mejor cada día de la semana (1 = lunes … 7 = domingo): 'manana', 'tarde' o 'librar'.
     # Deseo, no garantía (Coran, 7 dic 2026).
     preferencias_dia: tuple[tuple[int, str], ...] = ()
+    # «Solo tardes» / «Solo mañanas» en la ficha: obligatorio (Coran, 8 dic 2026). Tarde = desde las 15:30
+    # (franja 16); mañana = hasta las 19:00 (franja 23), las mismas fronteras que las preferencias.
+    solo: Literal["mañana", "tarde"] | None = None
 
 
 @dataclass(frozen=True)

@@ -269,6 +269,7 @@ def _trabajador(f: dict, centro: str, preferencias: tuple = ()) -> Trabajador:
         a, b = f["turno_fijo"].split("-")
         tp = (_franja(a, False), _franja(b, True))
     pref = {"manana": "mañana", "tarde": "tarde"}.get(f.get("preferencia") or "")
+    solo = {"solo_manana": "mañana", "solo_tarde": "tarde"}.get(f.get("preferencia") or "")
     return Trabajador(
         id=f["empleado"], nombre=f["empleado"].strip(),
         areas=frozenset(a.strip() for a in str(f["areas"]).split(",") if a.strip()),
@@ -277,7 +278,7 @@ def _trabajador(f: dict, centro: str, preferencias: tuple = ()) -> Trabajador:
         produccion=bool(f["produccion"]), puede_abrir=bool(f["puede_abrir"]), puede_cerrar=bool(f["puede_cerrar"]),
         preferencia=pref, turno_preferido=tp,
         alta=_fecha(f.get("alta")) or date(2000, 1, 1), baja=_fecha(f.get("baja")), local=centro,
-        preferencias_dia=preferencias,
+        preferencias_dia=preferencias, solo=solo,
     )
 
 
