@@ -61,6 +61,15 @@ test('horas del mes: trabajado con descansos y turnos que cruzan la medianoche',
   assert.ok(!filas.some((f) => f.nombre === 'Mare'), 'otro centro');
 });
 
+test('una baja sin fecha de vuelta cuenta hasta fin de mes', async () => {
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Paola', '2026-12-20', '', 'baja')");
+  const { filas } = await horasDelMes(db, { mes: '2026-12', centro: CM, ahora: ENERO });
+  const paola = filas.find((f) => f.nombre === 'Paola');
+  assert.equal(paola.ausencias_dias, 12, 'del 20 al 31');
+  assert.equal(paola.esperado_h, 76, '28 × (31 − 12) / 7');
+  await db.execute("DELETE FROM horario_ausencias WHERE empleado = 'Paola' AND tipo = 'baja'");
+});
+
 test('el mes en curso se cuenta hasta ayer', async () => {
   const r = await horasDelMes(db, { mes: '2026-12', centro: CM, ahora: msDeMadrid('2026-12-04', '12:00') });
   assert.equal(r.hasta, '2026-12-03');

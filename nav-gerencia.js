@@ -8,6 +8,7 @@
         ['Hoy', '/hoy.html'],
         ['Horarios', '/horarios-gestion.html'],
         ['Equipo', '/admin.html?seccion=empleados'],
+        ['Vacaciones', '/vacaciones.html'],
         ['Caja', '/caja-admin.html'],
         // Gerencia ve las horas para nóminas (con contrato); encargado, el previsto frente a lo real.
         ['Horas', sessionStorage.getItem('adminToken') ? '/nominas.html' : '/horas-mes.html'],

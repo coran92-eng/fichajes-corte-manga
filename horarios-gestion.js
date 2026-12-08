@@ -242,7 +242,7 @@ function enviarFormulario(boton, que, leer, alTerminar) {
         e.target.disabled = true;
         const r = await api(que === 'ausencia' ? 'POST' : 'PUT', { que }, cuerpo, { salirSiNoAutorizado: false });
         e.target.disabled = false;
-        toast(r.ok ? 'Añadido' : (r.datos.error || 'No se ha podido'));
+        toast(r.ok ? (r.datos.avisos?.length ? `Añadido. Ojo: ${r.datos.avisos.join(' ')}` : 'Añadido') : (r.datos.error || 'No se ha podido'));
         if (r.ok) alTerminar();
     });
 }

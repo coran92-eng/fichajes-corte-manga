@@ -1,0 +1,149 @@
+/* Vacaciones y festivos con saldo. Ver api/_vacaciones.js. */
+const $ = (id) => document.getElementById(id);
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const TIPO = { vacaciones: 'Vacaciones', compensacion: 'Compensación de festivo', baja: 'Baja' };
+const LETRA = { vacaciones: 'V', compensacion: 'C', baja: 'B' };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const corta = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+const n = (x) => (Math.round(x * 10) / 10).toLocaleString('es-ES');
+const esGerencia = !!sessionStorage.getItem('adminToken');
+const hoy = new Date();
+let anio = hoy.getFullYear();
+let mes = hoy.getMonth();
+let datos = null;
+let editando = null;
+
+function toast(t) {
+    const el = $('toast');
+    el.textContent = t;
+    el.classList.add('visible');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => el.classList.remove('visible'), 6000);
+}
+
+async function api(metodo, url, cuerpo) {
+    try {
+        const r = await fetch(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+        if (typeof siNoAutorizado === 'function' && metodo === 'GET' && siNoAutorizado(r, 'login.html')) return { ok: false, datos: {} };
+        return { ok: r.ok, datos: await r.json().catch(() => ({})) };
+    } catch { return { ok: false, datos: { error: 'Sin conexión.' } }; }
+}
+
+async function cargarCentros() {
+    let centros = [];
+    try { centros = (await (await fetch('/config.json')).json()).centros || []; } catch { /* sin config */ }
+    const guardado = localStorage.getItem('vacacionesCentro');
+    $('selCentro').innerHTML = centros.map((c) => `<option ${c === guardado ? 'selected' : ''}>${esc(c)}</option>`).join('');
+}
+
+async function cargar() {
+    $('anioTexto').textContent = anio;
+    const centro = $('selCentro').value;
+    if (!centro) { $('tabla').innerHTML = '<div class="vacio">No hay centros configurados.</div>'; return; }
+    const r = await api('GET', `/api/horarios?modulo=vacaciones&anio=${anio}&centro=${encodeURIComponent(centro)}`);
+    if (!r.ok) { $('tabla').innerHTML = `<div class="vacio">${esc(r.datos.error || 'No se pudo cargar.')}</div>`; return; }
+    datos = r.datos;
+    pintar();
+}
+
+function pintar() {
+    $('sub').textContent = `${datos.festivos.length} festivos apuntados en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario para contar los trabajados)');
+    $('coincideCard').classList.toggle('hidden', !datos.coincidencias.length);
+    $('coincideTexto').innerHTML = datos.coincidencias.map((c) => `${esc(c.personas.join(' y '))}: ${c.desde === c.hasta ? `el ${corta(c.desde)}` : `del ${corta(c.desde)} al ${corta(c.hasta)}`}`).join('<br>');
+
+    $('tabla').innerHTML = datos.personas.length ? `<table>
+        <thead><tr><th>Persona</th><th>Vacaciones quedan</th><th>Festivos pendientes</th><th>Tocan</th><th>Cogidas</th><th>Planificadas</th><th>Semanas · sueltos</th>
+            <th>Fest. trabajados</th><th>Previstos</th><th>Compensados</th><th>Pagados</th>${esGerencia ? '<th></th>' : ''}</tr></thead>
+        <tbody>${datos.personas.map((p) => `<tr>
+            <td><b>${esc(p.nombre)}</b></td>
+            <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b></td>
+            <td><b class="${p.festivos.pendientes > 0 ? 'menos' : ''}">${n(p.festivos.pendientes)}</b>${p.festivos.previos ? ` <span class="sub">(${n(p.festivos.previos)} de antes)</span>` : ''}</td>
+            <td>${n(p.vacaciones.tocan)}</td><td>${p.vacaciones.cogidas}</td><td>${p.vacaciones.planificadas}</td>
+            <td>${p.vacaciones.semanas_completas} · ${p.vacaciones.sueltos}</td>
+            <td>${p.festivos.trabajados}</td><td>${p.festivos.previstos}</td><td>${p.festivos.compensados}</td><td>${n(p.festivos.pagados)}</td>
+            ${esGerencia ? `<td><button class="mini" type="button" data-editar="${esc(p.nombre)}">Editar</button></td>` : ''}
+        </tr>`).join('')}</tbody></table>` : '<div class="vacio">No hay nadie en este local.</div>';
+
+    pintarCalendario();
+    $('apuntarCard').classList.toggle('hidden', !esGerencia);
+    $('aEmpleado').innerHTML = datos.personas.map((p) => `<option>${esc(p.nombre)}</option>`).join('');
+    const delAnio = [...datos.ausencias].sort((a, b) => a.desde.localeCompare(b.desde));
+    $('lista').innerHTML = delAnio.length ? `<table><thead><tr><th>Persona</th><th>Tipo</th><th>Desde</th><th>Hasta</th><th></th></tr></thead><tbody>
+        ${delAnio.map((a) => `<tr><td>${esc(a.empleado)}</td><td>${TIPO[a.tipo] || esc(a.tipo)}</td><td>${corta(a.desde)}</td><td>${a.hasta ? corta(a.hasta) : 'sin fecha'}</td>
+            <td><button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Nada apuntado este año.</div>';
+}
+
+function pintarCalendario() {
+    $('mesTexto').textContent = MESES[mes];
+    const dias = new Date(anio, mes + 1, 0).getDate();
+    const fecha = (d) => `${anio}-${String(mes + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const festivos = new Set(datos.festivos.map((f) => f.fecha));
+    const coincide = (f) => datos.coincidencias.some((c) => c.desde <= f && c.hasta >= f);
+    const cab = Array.from({ length: dias }, (_, i) => {
+        const f = fecha(i + 1);
+        const ds = new Date(`${f}T12:00:00`).getDay();
+        return `<th class="${festivos.has(f) ? 'festivo' : ''} ${coincide(f) ? 'coincide' : ''}" title="${esc(datos.festivos.find((x) => x.fecha === f)?.nombre || '')}">${'DLMXJVS'[ds]}<br>${i + 1}</th>`;
+    }).join('');
+    const filas = datos.personas.map((p) => {
+        const suyas = datos.ausencias.filter((a) => a.empleado === p.nombre);
+        const celdas = Array.from({ length: dias }, (_, i) => {
+            const f = fecha(i + 1);
+            const a = suyas.find((x) => x.desde <= f && (!x.hasta || x.hasta >= f));
+            const ds = new Date(`${f}T12:00:00`).getDay();
+            return a ? `<td class="${LETRA[a.tipo] || 'B'}" title="${esc(TIPO[a.tipo] || a.tipo)}">${LETRA[a.tipo] || ''}</td>` : `<td class="${ds === 0 || ds === 6 ? 'finde' : ''}"></td>`;
+        }).join('');
+        return `<tr><td class="nombre">${esc(p.nombre)}</td>${celdas}</tr>`;
+    }).join('');
+    $('calendario').innerHTML = `<table class="cal"><thead><tr><th></th>${cab}</tr></thead><tbody>${filas}</tbody></table>`;
+}
+
+async function apuntar() {
+    const cuerpo = { empleado: $('aEmpleado').value, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value };
+    if (!cuerpo.empleado || !cuerpo.desde) return toast('Elige la persona y el día de inicio.');
+    $('btnApuntar').disabled = true;
+    const r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
+    $('btnApuntar').disabled = false;
+    if (!r.ok) return toast(r.datos.error || 'No se ha podido apuntar.');
+    toast(r.datos.avisos?.length ? `Apuntado. Ojo: ${r.datos.avisos.join(' ')}` : 'Apuntado.');
+    $('aDesde').value = ''; $('aHasta').value = '';
+    cargar();
+}
+
+function abrirSaldo(nombre) {
+    const p = datos.personas.find((x) => x.nombre === nombre);
+    editando = nombre;
+    $('hojaTitulo').textContent = `${nombre} · ${anio}`;
+    $('sVac').value = p.vacaciones.tocan;
+    $('sPrev').value = p.festivos.previos;
+    $('sPag').value = p.festivos.pagados;
+    $('velo').classList.remove('hidden');
+}
+
+async function guardarSaldo(e) {
+    e.preventDefault();
+    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', {
+        empleado: editando, anio, vacaciones_dias: $('sVac').value, festivos_previos: $('sPrev').value, festivos_pagados: $('sPag').value,
+    });
+    if (!r.ok) return toast(r.datos.error || 'No se ha podido guardar.');
+    $('velo').classList.add('hidden');
+    toast('Guardado.');
+    cargar();
+}
+
+$('anioAntes').addEventListener('click', () => { anio--; cargar(); });
+$('anioDespues').addEventListener('click', () => { anio++; cargar(); });
+$('mesAntes').addEventListener('click', () => { mes = (mes + 11) % 12; if (datos) pintarCalendario(); });
+$('mesDespues').addEventListener('click', () => { mes = (mes + 1) % 12; if (datos) pintarCalendario(); });
+$('selCentro').addEventListener('change', () => { localStorage.setItem('vacacionesCentro', $('selCentro').value); cargar(); });
+$('btnApuntar').addEventListener('click', apuntar);
+$('tabla').addEventListener('click', (e) => { const b = e.target.closest('[data-editar]'); if (b) abrirSaldo(b.dataset.editar); });
+$('lista').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-quitar]');
+    if (!b || !confirm('¿Quitar esta ausencia?')) return;
+    const r = await api('DELETE', `/api/horarios?modulo=gestion&que=ausencia&id=${b.dataset.quitar}`);
+    toast(r.ok ? 'Quitada.' : (r.datos.error || 'No se ha podido.'));
+    cargar();
+});
+$('hoja').addEventListener('submit', guardarSaldo);
+$('btnCerrar').addEventListener('click', () => $('velo').classList.add('hidden'));
+cargarCentros().then(cargar);

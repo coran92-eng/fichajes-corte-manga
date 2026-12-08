@@ -10,6 +10,7 @@
 import { fechaMadrid } from './_reloj.js';
 import { registroDeJornada } from './_registro.js';
 import { horasDelMes } from './_nominas.js';
+import { saldoDe } from './_vacaciones.js';
 
 const minutosHorario = (e, s) => {
   const [he, me] = String(e).slice(0, 5).split(':').map(Number);
@@ -76,5 +77,7 @@ export async function misHoras(db, { nombre, mes, ahora = Date.now() }) {
     hasta: primero <= fechaMadrid(ahora - 86400_000) ? (fechaMadrid(ahora - 86400_000) < ultimo ? fechaMadrid(ahora - 86400_000) : ultimo) : '',
   };
   const dias = [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
-  return { nombre: emp?.nombre || nombre, centro, mes, desde: primero, hasta, hoy, resumen, dias, fichajes, solicitudes };
+  let saldo = null;
+  try { saldo = await saldoDe(db, { nombre, anio: y, ahora }); } catch { /* sin datos de vacaciones */ }
+  return { nombre: emp?.nombre || nombre, centro, mes, desde: primero, hasta, hoy, resumen, dias, fichajes, solicitudes, saldo };
 }
