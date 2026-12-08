@@ -197,6 +197,17 @@
             transform: none;
         }
 
+        /* Los botones de fichar no llevan la clase .btn: sin esto, uno apagado
+           (p. ej. Salida sin haber entrado) se veía igual que uno activo y
+           parecía que «no reaccionaba». */
+        .btn-entrada:disabled, .btn-salida:disabled,
+        .btn-descanso-ini:disabled, .btn-descanso-fin:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
         /* Flota arriba: en el iPad del bar la página suele estar bajada y un
            aviso en su sitio quedaba fuera de la pantalla. */
         .message {
