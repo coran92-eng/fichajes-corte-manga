@@ -569,7 +569,7 @@ async function resolverSolicitudCallback(callbackQuery, estado) {
   const db = getDbClient();
   await initSchema(db);
 
-  const r = await resolverSolicitud(db, id, estado, 'Resuelta desde Telegram');
+  const r = await resolverSolicitud(db, id, estado, 'Resuelta desde Telegram', 'TELEGRAM');
   if (chatId && messageId) await editarBotonesTelegram(chatId, messageId, { inline_keyboard: [] });
 
   if (!r.ok) {

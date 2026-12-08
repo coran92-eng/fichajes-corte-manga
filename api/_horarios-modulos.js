@@ -21,6 +21,7 @@ import { revisarReloj } from './_reloj.js';
 import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
+import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
 const RELOJ_CADA_MS = 4 * 60_000;
@@ -481,6 +482,32 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder([200, informe]);
   }
 
+  if (q.modulo === 'registro') {
+    // Registro de jornada en PDF: gerencia, de cualquiera; cada persona, el suyo.
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    const empleado = String(q.empleado || '').trim();
+    const esGerencia = quien.rol === 'responsable' && quien.nivel === 'ADMIN';
+    const esSuyo = quien.rol === 'empleado' && quien.nombre.trim().toLowerCase() === empleado.toLowerCase();
+    if (!esGerencia && !esSuyo) return responder([403, { error: 'Solo gerencia o la propia persona.' }]);
+    const fecha = /^\d{4}-\d{2}-\d{2}$/;
+    if (!empleado || !fecha.test(q.desde || '') || !fecha.test(q.hasta || '') || q.desde > q.hasta) {
+      return responder([400, { error: 'Faltan la persona o las fechas (AAAA-MM-DD).' }]);
+    }
+    if ((Date.parse(q.hasta) - Date.parse(q.desde)) / 86400_000 + 1 > MAX_DIAS_REGISTRO) {
+      return responder([400, { error: 'Como mucho un año por documento.' }]);
+    }
+    await prepararRegistro(db);
+    const reg = await registroDeJornada(db, { empleado, desde: q.desde, hasta: q.hasta });
+    const pdf = await pdfRegistro(reg, { generado: d.ahora() });
+    const nombre = `Registro de jornada ${reg.empleado} ${q.desde} a ${q.hasta}.pdf`.replace(/[^\p{L}\p{N} ._-]/gu, '');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).send(Buffer.from(pdf));
+  }
+
   if (q.modulo === 'push-gerencia') {
     // Los avisos urgentes de gerencia llegan al móvil de quien tenga la sesión de gerencia.
     if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
@@ -519,6 +546,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
       args: [String(ahora)],
     });
     const reloj = await revisarReloj(db, ahora, d);
+    try { await repararHorasCorregidas(db); } catch (e) { console.error('Reparar horas corregidas:', e); }
     let nominas = { avisado: false };
     try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
     return responder([200, { ok: true, ...reloj, nominas: nominas.avisado }]);

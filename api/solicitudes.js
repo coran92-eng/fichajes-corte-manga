@@ -4,6 +4,9 @@ import { centroDeEmpleado, telegramChatDeEmpleado, esEncargadoOSuperior } from "
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarGerencia } from "./_avisos.js";
+import { msDeMadrid } from "./_reloj.js";
+import { prepararRegistro } from "./_registro.js";
+import { auditar, nivelDesdeReq } from "./_tareas-lib.js";
 
 const TIPOS_SOLICITUD = ['modificar', 'crear', 'eliminar'];
 const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
@@ -14,9 +17,15 @@ function horaCompleta(hora) {
   return partes.slice(0, 3).map(p => p.padStart(2, '0')).join(':');
 }
 
+/**
+ * La hora que escribe el empleado es hora de Madrid. Antes se leía con
+ * new Date(), que en el servidor (UTC) la tomaba como UTC: una salida a las
+ * 18:00 quedaba como las 19:00 (las 20:00 en verano). Ver _registro.js.
+ */
 function calcularTimestamp(fecha, hora) {
-  const ms = new Date(`${fecha}T${horaCompleta(hora)}`).getTime();
-  return Number.isNaN(ms) ? Date.now() : ms;
+  const [h, m, s] = horaCompleta(hora).split(':').map(Number);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha)) || [h, m, s].some(Number.isNaN)) return Date.now();
+  return msDeMadrid(fecha, `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`) + s * 1000;
 }
 
 /**
@@ -29,7 +38,8 @@ function calcularTimestamp(fecha, hora) {
  *
  * Devuelve { ok: true } o { ok: false, status, error }.
  */
-export async function resolverSolicitud(db, id, estado, notaAdmin = '') {
+export async function resolverSolicitud(db, id, estado, notaAdmin = '', por = '', req = null) {
+  await prepararRegistro(db);
   if (estado !== 'aprobada' && estado !== 'rechazada') {
     return { ok: false, status: 400, error: "El estado debe ser 'aprobada' o 'rechazada'" };
   }
@@ -39,15 +49,19 @@ export async function resolverSolicitud(db, id, estado, notaAdmin = '') {
   if (!sol) return { ok: false, status: 404, error: "Solicitud no encontrada" };
   if (sol.estado !== 'pendiente') return { ok: false, status: 409, error: "La solicitud ya fue resuelta" };
 
+  let antes = null, despues = null;
+  const leer = async (fid) => fid == null ? null
+    : (await db.execute({ sql: "SELECT * FROM fichajes WHERE id = ?", args: [fid] })).rows[0] || null;
   if (estado === 'aprobada') {
     const hora = horaCompleta(sol.hora_propuesta || sol.hora_original);
     const ts = calcularTimestamp(sol.fecha, hora);
 
     if (sol.tipo_solicitud === 'crear') {
-      await db.execute({
+      const ins = await db.execute({
         sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro, corregido) VALUES (?, ?, ?, ?, ?, ?, 1)",
         args: [sol.empleado, sol.tipo_fichaje, sol.fecha, hora, ts, sol.centro || ''],
       });
+      despues = await leer(Number(ins.lastInsertRowid));
     } else if (sol.tipo_solicitud === 'modificar') {
       let targetId = sol.fichaje_id;
       if (!targetId) {
@@ -58,31 +72,42 @@ export async function resolverSolicitud(db, id, estado, notaAdmin = '') {
         targetId = f.rows[0]?.id ?? null;
       }
       if (targetId) {
+        antes = await leer(targetId);
         await db.execute({
           sql: "UPDATE fichajes SET hora = ?, timestamp = ?, corregido = 1 WHERE id = ?",
           args: [hora, ts, targetId],
         });
+        despues = await leer(targetId);
       } else {
-        await db.execute({
+        const ins = await db.execute({
           sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro, corregido) VALUES (?, ?, ?, ?, ?, ?, 1)",
           args: [sol.empleado, sol.tipo_fichaje, sol.fecha, hora, ts, sol.centro || ''],
         });
+        despues = await leer(Number(ins.lastInsertRowid));
       }
     } else if (sol.tipo_solicitud === 'eliminar') {
-      if (sol.fichaje_id) {
-        await db.execute({ sql: "DELETE FROM fichajes WHERE id = ?", args: [sol.fichaje_id] });
-      } else {
-        await db.execute({
-          sql: "DELETE FROM fichajes WHERE id = (SELECT id FROM fichajes WHERE empleado = ? AND fecha = ? AND tipo = ? ORDER BY timestamp DESC LIMIT 1)",
+      let targetId = sol.fichaje_id;
+      if (!targetId) {
+        const f = await db.execute({
+          sql: "SELECT id FROM fichajes WHERE empleado = ? AND fecha = ? AND tipo = ? ORDER BY timestamp DESC LIMIT 1",
           args: [sol.empleado, sol.fecha, sol.tipo_fichaje],
         });
+        targetId = f.rows[0]?.id ?? null;
       }
+      antes = await leer(targetId);
+      if (targetId != null) await db.execute({ sql: "DELETE FROM fichajes WHERE id = ?", args: [targetId] });
     }
+    // El registro de jornada tiene que poder explicar cada cambio: qué había, qué quedó y quién lo aprobó.
+    await auditar(db, req || { headers: {} }, {
+      tipo_evento: 'CORRECCION_APLICADA', entidad: 'fichajes', entidad_id: String(despues?.id ?? antes?.id ?? ''),
+      empleado: sol.empleado, centro: sol.centro || '',
+      payload: { solicitud: Number(id), tipo: sol.tipo_solicitud, antes, despues, por: por || '' },
+    });
   }
 
   await db.execute({
-    sql: "UPDATE solicitudes SET estado = ?, nota_admin = ?, resuelto_en = ? WHERE id = ?",
-    args: [estado, notaAdmin, Date.now(), id],
+    sql: "UPDATE solicitudes SET estado = ?, nota_admin = ?, resuelto_en = ?, resuelto_por = ? WHERE id = ?",
+    args: [estado, notaAdmin, Date.now(), por || '', id],
   });
 
   // Quien la pidió se entera de si se aprobó o se rechazó, en vez de tener
@@ -239,7 +264,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Falta el id de la solicitud" });
       }
 
-      const r = await resolverSolicitud(db, id, estado, nota_admin);
+      const r = await resolverSolicitud(db, id, estado, nota_admin, nivelDesdeReq(req), req);
       if (!r.ok) return res.status(r.status).json({ error: r.error });
       return res.status(200).json({ success: true });
     }
