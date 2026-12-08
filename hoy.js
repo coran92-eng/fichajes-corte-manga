@@ -67,6 +67,14 @@ function pintar(h) {
             `<button class="verde" data-accion="aprobar" data-id="${c.id}">Aprobar</button><button class="rojo" data-accion="rechazar" data-id="${c.id}">Rechazar</button>`);
     })));
 
+    const turnoTxt = (t) => t ? `${ddmm(t.fecha)} de ${esc(String(t.hora_entrada).slice(0, 5))} a ${esc(String(t.hora_salida).slice(0, 5))}` : '(ya no existe)';
+    bloques.push(tarjeta('Cambios de turno', (h.cambios || []).map((c) => item(
+        c.turno_companero
+            ? `${esc(c.solicitante)} ↔ ${esc(c.companero)}: se cambian el ${turnoTxt(c.turno)} y el ${turnoTxt(c.turno_companero)}`
+            : `${esc(c.companero)} hará el turno de ${esc(c.solicitante)} del ${turnoTxt(c.turno)}`,
+        [c.mensaje ? `«${esc(c.mensaje)}»` : '', ...(c.avisos || []).map((a) => `<span class="rojo-t">⚠ ${esc(a)}</span>`)].filter(Boolean).join(' · ') || 'Los dos están de acuerdo.',
+        `<button class="verde" data-accion="cambio-si" data-id="${c.id}">Aprobar</button><button class="rojo" data-accion="cambio-no" data-id="${c.id}">Rechazar</button>`))));
+
     bloques.push(tarjeta('Horarios por validar', h.semanas.map((s) => item(
         `Semana del ${ddmm(s.lunes)}${s.centro ? ` · ${esc(s.centro)}` : ''}`, textoHoras(s.resumen),
         `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
@@ -146,6 +154,10 @@ async function accion(b) {
         if (!confirm(`¿Validar y publicar la semana del ${ddmm(b.dataset.lunes)}? A cada uno le llegará su horario.`)) { b.disabled = false; return; }
         r = await api('PUT', '/api/horarios', { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' });
         if (r.ok && !r.datos.filas) r = { ok: false, datos: { error: 'No había turnos de esa semana para validar. Revísala en Horario de turno.' } };
+    } else if (a === 'cambio-si' || a === 'cambio-no') {
+        const nota = a === 'cambio-no' ? (prompt('¿Por qué? (lo verán los dos, opcional)') ?? null) : '';
+        if (nota === null) { b.disabled = false; return; }
+        r = await api('POST', '/api/horarios?modulo=cambios&accion=resolver', { id: Number(b.dataset.id), aprobar: a === 'cambio-si', nota });
     } else if (a === 'resuelta') {
         r = await api('PUT', '/api/turno-notas', { id: b.dataset.id, estado: 'resuelta', empleado: 'Gerencia' });
     } else if (a === 'visto') {

@@ -14,6 +14,7 @@
  * y el resto sigue.
  */
 import { prepararAvisos, GERENCIA } from './_avisos.js';
+import { cambiosPorAprobar } from './_cambios.js';
 import { fechaMadrid } from './_reloj.js';
 
 const HORA = 3600_000;
@@ -92,10 +93,13 @@ export async function verHoy(db, ahora = Date.now()) {
       ORDER BY e.nombre`)).map((e) => e.nombre);
   const avisosGerencia = Number((await filas(db, 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', [GERENCIA]))[0]?.n || 0);
 
+  let cambios = [];
+  try { cambios = await cambiosPorAprobar(db); } catch { /* sin tabla todavía */ }
+
   const pendientes = correcciones.length + semanas.length + sinCerrar.length + cajas.length
-    + incidencias.length + tareas.length + paraRevisar.length;
+    + incidencias.length + tareas.length + paraRevisar.length + cambios.length;
   return {
-    hoy, pendientes, correcciones, semanas, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro,
+    hoy, pendientes, correcciones, semanas, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro, cambios,
     equipo: { sinPin, sinFicha, avisosGerencia },
   };
 }
