@@ -4,6 +4,7 @@ import {
   esEncargadoOSuperior, centroDeEmpleado, centroCanonico,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
+import { avisarGerencia } from "./_avisos.js";
 
 const MAX_FOTO_B64 = 700 * 1024;
 const PRIORIDADES = ['baja', 'normal', 'alta'];
@@ -205,10 +206,15 @@ export default async function handler(req, res) {
       if (tipo === 'incidencia' || tipo === 'falta') {
         const emoji = tipo === 'incidencia' ? '🔧' : '📦';
         const titulo = tipo === 'incidencia' ? 'Nueva incidencia' : 'Se ha acabado algo';
-        await avisarTelegram(conEnlacePanel(
-          `${emoji} ${titulo} en ${escTelegram(centroResuelto)}: ${escTelegram(texto)}.\n(${escTelegram(b.autor || 'Sin autor')})`,
-          centroResuelto
-        ));
+        // Prioridad alta: al momento. Normal o baja: al resumen de la mañana.
+        await avisarGerencia(db, {
+          nivel: prioridad === 'alta' ? 'momento' : 'resumen', tipo, centro: centroResuelto,
+          titulo: `${titulo} en ${centroResuelto}`, texto: `${texto} (${b.autor || 'sin autor'})`, url: '/hoy.html',
+          telegram: { html: conEnlacePanel(
+            `${emoji} ${titulo} en ${escTelegram(centroResuelto)}: ${escTelegram(texto)}.\n(${escTelegram(b.autor || 'Sin autor')})`,
+            centroResuelto
+          ) },
+        });
       }
 
       return res.status(201).json({ success: true, id: r.lastInsertRowid?.toString() });

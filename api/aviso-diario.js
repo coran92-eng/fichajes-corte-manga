@@ -4,6 +4,8 @@ import {
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, hayTelegramConfigurado, conEnlacePanel, TECLADO_DUENO } from "./_telegram.js";
 import { avisarEmpleado, hayBotEmpleadosConfigurado } from "./_telegram-empleados.js";
+import { GERENCIA, pendientesDeResumen, marcarResumidos } from "./_avisos.js";
+import { enviarPush } from "./_push.js";
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const norm = s => String(s || '').trim().toLowerCase();
@@ -116,7 +118,7 @@ async function sinFicharTeniendoHorario(db, centro, ayer, inicioTs, finTs) {
 }
 
 /** Resumen de ayer para un centro: tareas + turnos abiertos + ausencias con horario. */
-async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs) {
+async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs, paraRevisar = []) {
   const r = await db.execute({
     sql: `SELECT i.estado, p.nombre, p.criticidad
           FROM tarea_instancias i
@@ -131,7 +133,7 @@ async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerT
 
   // Nada que contar ese día: ni tareas dadas de alta, ni incidencias de
   // fichaje. No vale la pena avisar de un centro sin nada que resumir.
-  if (!r.rows.length && !abiertos.length && !sinFichar.length) return;
+  if (!r.rows.length && !abiertos.length && !sinFichar.length && !paraRevisar.length) return;
 
   const lineas = [`📋 <b>Resumen de ayer</b> (${ayer}) — ${escTelegram(centro)}`];
 
@@ -160,6 +162,16 @@ async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerT
 
   for (const h of sinFichar) {
     lineas.push(`🚫 No fichó entrada aunque tenía horario: ${escTelegram(h.empleado)} (previsto ${String(h.hora_entrada).slice(0, 5)}–${String(h.hora_salida).slice(0, 5)})`);
+  }
+
+  // Lo que durante el día no merecía un aviso al momento (retrasos, móviles
+  // compartidos, fichajes fuera del local, incidencias normales…) sale aquí.
+  if (paraRevisar.length) {
+    lineas.push('', `🗂️ <b>Para revisar</b> (${paraRevisar.length})`);
+    for (const a of paraRevisar.slice(0, 15)) {
+      lineas.push(`• ${escTelegram(a.titulo)}${a.texto ? ` — ${escTelegram(String(a.texto).slice(0, 120))}` : ''}`);
+    }
+    if (paraRevisar.length > 15) lineas.push(`…y ${paraRevisar.length - 15} más en la app.`);
   }
 
   // El teclado de comandos va también aquí: es el mensaje que llega solo cada
@@ -257,15 +269,15 @@ export default async function handler(req, res) {
 
   // Dos bots independientes (gerencia y empleados): que falte uno no debe
   // impedir que el otro mande lo suyo.
+  // Sin Telegram sigue habiendo resumen: el push corto a gerencia.
   const avisosGerencia = hayTelegramConfigurado();
   const avisosEmpleados = hayBotEmpleadosConfigurado();
-  if (!avisosGerencia && !avisosEmpleados) {
-    return res.status(200).json({ ok: true, aviso: "Telegram no configurado: nada que mandar" });
-  }
 
   try {
     const db = getDbClient();
     await initSchema(db);
+    const paraRevisar = await pendientesDeResumen(db, Date.now() - 36 * 3600_000);
+    const mismo = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
     // Un resumen por centro: cada uno tiene su propia jornada operativa.
     const centros = await db.execute("SELECT centro FROM centros_cfg");
@@ -285,7 +297,8 @@ export default async function handler(req, res) {
         const finAyerTs = epochDesdeLocal(hoyOperativo, cfg.inicio_jornada, cfg.zona_horaria);
 
         if (avisosGerencia) {
-          await enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs);
+          await enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs,
+            paraRevisar.filter((a) => mismo(a.centro, centro)));
 
           // El resumen semanal solo se manda los lunes; el cron sigue
           // corriendo todos los días a las 06:00 UTC (§vercel.json), esto es
@@ -304,7 +317,19 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ ok: true, fallos });
+    // Push corto a gerencia con lo que hay para revisar, y se da por resumido.
+    if (paraRevisar.length) {
+      try {
+        await enviarPush(db, [GERENCIA], {
+          titulo: 'Resumen de ayer',
+          cuerpo: `${paraRevisar.length} ${paraRevisar.length === 1 ? 'cosa' : 'cosas'} para revisar.`,
+          url: '/hoy.html',
+        });
+      } catch (e) { console.error('Push del resumen:', e); }
+      await marcarResumidos(db, paraRevisar.map((a) => a.id));
+    }
+
+    return res.status(200).json({ ok: true, fallos, para_revisar: paraRevisar.length });
   } catch (error) {
     console.error("API Error:", error);
     return res.status(500).json({ error: "Internal Server Error", details: error.message });

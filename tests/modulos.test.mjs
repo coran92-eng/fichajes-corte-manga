@@ -96,8 +96,8 @@ test('los avisos del motor exigen su clave y llegan a la plantilla del centro', 
   enviados.length = 0;
   await llamar(peticion({ method: 'POST', query: { modulo: 'avisos' }, headers: { 'x-motor-clave': 'motor-de-prueba' },
     body: { tipo: 'horario_generado', centro: CENTRO, lunes: '2027-01-11', resumen: { horas_que_faltan: { sala: 32 }, horas_sobrantes: {} } } }));
-  assert.equal(enviados[0].a, 'gerencia');
-  assert.match(enviados[0].titulo, /32 h/);
+  assert.deepEqual(enviados[0].a, ['__gerencia__'], 'al momento, al push de gerencia');
+  assert.match(enviados[0].cuerpo, /32 h/);
 });
 
 test('gestión solo para encargado o gerencia; la ficha, solo gerencia', async () => {
@@ -160,4 +160,53 @@ test('aviso de prueba sin avisos activados en ningún móvil: lo dice claro', as
     { ...deps, enviarPush: async () => ({ enviados: 0, borrados: 0 }) });
   assert.equal(res.statusCode, 404);
   assert.match(res.body.error, /no tienes los avisos activados/i);
+});
+
+// ── Fase 1: avisos de gerencia y reloj ───────────────────────────────────────
+const gerenciaH = () => ({ 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') });
+const encargadoH = () => ({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') });
+const subG = { endpoint: 'https://push.example/gerencia', keys: { p256dh: 'p', auth: 'a' } };
+
+test('push de gerencia: solo gerencia puede darse de alta, y la prueba le llega a ella', async () => {
+  const enc = await llamar(peticion({ method: 'POST', query: { modulo: 'push-gerencia' }, headers: encargadoH(), body: { suscripcion: subG } }));
+  assert.equal(enc.statusCode, 403);
+  const alta = await llamar(peticion({ method: 'POST', query: { modulo: 'push-gerencia' }, headers: gerenciaH(), body: { suscripcion: subG } }));
+  assert.equal(alta.statusCode, 200);
+  const ver = await llamar(peticion({ query: { modulo: 'push-gerencia' }, headers: gerenciaH() }));
+  assert.equal(ver.body.activos, 1);
+  enviados.length = 0;
+  const prueba = await llamar(peticion({ method: 'POST', query: { modulo: 'push-gerencia', accion: 'prueba' }, headers: gerenciaH() }));
+  assert.equal(prueba.statusCode, 200);
+  assert.deepEqual(enviados[0].a, ['__gerencia__']);
+});
+
+test('reloj: sin nadie que lo pida no corre; con gerencia sí, y no más de una vez cada 4 minutos', async () => {
+  await db.execute(`CREATE TABLE IF NOT EXISTS fichajes (id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT, tipo TEXT,
+    fecha TEXT, hora TEXT, timestamp INTEGER, centro TEXT DEFAULT '')`);
+  const nadie = await llamar(peticion({ method: 'POST', query: { modulo: 'reloj' } }));
+  assert.equal(nadie.statusCode, 401);
+  const una = await llamar(peticion({ method: 'POST', query: { modulo: 'reloj' }, headers: gerenciaH() }));
+  assert.equal(una.statusCode, 200);
+  assert.equal(una.body.omitido, undefined);
+  const otra = await llamar(peticion({ method: 'POST', query: { modulo: 'reloj' }, headers: sesion('Paola', 'h1') }));
+  assert.equal(otra.statusCode, 200);
+  assert.equal(otra.body.omitido, true);
+});
+
+test('horario generado: aviso al momento a gerencia (push)', async () => {
+  enviados.length = 0;
+  const res = await llamar(peticion({
+    method: 'POST', query: { modulo: 'avisos' }, headers: { 'x-motor-clave': 'motor-de-prueba' },
+    body: { tipo: 'horario_generado', centro: CENTRO, lunes: '2027-01-11', resumen: {} },
+  }));
+  assert.equal(res.statusCode, 200);
+  assert.ok(enviados.some((e) => Array.isArray(e.a) && e.a.includes('__gerencia__') && /Horario/.test(e.titulo)));
+});
+
+test('volver a validar una semana ya publicada avisa de que ha cambiado', async () => {
+  await db.execute("INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Paola', 'Corte de Manga', '2027-01-12', '10:00', '18:00', '2027-W02', 'validado', 1)");
+  await db.execute("UPDATE horario_semanas SET estado = 'publicada' WHERE lunes = '2027-01-11'");
+  enviados.length = 0;
+  await alValidarSemana(db, '2027-W02', CENTRO, deps);
+  assert.equal(enviados[0].titulo, 'Ha cambiado tu horario');
 });

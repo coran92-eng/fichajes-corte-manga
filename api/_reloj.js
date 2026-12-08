@@ -1,0 +1,135 @@
+/**
+ * El reloj de los avisos: cada pocos minutos compara el horario (quién debería
+ * estar) con los fichajes (quién está).
+ *
+ *  - No ha fichado: 15 min después de la hora de entrada de su turno, sin
+ *    entrada desde 90 min antes. Aviso al momento a gerencia y push a la persona.
+ *    Pasadas 3 h ya no se avisa (el resumen de la mañana lo recoge).
+ *  - Sin salida: turno abierto (último fichaje de las últimas 20 h es entrada o
+ *    descanso). 30 min después de su hora de salida, push a la persona; 3 h
+ *    después, a gerencia. Sin horario ese día, a gerencia cuando lleva 14 h.
+ *
+ * Cada aviso lleva clave: el reloj puede pasar cada 5 min sin repetir nada.
+ */
+import { avisarGerencia, avisarPersona } from './_avisos.js';
+
+const MIN = 60_000;
+const HORA = 60 * MIN;
+
+const partesMadrid = (ms) => Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Europe/Madrid', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+}).formatToParts(new Date(ms)).map((p) => [p.type, p.value]));
+
+const desfaseMadrid = (ms) => {
+  const v = partesMadrid(ms);
+  return Date.UTC(+v.year, +v.month - 1, +v.day, +v.hour, +v.minute, +v.second) - Math.floor(ms / 1000) * 1000;
+};
+
+/** Milisegundos UTC de una fecha y hora de Madrid ('2026-12-08', '10:00'). */
+export function msDeMadrid(fecha, hhmm) {
+  const [y, m, d] = String(fecha).split('-').map(Number);
+  const [h, mi] = String(hhmm).slice(0, 5).split(':').map(Number);
+  const aprox = Date.UTC(y, m - 1, d, h, mi);
+  // Dos pasadas: en el día del cambio de hora el desfase de la hora buscada
+  // puede no ser el de la aproximación.
+  return aprox - desfaseMadrid(aprox - desfaseMadrid(aprox));
+}
+
+export function fechaMadrid(ms) {
+  const v = partesMadrid(ms);
+  return `${v.year}-${v.month}-${v.day}`;
+}
+
+const horaValida = (h) => /^\d{1,2}:\d{2}/.test(String(h || ''));
+
+/** Inicio y fin (ms) de un turno; si la salida es menor o igual que la entrada, acaba al día siguiente. */
+function tramo(h) {
+  const ini = msDeMadrid(h.fecha, h.hora_entrada);
+  let fin = msDeMadrid(h.fecha, h.hora_salida);
+  if (fin <= ini) fin += 24 * HORA;
+  return { ini, fin };
+}
+
+export async function revisarReloj(db, ahora = Date.now(), deps = {}) {
+  const fechas = [fechaMadrid(ahora - 24 * HORA), fechaMadrid(ahora)];
+  const turnos = (await db.execute({
+    sql: `SELECT empleado, centro, fecha, hora_entrada, hora_salida FROM horarios
+          WHERE fecha IN (?, ?) AND LOWER(TRIM(COALESCE(estado,''))) <> 'rechazado'`,
+    args: fechas,
+  })).rows.filter((h) => horaValida(h.hora_entrada) && horaValida(h.hora_salida));
+
+  const salida = { noFichados: 0, sinSalidaPersona: 0, sinSalidaGerencia: 0 };
+
+  // ── No ha fichado ─────────────────────────────────────────────────────────
+  for (const h of turnos) {
+    const { ini } = tramo(h);
+    if (ahora < ini + 15 * MIN || ahora > ini + 3 * HORA) continue;
+    const entrada = await db.execute({
+      sql: `SELECT 1 FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = 'entrada'
+            AND timestamp BETWEEN ? AND ? LIMIT 1`,
+      args: [h.empleado, ini - 90 * MIN, ahora],
+    });
+    if (entrada.rows.length) continue;
+    const hora = String(h.hora_entrada).slice(0, 5);
+    const r = await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'no_ha_fichado', centro: h.centro,
+      titulo: `${h.empleado} no ha fichado`,
+      texto: `Tenía turno a las ${hora}${h.centro ? ` en ${h.centro}` : ''} y no ha fichado la entrada.`,
+      url: '/hoy.html', clave: `nofichado|${h.empleado}|${h.fecha}|${hora}`,
+    }, deps);
+    if (r.repetido) continue;
+    salida.noFichados++;
+    await avisarPersona(db, h.empleado, {
+      titulo: 'No has fichado la entrada', cuerpo: `Tu turno empezaba a las ${hora}. Si ya estás, ficha ahora.`, url: '/',
+    }, `nofichado-p|${h.empleado}|${h.fecha}|${hora}`, deps);
+  }
+
+  // ── Sin salida ────────────────────────────────────────────────────────────
+  const abiertos = (await db.execute({
+    sql: `SELECT f.empleado, f.centro, f.tipo, f.timestamp FROM fichajes f
+          WHERE f.timestamp >= ? AND f.timestamp = (
+            SELECT MAX(g.timestamp) FROM fichajes g WHERE LOWER(TRIM(g.empleado)) = LOWER(TRIM(f.empleado)))`,
+    args: [ahora - 20 * HORA],
+  })).rows.filter((f) => f.tipo !== 'salida');
+
+  for (const f of abiertos) {
+    const entrada = (await db.execute({
+      sql: `SELECT timestamp FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = 'entrada'
+            AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1`,
+      args: [f.empleado, Number(f.timestamp)],
+    })).rows[0];
+    const E = Number(entrada?.timestamp ?? f.timestamp);
+    const suyo = turnos
+      .filter((h) => String(h.empleado).trim().toLowerCase() === String(f.empleado).trim().toLowerCase())
+      .map(tramo)
+      .find((t) => Math.abs(t.ini - E) <= 4 * HORA);
+
+    if (suyo) {
+      if (ahora >= suyo.fin + 30 * MIN) {
+        const r = await avisarPersona(db, f.empleado, {
+          titulo: 'No has fichado la salida', cuerpo: 'Si ya has acabado, ficha la salida ahora.', url: '/',
+        }, `sinsalida-p|${f.empleado}|${E}`, deps);
+        if (!r.repetido) salida.sinSalidaPersona++;
+      }
+      if (ahora >= suyo.fin + 3 * HORA) {
+        const r = await avisarGerencia(db, {
+          nivel: 'momento', tipo: 'sin_salida', centro: f.centro,
+          titulo: `${f.empleado} no ha cerrado el turno`,
+          texto: 'Lleva 3 h pasada su hora de salida sin fichar la salida.', url: '/hoy.html',
+          clave: `sinsalida|${f.empleado}|${E}`,
+        }, deps);
+        if (!r.repetido) salida.sinSalidaGerencia++;
+      }
+    } else if (ahora >= E + 14 * HORA) {
+      const r = await avisarGerencia(db, {
+        nivel: 'momento', tipo: 'sin_salida', centro: f.centro,
+        titulo: `${f.empleado} no ha cerrado el turno`,
+        texto: 'Lleva más de 14 h desde su entrada y no tiene horario ese día.', url: '/hoy.html',
+        clave: `sinsalida|${f.empleado}|${E}`,
+      }, deps);
+      if (!r.repetido) salida.sinSalidaGerencia++;
+    }
+  }
+  return salida;
+}

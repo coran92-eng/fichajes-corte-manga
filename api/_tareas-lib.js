@@ -1124,13 +1124,21 @@ export async function marcarVencidas(db, centro, fechaOperativa) {
 
     // Botón para resolverla sin entrar en el panel: útil para lo que de
     // verdad no aplica hoy (cerrado por vacaciones, proveedor que no vino...).
-    await avisarTelegram(conEnlacePanel(
-      `⏰ <b>${escTelegram(t.nombre)}</b> se ha pasado de plazo sin hacerse`
-      + `${t.criticidad === 'BLOQUEANTE' ? ' — <b>bloqueante</b>' : ''} en ${escTelegram(centro)}.\n`
-      + lineaDentro,
-      centro
-    ), {
-      reply_markup: { inline_keyboard: [[{ text: '🚫 Marcar como no aplica', callback_data: `no_aplica:${t.id}` }]] },
+    // Al momento solo si es bloqueante; el resto, al resumen de la mañana.
+    const { avisarGerencia } = await import('./_avisos.js');
+    await avisarGerencia(db, {
+      nivel: t.criticidad === 'BLOQUEANTE' ? 'momento' : 'resumen', tipo: 'tarea_vencida', centro,
+      titulo: `${t.nombre}: se ha pasado de plazo sin hacerse`,
+      texto: lineaDentro.replace(/<[^>]+>/g, ''), url: '/hoy.html', clave: `vencida|${t.id}`,
+      telegram: {
+        html: conEnlacePanel(
+          `⏰ <b>${escTelegram(t.nombre)}</b> se ha pasado de plazo sin hacerse`
+          + `${t.criticidad === 'BLOQUEANTE' ? ' — <b>bloqueante</b>' : ''} en ${escTelegram(centro)}.\n`
+          + lineaDentro,
+          centro
+        ),
+        opciones: { reply_markup: { inline_keyboard: [[{ text: '🚫 Marcar como no aplica', callback_data: `no_aplica:${t.id}` }]] } },
+      },
     });
   }
 }

@@ -3,6 +3,7 @@ import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { centroDeEmpleado, telegramChatDeEmpleado, esEncargadoOSuperior } from "./_tareas-lib.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { quienPide, sinAcceso } from "./_acceso.js";
+import { avisarGerencia } from "./_avisos.js";
 
 const TIPOS_SOLICITUD = ['modificar', 'crear', 'eliminar'];
 const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
@@ -86,6 +87,14 @@ export async function resolverSolicitud(db, id, estado, notaAdmin = '') {
 
   // Quien la pidió se entera de si se aprobó o se rechazó, en vez de tener
   // que volver a mirar si ya se resolvió.
+  // Push al móvil (le llega aunque no tenga Telegram) y, si lo tiene, también por Telegram.
+  try {
+    const { avisarPersona } = await import("./_avisos.js");
+    await avisarPersona(db, sol.empleado, {
+      titulo: estado === 'aprobada' ? 'Corrección aprobada' : 'Corrección rechazada',
+      cuerpo: `Tu solicitud del ${sol.fecha}` + (notaAdmin ? `: ${notaAdmin}` : '.'), url: '/',
+    }, `solicitud|${id}|${estado}`);
+  } catch (e) { console.error('Push de la corrección:', e); }
   const chatId = await telegramChatDeEmpleado(db, sol.empleado);
   if (chatId) {
     const emoji = estado === 'aprobada' ? '✅' : '❌';
@@ -205,11 +214,16 @@ export default async function handler(req, res) {
               : ` a las ${hora_propuesta}`)
           : `eliminar su ${campo} del ${fecha}` + (hora_original ? ` (${hora_original})` : '');
 
-      await avisarTelegram(conEnlacePanel(
-        `✏️ <b>${escTelegram(empleado)}</b> ha pedido ${escTelegram(verbo)} en ${escTelegram(centroResuelto || 'la app')}.\n`
-        + `Motivo: ${escTelegram(motivo)}`,
-        centroResuelto
-      ));
+      await avisarGerencia(db, {
+        nivel: 'momento', tipo: 'correccion', centro: centroResuelto,
+        titulo: `${empleado} pide ${verbo.split(' ')[0]} un fichaje`,
+        texto: `Quiere ${verbo}. Motivo: ${motivo}`, url: '/hoy.html',
+        telegram: { html: conEnlacePanel(
+          `✏️ <b>${escTelegram(empleado)}</b> ha pedido ${escTelegram(verbo)} en ${escTelegram(centroResuelto || 'la app')}.\n`
+          + `Motivo: ${escTelegram(motivo)}`,
+          centroResuelto
+        ) },
+      });
 
       return res.status(201).json({ success: true, id: result.lastInsertRowid.toString() });
     }
