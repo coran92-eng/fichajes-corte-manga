@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fichaje-v35';
+const CACHE_NAME = 'fichaje-v36';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -46,8 +46,10 @@ self.addEventListener('activate', event => {
 // siempre intenta la red (para servir la última versión tras cada deploy)
 // y solo usa la caché como respaldo cuando no hay conexión.
 self.addEventListener('fetch', event => {
-  // Las llamadas a la API y config siempre van a la red, nunca a caché
-  if (event.request.url.includes('/api/') || event.request.url.includes('config.json')) {
+  // Las llamadas a la API siempre van a la red, nunca a caché. config.json sí
+  // se guarda (primero la red): sin él, la pantalla de fichar no arranca sin
+  // cobertura, y entonces no se puede guardar el fichaje para mandarlo luego.
+  if (event.request.url.includes('/api/')) {
     return;
   }
 

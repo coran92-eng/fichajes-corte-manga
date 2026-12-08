@@ -638,13 +638,15 @@ export function emitirTokenQr(centro) {
  * alguien que está delante del iPad por medio segundo. En la práctica el código
  * vale entre 25 y 50 s.
  */
-export function validarTokenQr(centro, token) {
+export function validarTokenQr(centro, token, ahora = Date.now(), ventanasAtras = 1) {
   if (!hayQrConfigurado()) return { ok: false, motivo: 'sin_configurar' };
   const limpio = String(token || '').trim();
   if (!limpio) return { ok: false, motivo: 'falta' };
 
-  const actual = ventanaQr();
-  for (const ventana of [actual, actual - 1]) {
+  // Normalmente, el código de ahora o el de justo antes. Para lo fichado sin
+  // conexión se mira hacia atrás desde la hora del fichaje (ver fichajes.js).
+  const actual = ventanaQr(ahora);
+  for (let ventana = actual; ventana >= actual - ventanasAtras; ventana--) {
     const esperado = firmaQr(process.env.QR_SECRET, centro, ventana);
     // Comparación en tiempo constante: la longitud ya es fija.
     if (limpio.length === esperado.length
