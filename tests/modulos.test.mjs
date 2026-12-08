@@ -149,7 +149,11 @@ test('con llave de GitHub, generar lanza el motor al momento', async () => {
   delete process.env.GITHUB_DISPATCH_TOKEN;
   assert.equal(res.statusCode, 202);
   assert.match(llamadas[0][0], /actions\/workflows\/horarios\.yml\/dispatches$/);
-  assert.deepEqual(llamadas[0][1].inputs, { accion: 'generar', lunes: '2027-01-11', centro: CENTRO });
+  // Lanza una pasada normal, que recoge lo apuntado (ver tests/generar-al-momento.test.mjs).
+  assert.deepEqual(llamadas[0][1].inputs, { accion: 'ciclo', centro: CENTRO });
+  const cola = await db.execute("SELECT accion FROM horario_solicitudes WHERE lunes = '2027-01-11'");
+  assert.deepEqual(cola.rows.map((f) => f.accion), ['generar']);
+  await db.execute('DELETE FROM horario_solicitudes');
 });
 
 test('al validar la semana: aviso a cada uno y la semana queda publicada', async () => {

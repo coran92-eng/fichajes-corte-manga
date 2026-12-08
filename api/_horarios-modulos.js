@@ -227,8 +227,12 @@ async function verGestion(db, q) {
       sql: `SELECT s.*, (SELECT COUNT(*) FROM horario_peticiones p WHERE p.centro = s.centro AND p.lunes = s.lunes) AS peticiones
             FROM horario_semanas s WHERE LOWER(TRIM(s.centro)) = LOWER(TRIM(?)) ORDER BY s.lunes DESC LIMIT 20`, args: [centro],
     });
-    return [200, { semanas: r.rows.map((s) => ({ ...s, abre_en: Number(s.abre_en), cierra_en: Number(s.cierra_en),
-      peticiones: Number(s.peticiones), resumen: jsonSeguro(s.resumen) })) }];
+    const cola = (await db.execute({
+      sql: 'SELECT lunes, accion, creado_en FROM horario_solicitudes WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY creado_en', args: [centro],
+    })).rows.map((f) => ({ lunes: String(f.lunes), accion: String(f.accion), creado_en: Number(f.creado_en) }));
+    return [200, { inmediato: !!process.env.GITHUB_DISPATCH_TOKEN, cola,
+      semanas: r.rows.map((s) => ({ ...s, abre_en: Number(s.abre_en), cierra_en: Number(s.cierra_en),
+        peticiones: Number(s.peticiones), resumen: jsonSeguro(s.resumen) })) }];
   }
   if (q.que === 'semana') {
     const args = [centro, q.lunes || ''];
@@ -338,27 +342,90 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   return [400, { error: 'Cambio no reconocido' }];
 }
 
-async function lanzarMotor(db, q, d) {
+// ── despertar al motor (GitHub Actions) ─────────────────────────────────────────────────────
+// Con GITHUB_DISPATCH_TOKEN (llave «fine-grained» de este repositorio con permiso Actions: lectura y
+// escritura) la app lanza una pasada del motor al momento. Lo pedido se apunta SIEMPRE en
+// horario_solicitudes y la pasada lo recoge: si GitHub pierde o cancela la orden, la siguiente lo hace.
+const MOTOR_CADA_MS = 10 * 60_000;      // el reloj no despierta al motor más de una vez cada 10 min por local
+const SOLICITUD_OLVIDADA_MS = 2 * 60_000;
+
+/** Lanza una pasada (`ciclo`) del motor para ese local. → {estado: 'lanzado'|'sin_llave'|'reciente'|'rechazado'|'error'} */
+async function despertarMotor(db, centro, d, { forzar = false } = {}) {
   const token = process.env.GITHUB_DISPATCH_TOKEN;
-  const repo = process.env.GITHUB_REPO || 'coran92-eng/fichajes-corte-manga';
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
-  if (!token) {
-    // Sin llave de GitHub: se apunta y lo hace la siguiente pasada del motor (cada hora, a y 7).
-    await db.execute({
-      sql: 'INSERT OR REPLACE INTO horario_solicitudes (centro, lunes, accion, creado_en) VALUES (?, ?, ?, ?)',
-      args: [q.centro || 'Corte de Manga', q.lunes, q.accion, d.ahora()],
-    });
-    const que = q.accion === 'generar' ? 'Se generará' : 'Se abrirá el plazo';
-    return [202, { ok: true, mensaje: `Apuntado. ${que} en la próxima pasada del motor (cada hora, a y 7). Te llegará un aviso.` }];
+  if (!token) return { estado: 'sin_llave' };
+  const clave = `motor_lanzado:${centro}`;
+  const ahora = d.ahora();
+  if (!forzar) {
+    const ultima = Number((await db.execute({ sql: 'SELECT valor FROM horario_config WHERE clave = ?', args: [clave] })).rows[0]?.valor || 0);
+    if (ultima && ahora - ultima < MOTOR_CADA_MS) return { estado: 'reciente' };
   }
-  const r = await d.fetch(`https://api.github.com/repos/${repo}/actions/workflows/horarios.yml/dispatches`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-    body: JSON.stringify({ ref: process.env.GITHUB_REF_HORARIOS || 'main',
-      inputs: { accion: q.accion, lunes: q.lunes, centro: q.centro || 'Corte de Manga' } }),
+  const repo = process.env.GITHUB_REPO || 'coran92-eng/fichajes-corte-manga';
+  let r;
+  try {
+    r = await d.fetch(`https://api.github.com/repos/${repo}/actions/workflows/horarios.yml/dispatches`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      body: JSON.stringify({ ref: process.env.GITHUB_REF_HORARIOS || 'main', inputs: { accion: 'ciclo', centro } }),
+    });
+  } catch (e) {
+    console.error('Despertar al motor:', e);
+    return { estado: 'error' };
+  }
+  if (r.status === 204) {
+    await db.execute({
+      sql: 'INSERT INTO horario_config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor',
+      args: [clave, String(ahora)],
+    });
+    return { estado: 'lanzado' };
+  }
+  console.error(`Despertar al motor: GitHub respondió ${r.status}`);
+  return { estado: [401, 403, 404].includes(r.status) ? 'rechazado' : 'error', status: r.status };
+}
+
+/** Locales con algo atrasado: plazo por abrir o por cerrar, semana cerrada sin generar o petición sin recoger. */
+async function localesAtrasados(db, ahora) {
+  const semanas = (await db.execute({
+    sql: `SELECT centro, estado, resumen FROM horario_semanas
+          WHERE (estado = 'programada' AND abre_en <= ?) OR (estado = 'abierta' AND cierra_en <= ?) OR estado = 'cerrada'`,
+    args: [ahora, ahora],
+  })).rows.filter((f) => f.estado !== 'cerrada' || !jsonSeguro(f.resumen)?.error);
+  const olvidadas = (await db.execute({
+    sql: 'SELECT centro FROM horario_solicitudes WHERE creado_en <= ?', args: [ahora - SOLICITUD_OLVIDADA_MS],
+  })).rows;
+  return [...new Set([...semanas, ...olvidadas].map((f) => String(f.centro)))];
+}
+
+/** Desde el reloj: si algo va atrasado (GitHub no garantiza su hora), despierta al motor. */
+async function motorAlDia(db, d) {
+  if (!process.env.GITHUB_DISPATCH_TOKEN) return [];
+  const lanzados = [];
+  for (const centro of await localesAtrasados(db, d.ahora())) {
+    if ((await despertarMotor(db, centro, d)).estado === 'lanzado') lanzados.push(centro);
+  }
+  return lanzados;
+}
+
+async function lanzarMotor(db, q, d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
+  const centro = q.centro || 'Corte de Manga';
+  await db.execute({
+    sql: 'INSERT OR REPLACE INTO horario_solicitudes (centro, lunes, accion, creado_en) VALUES (?, ?, ?, ?)',
+    args: [centro, q.lunes, q.accion, d.ahora()],
   });
-  if (r.status !== 204) return [502, { error: `GitHub no ha aceptado la orden (${r.status}).` }];
-  return [202, { ok: true, mensaje: q.accion === 'generar' ? 'Generando. Tarda unos 3-5 minutos; te llegará un aviso.' : 'Abriendo el plazo; en un par de minutos lo verá el equipo.' }];
+  const generar = q.accion === 'generar';
+  const r = await despertarMotor(db, centro, d, { forzar: true });
+  if (r.estado === 'lanzado') {
+    return [202, { ok: true, inmediato: true, mensaje: generar
+      ? 'Generando: en 1 o 2 minutos lo tienes aquí (la pantalla se actualiza sola) y te llega el aviso.'
+      : 'Abriendo el plazo: en 1 o 2 minutos le llega el aviso al equipo.' }];
+  }
+  const que = generar ? 'Se generará' : 'Se abrirá el plazo';
+  const mensaje = {
+    rechazado: `Apuntado, pero la llave de GitHub no vale (¿ha caducado?). ${que} en la próxima pasada del motor. Renueva GITHUB_DISPATCH_TOKEN en Vercel.`,
+    error: `Apuntado. GitHub no ha respondido: ${que.toLowerCase()} en cuanto responda (lo reintenta el reloj).`,
+    sin_llave: `Apuntado. ${que} en la próxima pasada del motor, que no tiene hora fija. Para que sea al momento falta conectar la llave de GitHub.`,
+  }[r.estado];
+  return [202, { ok: true, inmediato: false, mensaje }];
 }
 
 // ── avisos del motor ───────────────────────────────────────────────────────────────────────
@@ -704,7 +771,13 @@ export async function atenderModulo(db, req, res, deps = {}) {
     } catch (e) { console.error('Festivos oficiales:', e); }
     let nominas = { avisado: false };
     try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
-    return responder([200, { ok: true, ...reloj, nominas: nominas.avisado }]);
+    // GitHub no garantiza la hora de sus pasadas: si un plazo o un horario se ha quedado atrás, se despierta al motor.
+    let despertados = [];
+    // (Si quien llama es la propia pasada del motor, no: ya va a hacerlo.)
+    if (!motor) {
+      try { despertados = await motorAlDia(db, d); } catch (e) { console.error('Motor al día:', e); }
+    }
+    return responder([200, { ok: true, ...reloj, nominas: nominas.avisado, motor: despertados }]);
   }
 
   if (q.modulo === 'gestion') {

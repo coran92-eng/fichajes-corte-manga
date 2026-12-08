@@ -1,0 +1,151 @@
+// «Generar» lanza el motor al momento (con la llave de GitHub) y el reloj lo despierta si algo se ha quedado atrás.
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { baseDePrueba, respuesta, peticion, crearEmpleados } from './ayuda.mjs';
+
+process.env.QR_SECRET = 'qr-de-prueba';
+process.env.AUTH_SECRET = 'auth-de-prueba';
+process.env.ENCARGADO_PASSWORD = 'enc';
+process.env.ADMIN_PASSWORD = 'adm';
+process.env.MOTOR_SECRET = 'motor-de-prueba';
+
+const { prepararEsquemaHorarios } = await import('../api/_horarios-esquema.js');
+const { atenderModulo } = await import('../api/_horarios-modulos.js');
+const { emitirSesionResponsable } = await import('../api/_tareas-lib.js');
+
+const CM = 'Corte de Manga';
+const MIN = 60_000;
+const T0 = Date.UTC(2026, 11, 20, 23, 0);
+let db, ahora, llamadas, respuestaGitHub;
+const adm = () => ({ 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') });
+const fetch = async (url, op) => { llamadas.push([url, JSON.parse(op.body)]); return { status: respuestaGitHub }; };
+const deps = () => ({ ahora: () => ahora, fetch, enviarPush: async () => ({}), avisarEmpleado: async () => {}, avisarTelegram: async () => {} });
+const llamar = async (req) => { const res = respuesta(); await atenderModulo(db, req, res, deps()); return res; };
+const generar = (lunes = '2027-01-11') => llamar(peticion({ method: 'POST', query: { modulo: 'gestion', accion: 'generar', lunes, centro: CM }, headers: adm() }));
+const reloj = () => llamar(peticion({ method: 'POST', query: { modulo: 'reloj', centro: CM }, headers: adm() }));
+const cola = async () => (await db.execute('SELECT accion, lunes FROM horario_solicitudes')).rows.map((f) => [f.accion, f.lunes]);
+
+beforeEach(async () => {
+  db = baseDePrueba();
+  await prepararEsquemaHorarios(db, { forzar: true });
+  await crearEmpleados(db, [['Paola', 'h1']]);
+  await db.execute(`CREATE TABLE IF NOT EXISTS fichajes (id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT, tipo TEXT,
+    fecha TEXT, hora TEXT, timestamp INTEGER, centro TEXT DEFAULT '')`);
+  ahora = T0; llamadas = []; respuestaGitHub = 204;
+  process.env.GITHUB_DISPATCH_TOKEN = 'tk';
+});
+
+test('con llave: «Generar» se apunta y despierta al motor al momento', async () => {
+  const res = await generar();
+  assert.equal(res.statusCode, 202);
+  assert.equal(res.body.inmediato, true);
+  assert.match(res.body.mensaje, /1 o 2 minutos/);
+  assert.equal(llamadas.length, 1);
+  assert.match(llamadas[0][0], /actions\/workflows\/horarios\.yml\/dispatches$/);
+  // El motor hace una pasada normal, que recoge lo apuntado: si GitHub pierde la orden, no se pierde la petición.
+  assert.deepEqual(llamadas[0][1].inputs, { accion: 'ciclo', centro: CM });
+  assert.deepEqual(await cola(), [['generar', '2027-01-11']]);
+});
+
+test('dos «Generar» seguidos: cada clic lanza el motor', async () => {
+  await generar('2027-01-11');
+  ahora += MIN;
+  await generar('2027-01-18');
+  assert.equal(llamadas.length, 2);
+  assert.deepEqual((await cola()).sort(), [['generar', '2027-01-11'], ['generar', '2027-01-18']]);
+});
+
+test('llave caducada: queda apuntado y lo dice claro', async () => {
+  respuestaGitHub = 401;
+  const res = await generar();
+  assert.equal(res.statusCode, 202);
+  assert.equal(res.body.inmediato, false);
+  assert.match(res.body.mensaje, /llave de GitHub/);
+  assert.deepEqual(await cola(), [['generar', '2027-01-11']]);
+});
+
+test('sin llave: queda apuntado y avisa de que no es al momento', async () => {
+  delete process.env.GITHUB_DISPATCH_TOKEN;
+  const res = await generar();
+  assert.equal(res.statusCode, 202);
+  assert.equal(res.body.inmediato, false);
+  assert.match(res.body.mensaje, /próxima pasada/);
+  assert.equal(llamadas.length, 0);
+});
+
+test('la lista de semanas dice si es al momento y qué hay en cola', async () => {
+  await generar();
+  const con = await llamar(peticion({ query: { modulo: 'gestion', que: 'semanas', centro: CM }, headers: adm() }));
+  assert.equal(con.body.inmediato, true);
+  assert.deepEqual(con.body.cola.map((c) => [c.accion, c.lunes]), [['generar', '2027-01-11']]);
+  delete process.env.GITHUB_DISPATCH_TOKEN;
+  const sin = await llamar(peticion({ query: { modulo: 'gestion', que: 'semanas', centro: CM }, headers: adm() }));
+  assert.equal(sin.body.inmediato, false);
+});
+
+test('reloj: sin nada atrasado no despierta al motor', async () => {
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, '2027-01-11', ?, ?, 'abierta')",
+    args: [CM, T0 - 60 * MIN, T0 + 60 * MIN] });
+  await reloj();
+  assert.equal(llamadas.length, 0);
+});
+
+test('reloj: plazo vencido sin cerrar → despierta al motor, y no más de una vez cada 10 minutos', async () => {
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, '2027-01-11', ?, ?, 'abierta')",
+    args: [CM, T0 - 600 * MIN, T0 - MIN] });
+  await reloj();
+  assert.deepEqual(llamadas.map((l) => l[1].inputs), [{ accion: 'ciclo', centro: CM }]);
+  ahora += 5 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 1);
+  ahora += 6 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 2);
+});
+
+test('reloj: también despierta por plazo por abrir, semana cerrada sin generar y petición olvidada', async () => {
+  const casos = [
+    ["'programada'", T0 - MIN, T0 + 600 * MIN, '{}'],
+    ["'cerrada'", T0 - 600 * MIN, T0 - 60 * MIN, '{}'],
+  ];
+  for (const [estado, abre, cierra, resumen] of casos) {
+    db = baseDePrueba();
+    await prepararEsquemaHorarios(db, { forzar: true });
+    await crearEmpleados(db, [['Paola', 'h1']]);
+    await db.execute(`CREATE TABLE IF NOT EXISTS fichajes (id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT, tipo TEXT,
+      fecha TEXT, hora TEXT, timestamp INTEGER, centro TEXT DEFAULT '')`);
+    await db.execute({ sql: `INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen) VALUES (?, '2027-01-11', ?, ?, ${estado}, ?)`,
+      args: [CM, abre, cierra, resumen] });
+    llamadas = [];
+    await reloj();
+    assert.equal(llamadas.length, 1, estado);
+  }
+  // Una semana cerrada con error no se reintenta sola (el motor tampoco lo hace).
+  await db.execute("UPDATE horario_semanas SET resumen = '{\"error\":\"sin plantilla\"}'");
+  await db.execute("DELETE FROM horario_config WHERE clave LIKE 'motor_%'");
+  llamadas = []; ahora += 20 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 0);
+  // Petición apuntada hace más de 2 minutos que nadie ha recogido.
+  await db.execute({ sql: "INSERT INTO horario_solicitudes (centro, lunes, accion, creado_en) VALUES (?, '2027-01-18', 'generar', ?)", args: [CM, ahora - 3 * MIN] });
+  ahora += 5 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 1);
+});
+
+test('reloj sin llave: no intenta nada', async () => {
+  delete process.env.GITHUB_DISPATCH_TOKEN;
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, '2027-01-11', ?, ?, 'abierta')",
+    args: [CM, T0 - 600 * MIN, T0 - MIN] });
+  const r = await reloj();
+  assert.equal(r.statusCode, 200);
+  assert.equal(llamadas.length, 0);
+});
+
+test('cuando el reloj lo pide el propio motor, no se despierta a sí mismo', async () => {
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, '2027-01-11', ?, ?, 'abierta')",
+    args: [CM, T0 - 600 * MIN, T0 - MIN] });
+  const r = await llamar(peticion({ method: 'POST', query: { modulo: 'reloj', centro: CM }, headers: { 'x-motor-clave': 'motor-de-prueba' } }));
+  assert.equal(r.statusCode, 200);
+  assert.equal(llamadas.length, 0);
+});

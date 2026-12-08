@@ -16,8 +16,13 @@ Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 - **Plantilla** (nombres, horas, vacaciones, bajas): va **cifrada** con la llave pública de la app (en `motor/datos/plantilla.cifrada.json` o en la rama `datos-horarios`); solo la app puede descifrarla. Se carga sola en la base la primera vez.
 
 ## Lo que se puede hacer (opcional)
-- **Repositorio privado** (recomendado): Settings → General → abajo del todo → Change repository visibility → Make private. No cambia nada del funcionamiento.
-- **Generar al momento** en vez de en la siguiente hora: crear un token de GitHub (Fine-grained, solo este repositorio, permiso *Actions: Read and write*) y ponerlo en Vercel como `GITHUB_DISPATCH_TOKEN`.
+- **Repositorio privado**: Settings → General → abajo del todo → Change repository visibility → Make private. Mira antes el aviso de los minutos de Actions, más abajo.
+- **Generar al momento** (muy recomendable): crear un token de GitHub (Fine-grained, solo este repositorio, permiso *Actions: Read and write*) y ponerlo en Vercel como `GITHUB_DISPATCH_TOKEN` (Production), y volver a desplegar. Con él:
+  - «Generar ahora» y «Abrir plazo ya» lanzan el motor al instante (1-2 minutos hasta tener el horario).
+  - El reloj (el iPad del bar y la pantalla «Hoy») despierta al motor si un plazo o un horario se ha quedado atrás, porque GitHub no garantiza la hora de sus pasadas programadas (a veces se salta horas).
+  - Lo pedido se apunta siempre en la base: si GitHub pierde la orden, la siguiente pasada lo hace.
+  - Cuando caduque, la app lo dice al pulsar «Generar»: se crea otro igual y se cambia en Vercel.
+- **Ojo si el repositorio pasa a privado:** GitHub cobra los minutos de Actions en privados (2.000 gratis al mes) y la pasada cada 15 minutos ya gasta unos 2.900. Si se hace privado, bajar el `cron` de `.github/workflows/horarios.yml` a una vez por hora (con la llave de arriba, el reloj cubre el resto).
 - **Cambiar la plantilla:** en la app, **Automático → Plantilla** (lo que manda es la base de datos; el archivo cifrado solo se usa la primera vez). Para volver a cargarla desde el archivo: GitHub → Actions → Horarios automáticos → Run workflow → `sembrar`.
 - **Actualizar el archivo cifrado** (con los JSON de `motor/datos/` en local): `cd motor && python -m horarios cifrar`.
 
