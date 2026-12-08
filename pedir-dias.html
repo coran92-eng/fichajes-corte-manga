@@ -43,6 +43,14 @@
         .op:disabled { color: #9ca3af; background: #f9fafb; cursor: default; }
         .op.elegida { background: #2563eb; color: white; }
         .op.elegida.libre { background: #059669; }
+        .habitual { font-size: 12px; color: #6b7280; margin-top: -4px; }
+        .op.sugerida:not(.elegida) { box-shadow: inset 0 0 0 2px #cbd5e1; color: #1f2937; }
+        details.card > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; }
+        details.card > summary::-webkit-details-marker { display: none; }
+        details.card > summary::after { content: '▾'; color: #6b7280; font-size: 18px; transition: transform .2s; }
+        details.card[open] > summary::after { transform: rotate(180deg); }
+        details.card > summary h2 { margin-bottom: 0; }
+        details.card[open] > summary { margin-bottom: 6px; }
         .reglas { font-size: 12px; color: #6b7280; margin-top: 10px; line-height: 1.5; }
         .pref { display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f3f4f6; }
         .pref:last-of-type { border-bottom: none; }
@@ -82,7 +90,8 @@
         <div class="reglas">
             • Un día libre por semana; el segundo lo pone el horario pegado a ese.<br>
             • Como mucho un sábado, domingo o festivo al mes.<br>
-            • El primero que pide un día se lo queda. Mañana o tarde: se intenta, pero no está garantizado.
+            • El primero que pide un día se lo queda. Mañana o tarde: se intenta, pero no está garantizado.<br>
+            • En gris, lo que te suele ir mejor: el horario ya lo tiene en cuenta. Pídelo aquí si esa semana te importa más.
         </div>
     </div>
 
@@ -91,12 +100,12 @@
         <p class="sub" id="proxima">Cuando se abra el plazo de la próxima semana te llegará un aviso.</p>
     </div>
 
-    <div class="card hidden" id="prefsCard">
-        <h2>Mis preferencias</h2>
-        <p class="sub">Lo que te va mejor cada semana. El horario intenta respetarlo, pero no siempre se puede.</p>
+    <details class="card hidden" id="prefsCard">
+        <summary><h2>Lo que te suele ir mejor</h2></summary>
+        <p class="sub">Para todas las semanas. No reserva nada: el horario lo tiene en cuenta aunque no pidas nada, y lo verás en gris en cada día.</p>
         <div id="prefs" style="margin-top:10px"></div>
-        <div class="acciones"><button class="btn-principal" id="btnGuardarPrefs" type="button" disabled>Guardar preferencias</button></div>
-    </div>
+        <div class="acciones"><button class="btn-principal" id="btnGuardarPrefs" type="button" disabled>Guardar</button></div>
+    </details>
 
     <div class="card hidden" id="avisosCard">
         <h2>Avisos en el móvil</h2>
