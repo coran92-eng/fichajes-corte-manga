@@ -81,6 +81,160 @@ function codigoDelBar() {
     } catch { return ''; }
 }
 
+function guardarCodigo(qr) {
+    try {
+        sessionStorage.setItem('qrCodigo', qr);
+        sessionStorage.setItem('qrLeidoEn', String(Date.now()));
+    } catch {}
+    pintarAvisoCodigo();
+}
+
+// ── Lector del código de la tablet, dentro de la app ──────────
+// Antes se leía con la cámara del móvil, que abría el enlace fuera de la app
+// (en iPhone, en Safari, sin la sesión del PIN). Ahora: tocar Entrada o Salida
+// sin código reciente abre la cámara aquí mismo, lee el QR y sigue sola.
+
+let qrExigible = null;   // ¿el servidor pide código a este móvil? null = no se sabe aún
+
+async function comprobarQrExigible() {
+    if (esIpadDelLocal() || !centroActual) return;
+    try {
+        const r = await fetch(`/api/red-local?centro=${encodeURIComponent(centroActual)}`, { headers: { 'X-Device-Id': idDispositivo() }, cache: 'no-store' });
+        if (r.ok) { qrExigible = !!(await r.json()).qr_exigible; pintarAvisoCodigo(); }
+    } catch { /* sin red: se decide al fichar */ }
+}
+
+function hayQueLeerCodigo() {
+    if (esIpadDelLocal() || codigoDelBar()) return false;
+    if (qrExigible === false) return false;
+    // Sin red el fichaje se guarda en el móvil y se manda luego; no se bloquea.
+    if (navigator.onLine === false) return false;
+    return true;
+}
+
+let promesaJsQr = null;
+function cargarJsQr() {
+    if (window.jsQR) return Promise.resolve(window.jsQR);
+    if (!promesaJsQr) {
+        promesaJsQr = new Promise((ok, mal) => {
+            const s = document.createElement('script');
+            s.src = '/vendor/jsqr.js';
+            s.onload = () => (window.jsQR ? ok(window.jsQR) : mal(new Error('jsQR')));
+            s.onerror = () => { promesaJsQr = null; mal(new Error('jsQR')); };
+            document.head.appendChild(s);
+        });
+    }
+    return promesaJsQr;
+}
+
+/** El código, si lo leído es el QR de nuestra tablet; si no, cadena vacía. */
+function tokenDeTextoQr(texto) {
+    try {
+        const u = new URL(String(texto));
+        if (u.origin !== window.location.origin) return '';
+        return u.searchParams.get('qr') || '';
+    } catch { return ''; }
+}
+
+let lectorAbierto = null;
+/** Abre la cámara dentro de la app y lee el QR de la tablet. true si queda leído. */
+function leerCodigoDelBar() {
+    if (lectorAbierto) return lectorAbierto;
+    lectorAbierto = new Promise((resolve) => {
+        const velo = document.createElement('div');
+        velo.id = 'lectorQr';
+        velo.setAttribute('role', 'dialog');
+        velo.setAttribute('aria-modal', 'true');
+        velo.style.cssText = 'position:fixed;inset:0;z-index:3000;background:#0f172a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px';
+        velo.innerHTML = `
+            <div style="color:#fff;font:700 20px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center">Apunta al código de la tablet</div>
+            <div style="position:relative;width:min(86vw,360px);aspect-ratio:1/1;border-radius:18px;overflow:hidden;background:#000">
+                <video playsinline muted autoplay style="width:100%;height:100%;object-fit:cover"></video>
+                <div style="position:absolute;inset:12%;border:3px solid rgba(255,255,255,.85);border-radius:14px"></div>
+            </div>
+            <div data-estado style="color:#cbd5e1;font:500 15px -apple-system,BlinkMacSystemFont,sans-serif;text-align:center;max-width:340px;min-height:22px">Abriendo la cámara…</div>
+            <button type="button" data-cancelar style="padding:13px 28px;border:none;border-radius:12px;background:#334155;color:#fff;font:600 16px -apple-system,BlinkMacSystemFont,sans-serif">Cancelar</button>`;
+        document.body.appendChild(velo);
+        const video = velo.querySelector('video');
+        const estado = velo.querySelector('[data-estado]');
+        let stream = null, vivo = true, timer = null;
+        const terminar = (valor) => {
+            if (!vivo) return;
+            vivo = false;
+            clearTimeout(timer);
+            if (stream) stream.getTracks().forEach(t => t.stop());
+            video.srcObject = null;
+            velo.remove();
+            lectorAbierto = null;
+            resolve(valor);
+        };
+        velo.querySelector('[data-cancelar]').addEventListener('click', () => terminar(false));
+
+        (async () => {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+            } catch {
+                terminar(false);
+                mostrarMensaje('No se ha podido abrir la cámara. Da permiso a la cámara para esta app y vuelve a tocar el botón.', 'error');
+                return;
+            }
+            if (!vivo) { stream.getTracks().forEach(t => t.stop()); return; }
+            video.srcObject = stream;
+            try { await video.play(); } catch {}
+            estado.textContent = 'Buscando el código…';
+
+            // En Android suele haber lector propio; en iPhone, jsQR.
+            let detector = null;
+            try {
+                if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+                    detector = new BarcodeDetector({ formats: ['qr_code'] });
+                }
+            } catch {}
+            let jsqr = null;
+            if (!detector) {
+                try { jsqr = await cargarJsQr(); } catch {
+                    terminar(false);
+                    mostrarMensaje('No se ha podido cargar el lector. Revisa la conexión y prueba otra vez.', 'error');
+                    return;
+                }
+            }
+            const lienzo = document.createElement('canvas');
+            const ctx = lienzo.getContext('2d', { willReadFrequently: true });
+            const mirar = async () => {
+                if (!vivo) return;
+                let texto = '';
+                try {
+                    if (video.readyState >= 2 && video.videoWidth) {
+                        if (detector) {
+                            texto = (await detector.detect(video))[0]?.rawValue || '';
+                        } else {
+                            const esc = Math.min(1, 640 / video.videoWidth);
+                            lienzo.width = Math.round(video.videoWidth * esc);
+                            lienzo.height = Math.round(video.videoHeight * esc);
+                            ctx.drawImage(video, 0, 0, lienzo.width, lienzo.height);
+                            const img = ctx.getImageData(0, 0, lienzo.width, lienzo.height);
+                            texto = jsqr(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })?.data || '';
+                        }
+                    }
+                } catch {}
+                if (texto) {
+                    const token = tokenDeTextoQr(texto);
+                    if (token) {
+                        guardarCodigo(token);
+                        if (navigator.vibrate) navigator.vibrate(60);
+                        terminar(true);
+                        return;
+                    }
+                    estado.textContent = 'Ese no es el código de la tablet del bar. Apunta a la tablet.';
+                }
+                timer = setTimeout(mirar, 200);
+            };
+            mirar();
+        })();
+    });
+    return lectorAbierto;
+}
+
 /** Se descarta el código: o ya se usó, o el servidor lo ha rechazado. */
 function olvidarCodigo() {
     try {
@@ -351,7 +505,7 @@ window.elegirCentro = function(centro) {
 };
 
 function inicializar() {
-    if (esIpadDelLocal()) prepararPanelTablet();
+    if (esIpadDelLocal()) prepararPanelTablet(); else comprobarQrExigible();
     cargarEmpleados();
     configurarNFC();
     configurarBotones();
@@ -379,18 +533,21 @@ function pintarAvisoCodigo() {
         barra.style.display = 'none';
         if (caja.dataset.k === 'tablet') return;
         caja.dataset.k = 'tablet';
+        escucharAviso(caja);
         caja.className = 'qr-aviso info';
         txt.innerHTML = '<strong>Aquí no se ficha</strong>'
             + 'Cada uno ficha desde su móvil, con su PIN, leyendo el código de esta tablet. '
             + '<button type="button" data-codigo style="display:block;margin-top:8px;padding:10px 14px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:15px">Mostrar el código</button>';
-        caja.addEventListener('click', (e) => { if (e.target.closest('[data-codigo]')) irAlCodigo(); });
         return;
     }
+    escucharAviso(caja);
+    if (qrExigible === false) { caja.style.display = 'none'; caja.dataset.k = ''; return; }
 
     const queda = msDeCodigo();
     if (codigoDelBar()) {
         const seguro = Math.max(0, queda - (QR_VIDA_MS - QR_SEGURO_MS));
         caja.style.display = 'block';
+        caja.dataset.k = '';
         if (seguro > 0) {
             caja.className = 'qr-aviso ok';
             txt.innerHTML = `<strong>✓ Código del bar leído</strong>Puedes fichar. Te quedan ${Math.ceil(seguro / 1000)} s.`;
@@ -404,11 +561,23 @@ function pintarAvisoCodigo() {
         }
     } else {
         caja.style.display = 'block';
-        caja.className = 'qr-aviso falta';
-        txt.innerHTML = '<strong>Para fichar, lee el código del bar</strong>'
-            + 'Abre la cámara del móvil y apunta a la pantalla del iPad.';
         barra.style.display = 'none';
+        if (caja.dataset.k === 'falta') return;   // se repinta cada segundo: no romper el botón
+        caja.dataset.k = 'falta';
+        caja.className = 'qr-aviso falta';
+        txt.innerHTML = '<strong>Para fichar, lee el código de la tablet</strong>'
+            + 'Toca Entrada o Salida y se abre la cámara. O léelo ya:'
+            + '<button type="button" data-leer style="display:block;margin-top:8px;padding:10px 14px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:15px">Leer el código</button>';
     }
+}
+
+function escucharAviso(caja) {
+    if (caja.dataset.escucha) return;
+    caja.dataset.escucha = '1';
+    caja.addEventListener('click', (e) => {
+        if (e.target.closest('[data-codigo]')) irAlCodigo();
+        else if (e.target.closest('[data-leer]')) leerCodigoDelBar();
+    });
 }
 
 async function cargarEmpleados() {
@@ -725,6 +894,8 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
         mostrarMensaje('Por favor selecciona tu nombre', 'error');
         return;
     }
+    // Sin código reciente de la tablet: se abre la cámara aquí y, leído, se sigue.
+    if (hayQueLeerCodigo() && !(await leerCodigoDelBar())) return;
 
     try {
         btnElements.forEach(btn => btn.disabled = true);
@@ -782,7 +953,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             // estar delante del iPad.
             if (data.motivo === 'qr') {
                 olvidarCodigo();
-                mostrarMensaje(data.error || 'Lee el código de la pantalla del bar', 'error');
+                if (!esIpadDelLocal() && await leerCodigoDelBar()) return registrarFichaje(tipo, horaPrevista, passwordResponsable, motivo);
                 return;
             }
 
@@ -2121,6 +2292,7 @@ async function guardarTarea(id) {
     const txt = document.getElementById(`ttxt-${id}`);
     if (txt) body.texto = txt.value;
     if (fotosTarea[id]) {
+        if (hayQueLeerCodigo() && !(await leerCodigoDelBar())) return;
         body.foto_b64 = fotosTarea[id].b64;
         body.origen_captura = fotosTarea[id].origen;
         // Las tareas con foto exigen estar en el bar: viaja el código leído.
