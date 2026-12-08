@@ -19,7 +19,7 @@ Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 - **Repositorio privado**: Settings → General → abajo del todo → Change repository visibility → Make private. Mira antes el aviso de los minutos de Actions, más abajo.
 - **Generar al momento** (muy recomendable): crear un token de GitHub (Fine-grained, solo este repositorio, permiso *Actions: Read and write*) y ponerlo en Vercel como `GITHUB_DISPATCH_TOKEN` (Production), y volver a desplegar. Con él:
   - «Generar ahora» y «Abrir plazo ya» lanzan el motor al instante (1-2 minutos hasta tener el horario).
-  - El reloj (el iPad del bar y la pantalla «Hoy») despierta al motor si un plazo o un horario se ha quedado atrás, porque GitHub no garantiza la hora de sus pasadas programadas (a veces se salta horas).
+  - El reloj (el iPad del bar y la pantalla «Hoy») despierta al motor si un plazo o un horario se ha quedado atrás, o si el motor lleva más de una hora sin pasar, porque GitHub no garantiza la hora de sus pasadas programadas (a veces se salta horas o días).
   - Lo pedido se apunta siempre en la base: si GitHub pierde la orden, la siguiente pasada lo hace.
   - Cuando caduque, la app lo dice al pulsar «Generar»: se crea otro igual y se cambia en Vercel.
 - **Ojo si el repositorio pasa a privado:** GitHub cobra los minutos de Actions en privados (2.000 gratis al mes) y la pasada cada 15 minutos ya gasta unos 2.900. Si se hace privado, bajar el `cron` de `.github/workflows/horarios.yml` a una vez por hora (con la llave de arriba, el reloj cubre el resto).

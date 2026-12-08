@@ -83,7 +83,10 @@ test('la lista de semanas dice si es al momento y qué hay en cola', async () =>
   assert.equal(sin.body.inmediato, false);
 });
 
+const motorPasoHace = (min) => db.execute({ sql: "INSERT INTO horario_config (clave, valor) VALUES ('motor_ultima_pasada', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", args: [String(ahora - min * MIN)] });
+
 test('reloj: sin nada atrasado no despierta al motor', async () => {
+  await motorPasoHace(5);
   await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, '2027-01-11', ?, ?, 'abierta')",
     args: [CM, T0 - 60 * MIN, T0 + 60 * MIN] });
   await reloj();
@@ -124,6 +127,7 @@ test('reloj: también despierta por plazo por abrir, semana cerrada sin generar 
   await db.execute("UPDATE horario_semanas SET resumen = '{\"error\":\"sin plantilla\"}'");
   await db.execute("DELETE FROM horario_config WHERE clave LIKE 'motor_%'");
   llamadas = []; ahora += 20 * MIN;
+  await motorPasoHace(5);
   await reloj();
   assert.equal(llamadas.length, 0);
   // Petición apuntada hace más de 2 minutos que nadie ha recogido.
@@ -148,4 +152,38 @@ test('cuando el reloj lo pide el propio motor, no se despierta a sí mismo', asy
   const r = await llamar(peticion({ method: 'POST', query: { modulo: 'reloj', centro: CM }, headers: { 'x-motor-clave': 'motor-de-prueba' } }));
   assert.equal(r.statusCode, 200);
   assert.equal(llamadas.length, 0);
+});
+
+test('reloj: si el motor lleva más de 1 hora sin pasar, lo despierta aunque no haya nada atrasado', async () => {
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, '2027-01-11', ?, ?, 'abierta')",
+    args: [CM, T0 - 60 * MIN, T0 + 600 * MIN] });
+  await motorPasoHace(61);
+  await reloj();
+  assert.deepEqual(llamadas.map((l) => l[1].inputs), [{ accion: 'ciclo', centro: CM }]);
+  // Lanzado hace menos de una hora y aún sin noticias del motor: no se insiste en bucle.
+  ahora += 11 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 1);
+  ahora += 50 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 2);
+});
+
+test('la pasada del motor queda apuntada al llamar al reloj (aunque el reloj acabe de correr)', async () => {
+  await reloj();                       // el iPad acaba de pasar: el reloj queda «reciente»
+  llamadas = [];
+  ahora += MIN;
+  const r = await llamar(peticion({ method: 'POST', query: { modulo: 'reloj' }, headers: { 'x-motor-clave': 'motor-de-prueba' } }));
+  assert.equal(r.statusCode, 200);
+  const v = await db.execute("SELECT valor FROM horario_config WHERE clave = 'motor_ultima_pasada'");
+  assert.equal(Number(v.rows[0].valor), ahora);
+  ahora += 5 * MIN;
+  await reloj();
+  assert.equal(llamadas.length, 0);
+});
+
+test('solo se despierta al motor para los locales que ya lleva (nunca empieza uno nuevo)', async () => {
+  await db.execute({ sql: "INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola', 'La Sastrería', 'sala', 40)" });
+  await reloj();                       // sin semanas: solo Corte de Manga
+  assert.deepEqual(llamadas.map((l) => l[1].inputs.centro), [CM]);
 });

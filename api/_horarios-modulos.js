@@ -348,6 +348,20 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
 // horario_solicitudes y la pasada lo recoge: si GitHub pierde o cancela la orden, la siguiente lo hace.
 const MOTOR_CADA_MS = 10 * 60_000;      // el reloj no despierta al motor más de una vez cada 10 min por local
 const SOLICITUD_OLVIDADA_MS = 2 * 60_000;
+// Sin noticias del motor en 1 hora (GitHub se salta sus pasadas programadas), se le despierta: así también
+// se programan las semanas nuevas. Si se le acaba de despertar y aún no ha dado señales, no se insiste.
+const MOTOR_PASADA_MAX_MS = 60 * 60_000;
+
+const leerConfig = async (db, clave) => Number((await db.execute({ sql: 'SELECT valor FROM horario_config WHERE clave = ?', args: [clave] })).rows[0]?.valor || 0);
+const guardarConfig = (db, clave, valor) => db.execute({
+  sql: 'INSERT INTO horario_config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor', args: [clave, String(valor)],
+});
+
+/** Locales que lleva el motor (los que ya tienen semanas): nunca se empieza uno nuevo desde aquí. */
+async function localesDelMotor(db) {
+  const r = (await db.execute('SELECT DISTINCT centro FROM horario_semanas')).rows.map((f) => String(f.centro));
+  return r.length ? r : ['Corte de Manga'];
+}
 
 /** Lanza una pasada (`ciclo`) del motor para ese local. → {estado: 'lanzado'|'sin_llave'|'reciente'|'rechazado'|'error'} */
 async function despertarMotor(db, centro, d, { forzar = false } = {}) {
@@ -356,7 +370,7 @@ async function despertarMotor(db, centro, d, { forzar = false } = {}) {
   const clave = `motor_lanzado:${centro}`;
   const ahora = d.ahora();
   if (!forzar) {
-    const ultima = Number((await db.execute({ sql: 'SELECT valor FROM horario_config WHERE clave = ?', args: [clave] })).rows[0]?.valor || 0);
+    const ultima = await leerConfig(db, clave);
     if (ultima && ahora - ultima < MOTOR_CADA_MS) return { estado: 'reciente' };
   }
   const repo = process.env.GITHUB_REPO || 'coran92-eng/fichajes-corte-manga';
@@ -372,10 +386,7 @@ async function despertarMotor(db, centro, d, { forzar = false } = {}) {
     return { estado: 'error' };
   }
   if (r.status === 204) {
-    await db.execute({
-      sql: 'INSERT INTO horario_config (clave, valor) VALUES (?, ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor',
-      args: [clave, String(ahora)],
-    });
+    await guardarConfig(db, clave, ahora);
     return { estado: 'lanzado' };
   }
   console.error(`Despertar al motor: GitHub respondió ${r.status}`);
@@ -398,8 +409,15 @@ async function localesAtrasados(db, ahora) {
 /** Desde el reloj: si algo va atrasado (GitHub no garantiza su hora), despierta al motor. */
 async function motorAlDia(db, d) {
   if (!process.env.GITHUB_DISPATCH_TOKEN) return [];
+  const ahora = d.ahora();
+  const centros = new Set(await localesAtrasados(db, ahora));
+  if (ahora - await leerConfig(db, 'motor_ultima_pasada') > MOTOR_PASADA_MAX_MS) {
+    for (const c of await localesDelMotor(db)) {
+      if (ahora - await leerConfig(db, `motor_lanzado:${c}`) > MOTOR_PASADA_MAX_MS) centros.add(c);
+    }
+  }
   const lanzados = [];
-  for (const centro of await localesAtrasados(db, d.ahora())) {
+  for (const centro of centros) {
     if ((await despertarMotor(db, centro, d)).estado === 'lanzado') lanzados.push(centro);
   }
   return lanzados;
@@ -753,6 +771,8 @@ export async function atenderModulo(db, req, res, deps = {}) {
     const motor = await esDelMotor(req, { obtenerClaves: d.obtenerClaves });
     if (!motor && !(await quienPide(db, req, centro))) return responder([401, { error: 'No autorizado' }]);
     const ahora = d.ahora();
+    // Cada pasada del motor llama aquí al empezar: es su señal de vida.
+    if (motor) await guardarConfig(db, 'motor_ultima_pasada', ahora);
     const ultima = Number((await db.execute("SELECT valor FROM horario_config WHERE clave = 'reloj_ultima'")).rows[0]?.valor || 0);
     if (ultima && ahora - ultima < RELOJ_CADA_MS) return responder([200, { ok: true, omitido: true }]);
     await db.execute({
