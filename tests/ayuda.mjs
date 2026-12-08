@@ -15,6 +15,7 @@ export function respuesta() {
     statusCode: 200, body: undefined, headers: {},
     status(c) { this.statusCode = c; return this; },
     json(b) { this.body = b; return this; },
+    send(b) { this.body = b; return this; },
     setHeader(k, v) { this.headers[k] = v; },
   };
 }

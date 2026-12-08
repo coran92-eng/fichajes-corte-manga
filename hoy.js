@@ -100,6 +100,17 @@ function pintar(h) {
             <div class="acciones" style="margin-top:8px"><button class="gris" data-accion="revisado" data-ids="${h.paraRevisar.map((a) => a.id).join(',')}">Visto todo</button></div></section>`);
     }
 
+    // Del 25 al 5: toca cerrar las horas del mes para el gestor (solo gerencia las ve).
+    const dia = new Date().getDate();
+    if (sessionStorage.getItem('adminToken') && (dia >= 25 || dia <= 5)) {
+        const d = new Date();
+        if (dia <= 5) d.setMonth(d.getMonth() - 1);
+        const mesNombre = d.toLocaleDateString('es-ES', { month: 'long' });
+        bloques.push(`<section class="card"><h2>Horas para nóminas</h2>${item(`Horas de ${esc(mesNombre)} para el gestor`,
+            dia >= 25 ? 'Revisa quién se va del contrato y arregla los turnos sin cerrar antes de fin de mes.' : 'El mes ya está cerrado: descárgalas y mándalas.',
+            '<a class="boton azul" href="/nominas.html">Ver horas</a>')}</section>`);
+    }
+
     document.getElementById('pendientes').innerHTML = bloques.join('');
     document.getElementById('todoEnOrden').classList.toggle('hidden', h.pendientes > 0);
 

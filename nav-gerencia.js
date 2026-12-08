@@ -9,7 +9,8 @@
         ['Horarios', '/horarios-gestion.html'],
         ['Equipo', '/admin.html?seccion=empleados'],
         ['Caja', '/caja-admin.html'],
-        ['Horas', '/horas-mes.html'],
+        // Gerencia ve las horas para nóminas (con contrato); encargado, el previsto frente a lo real.
+        ['Horas', sessionStorage.getItem('adminToken') ? '/nominas.html' : '/horas-mes.html'],
         ['Cómo va el bar', '/panel.html'],
         ['Registro y ajustes', '/admin.html'],
     ];
@@ -18,6 +19,7 @@
         if (url.includes('?')) return aqui.endsWith(url);
         if (url === '/admin.html') return location.pathname.endsWith('/admin.html') && !location.search.includes('seccion=');
         if (url === '/horarios-gestion.html') return /horarios-gestion|horario-encargado/.test(location.pathname);
+        if (url === '/nominas.html' || url === '/horas-mes.html') return /nominas|horas-mes/.test(location.pathname);
         return location.pathname.endsWith(url);
     };
 
