@@ -22,6 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
+import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
 
@@ -308,9 +309,13 @@ async function cambiarGestion(db, req, esAdmin) {
   if (q.que === 'ausencia') {
     if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_ausencias WHERE id = ?', args: [Number(q.id) || 0] }); return [200, { ok: true }]; }
     if (!b.empleado || !/^\d{4}-\d{2}-\d{2}$/.test(b.desde || '')) return [400, { error: 'Falta la persona o la fecha de inicio.' }];
+    if (b.hasta && (!/^\d{4}-\d{2}-\d{2}$/.test(b.hasta) || b.hasta < b.desde)) return [400, { error: '«Hasta» no puede ser antes que «Desde».' }];
     const tipo = ['vacaciones', 'baja', 'compensacion'].includes(b.tipo) ? b.tipo : 'vacaciones';
     await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES (?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo] });
-    return [200, { ok: true }];
+    // La norma es que no libren dos a la vez: se apunta igual, pero se dice con quién coincide.
+    let avisos = [];
+    try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
+    return [200, { ok: true, avisos }];
   }
   if (q.que === 'hueco' && req.method === 'PUT') {
     await db.execute({ sql: 'UPDATE horario_huecos SET quien = ? WHERE id = ?', args: [String(b.quien || '').slice(0, 80), Number(b.id) || 0] });
@@ -482,6 +487,19 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return res.status(200).send(aCsv(informe));
     }
     return responder([200, informe]);
+  }
+
+  if (q.modulo === 'vacaciones') {
+    // Saldo de vacaciones y festivos: lo ven encargado y gerencia; lo cambia gerencia.
+    if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
+    if (req.method === 'PUT' && q.accion === 'saldo') {
+      if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia cambia los saldos.' }]);
+      return responder(await guardarSaldo(db, req.body || {}, d.ahora()));
+    }
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
+    const anio = Number(q.anio) || Number(new Date(d.ahora()).getUTCFullYear());
+    return responder([200, await saldosDelAnio(db, { anio, centro: q.centro, ahora: d.ahora() })]);
   }
 
   if (q.modulo === 'cambios') {

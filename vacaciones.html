@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/icono.svg" type="image/svg+xml">
+    <script src="/api-cliente.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#203828">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icono-180.png">
+    <title>Vacaciones y festivos · Gerencia</title>
+    <script src="auth-cliente.js"></script>
+    <script>exigirSesion('login.html');</script>
+    <script src="/nav-gerencia.js" defer></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f3f4f6;
+            min-height: 100dvh; padding: 16px; color: #1f2937; }
+        main { max-width: 900px; margin: 0 auto; }
+        h1 { font-size: 24px; margin-bottom: 2px; }
+        .sub { color: #6b7280; font-size: 14px; }
+        .cabecera { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+        .controles { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+        .mes { display: flex; align-items: center; gap: 4px; background: white; border-radius: 10px; padding: 4px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .mes b { min-width: 140px; text-align: center; font-size: 15px; text-transform: capitalize; }
+        select { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid #e5e7eb; background: white; }
+        button, .boton { font: inherit; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; padding: 8px 12px;
+            font-size: 13px; text-decoration: none; display: inline-block; }
+        .azul { background: #2563eb; color: white; }
+        .gris { background: #e5e7eb; color: #1f2937; }
+        .plano { background: transparent; font-size: 18px; padding: 4px 10px; }
+        button:disabled { opacity: .5; cursor: default; }
+        .card { background: white; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .aviso { border: 2px solid #f59e0b; display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+        .resumen { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+        .dato { background: white; border-radius: 12px; padding: 10px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .dato > span { color: #6b7280; font-size: 12px; display: block; }
+        .dato b { font-size: 20px; }
+        .tabla { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th { text-align: right; font-size: 12px; color: #6b7280; font-weight: 600; padding: 8px 6px; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+        td { text-align: right; padding: 9px 6px; border-bottom: 1px solid #f3f4f6; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        th:first-child, td:first-child { text-align: left; }
+        td:first-child { white-space: normal; }
+        tfoot td { font-weight: 700; border-top: 2px solid #e5e7eb; border-bottom: none; }
+        .mas { color: #047857; font-weight: 700; }
+        .menos { color: #b91c1c; font-weight: 700; }
+        .etiqueta { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; margin-left: 4px; white-space: nowrap; }
+        .e-ambar { background: #fef3c7; color: #92400e; }
+        .e-gris { background: #f3f4f6; color: #4b5563; }
+        .mini { background: #eef2ff; color: #3730a3; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 4px; }
+        .nota { color: #6b7280; font-size: 12px; line-height: 1.5; margin-top: 10px; }
+        .vacio { text-align: center; padding: 28px 16px; color: #6b7280; }
+        .hidden { display: none !important; }
+        #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: white;
+            padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+        #toast.visible { opacity: 1; }
+        .seccion { font-size: 15px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .cal { border-collapse: separate; border-spacing: 2px; font-size: 11px; }
+        .cal th { padding: 2px 0; min-width: 22px; text-align: center; font-weight: 600; border: none; color: #6b7280; }
+        .cal th.festivo { color: #b91c1c; }
+        .cal th.coincide { background: #fef3c7; border-radius: 4px; }
+        .cal td { padding: 0; height: 22px; text-align: center; border: none; border-radius: 4px; background: #f9fafb; color: white; font-weight: 700; }
+        .cal td.nombre { background: none; color: #1f2937; text-align: left; padding-right: 8px; font-weight: 600; font-size: 12px; white-space: nowrap; position: sticky; left: 0; background: white; }
+        .cal td.V { background: #059669; } .cal td.C { background: #2563eb; } .cal td.B { background: #9ca3af; }
+        .cal td.finde { background: #f3f4f6; }
+        .leyenda { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #6b7280; margin-top: 8px; }
+        .leyenda i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+        .form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; align-items: end; }
+        .form label { font-size: 12px; color: #6b7280; display: grid; gap: 4px; }
+        .form input, .form select { font: inherit; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; background: white; width: 100%; min-width: 0; }
+        .rojo { background: #fee2e2; color: #991b1b; }
+        .velo { position: fixed; inset: 0; background: rgba(17,24,39,.45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+        .hoja { background: white; border-radius: 14px; padding: 16px; width: 100%; max-width: 380px; display: grid; gap: 10px; }
+        .hoja label { font-size: 13px; color: #6b7280; display: grid; gap: 4px; }
+        .hoja input { font: inherit; font-size: 16px; padding: 9px; border: 1px solid #d1d5db; border-radius: 8px; }
+    </style>
+</head>
+<body>
+<main>
+    <div class="cabecera">
+        <div>
+            <h1>Vacaciones y festivos</h1>
+            <p class="sub" id="sub">Cargando…</p>
+        </div>
+    </div>
+    <div class="controles">
+        <div class="mes"><button class="plano" id="anioAntes" type="button" aria-label="Año anterior">‹</button><b id="anioTexto">—</b><button class="plano" id="anioDespues" type="button" aria-label="Año siguiente">›</button></div>
+        <select id="selCentro" aria-label="Centro"></select>
+    </div>
+
+    <div class="card aviso hidden" id="coincideCard"><div><b>Coinciden de vacaciones</b><br><span class="sub" id="coincideTexto"></span></div></div>
+
+    <div class="card">
+        <h2 class="seccion">Saldo por persona</h2>
+        <div class="tabla" id="tabla"><div class="vacio">Cargando…</div></div>
+        <p class="nota"><b>Quedan</b>: días de vacaciones que tocan menos los ya cogidos y los planificados. <b>Semanas · sueltos</b>: cuántas son semanas completas de lunes a domingo y cuántos días sueltos.
+            <b>Festivos pendientes</b>: los que venían de antes + los trabajados (con fichaje ese día) − los compensados con días libres − los pagados. <b>Previstos</b>: festivos que aún no han llegado y en los que ya trabaja según el horario.</p>
+    </div>
+
+    <div class="card">
+        <h2 class="seccion"><span>Calendario</span><span class="mes" style="box-shadow:none;margin:0"><button class="plano" id="mesAntes" type="button" aria-label="Mes anterior">‹</button><b id="mesTexto" style="min-width:110px">—</b><button class="plano" id="mesDespues" type="button" aria-label="Mes siguiente">›</button></span></h2>
+        <div class="tabla" id="calendario"></div>
+        <div class="leyenda"><span><i style="background:#059669"></i>Vacaciones</span><span><i style="background:#2563eb"></i>Compensación de festivo</span><span><i style="background:#9ca3af"></i>Baja</span><span><i style="background:#fef3c7"></i>Coinciden</span><span style="color:#b91c1c">Día en rojo: festivo</span></div>
+    </div>
+
+    <div class="card" id="apuntarCard">
+        <h2 class="seccion">Apuntar ausencia</h2>
+        <div class="form">
+            <label>Persona<select id="aEmpleado"></select></label>
+            <label>Tipo<select id="aTipo"><option value="vacaciones">Vacaciones</option><option value="compensacion">Compensación de festivo</option><option value="baja">Baja</option></select></label>
+            <label>Desde<input type="date" id="aDesde"></label>
+            <label>Hasta<input type="date" id="aHasta"></label>
+            <button class="azul" type="button" id="btnApuntar">Apuntar</button>
+        </div>
+        <p class="nota">Una baja sin fecha de vuelta: deja «Hasta» vacío. Si coincide con otra persona del local, se apunta igual y te dice con quién.</p>
+        <div class="tabla" id="lista" style="margin-top:10px"></div>
+    </div>
+</main>
+
+<div class="velo hidden" id="velo">
+    <form class="hoja" id="hoja">
+        <b id="hojaTitulo">Saldo</b>
+        <label>Días de vacaciones que le tocan este año<input type="number" id="sVac" min="0" max="400" step="0.5"></label>
+        <label>Festivos pendientes de años anteriores<input type="number" id="sPrev" min="0" max="400" step="0.5"></label>
+        <label>Festivos pagados en dinero este año<input type="number" id="sPag" min="0" max="400" step="0.5"></label>
+        <div style="display:flex;gap:8px"><button class="gris" type="button" id="btnCerrar" style="flex:1">Cancelar</button><button class="azul" type="submit" style="flex:1">Guardar</button></div>
+    </form>
+</div>
+<div id="toast"></div>
+<script src="/vacaciones.js"></script>
+</body>
+</html>

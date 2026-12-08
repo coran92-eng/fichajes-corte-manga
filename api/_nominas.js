@@ -21,6 +21,8 @@ const DIA = 24 * HORA;
 const TURNO_MAX_MS = 16 * HORA;
 /** A partir de este día del mes se avisa a gerencia de que toca revisar las horas. */
 export const DIA_AVISO_NOMINAS = 25;
+/** «Hasta» de una ausencia sin fecha de vuelta. */
+const HASTA_ABIERTA = '9999-12-31';
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 const r1 = (x) => Math.round(x * 10) / 10;
@@ -126,12 +128,13 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   }
   const ausencias = new Map();
   for (const a of (await db.execute({
-    sql: 'SELECT empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND hasta >= ? ORDER BY desde',
+    sql: "SELECT empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
     args: [ultimo, primero],
   })).rows) {
     const k = norm(a.empleado);
     if (!ausencias.has(k)) ausencias.set(k, []);
-    ausencias.get(k).push(a);
+    // Una baja sin fecha de vuelta se guarda con «hasta» vacío: sigue abierta.
+    ausencias.get(k).push({ ...a, hasta: a.hasta || HASTA_ABIERTA });
   }
 
   const nombres = new Map(empleados.map((e) => [norm(e.nombre), { nombre: e.nombre, rol: e.rol || '' }]));
@@ -163,7 +166,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
       turnos: t?.turnos || 0,
       turnos_abiertos: t?.turnosAbiertos || 0,
       ausencias_dias,
-      ausencias: suyas.map((a) => ({ tipo: a.tipo, desde: a.desde, hasta: a.hasta })),
+      ausencias: suyas.map((a) => ({ tipo: a.tipo, desde: a.desde, hasta: a.hasta === HASTA_ABIERTA ? '' : a.hasta })),
       sin_ficha: !ficha,
     });
   }
@@ -247,8 +250,8 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
   })).rows;
   const ausentes = new Map();
   for (const a of (await db.execute({
-    sql: 'SELECT empleado, desde, hasta FROM horario_ausencias WHERE desde <= ? AND hasta >= ?', args: [ultimo, primero],
-  })).rows) ausentes.set(norm(a.empleado), (ausentes.get(norm(a.empleado)) || 0) + diasSolapados(a.desde, a.hasta, primero, ultimo));
+    sql: "SELECT empleado, desde, hasta FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [ultimo, primero],
+  })).rows) ausentes.set(norm(a.empleado), (ausentes.get(norm(a.empleado)) || 0) + diasSolapados(a.desde, a.hasta || HASTA_ABIERTA, primero, ultimo));
 
   const gente = new Map(fichas.map((f) => [norm(f.empleado), { nombre: f.empleado, semanal: Number(f.horas_contrato || 0) }]));
   for (const [k, t] of trabajado) if (!gente.has(k)) gente.set(k, { nombre: t.nombre, semanal: 0 });

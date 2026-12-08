@@ -60,9 +60,13 @@ function pintar() {
         tarjetas.push(['Diferencia', `<span class="${c}">${s.diferencia_h > 0 ? '+' : ''}${num(s.diferencia_h)} h</span>`]);
     }
     $('resumen').innerHTML = tarjetas.map(([t, v]) => `<div class="dato"><span>${t}</span><b>${v}</b></div>`).join('');
-    $('nota').textContent = s.hasta
+    const v = datos.saldo?.vacaciones;
+    const f = datos.saldo?.festivos;
+    const saldo = v ? ` Vacaciones de ${datos.mes.slice(0, 4)}: te quedan ${v.quedan} días${v.planificadas ? ` (y ${v.planificadas} ya planificados)` : ''}.`
+        + (f && (f.pendientes || f.previstos) ? ` Festivos pendientes de compensar: ${f.pendientes}.` : '') : '';
+    $('nota').textContent = (s.hasta
         ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias} días de ausencia, que no cuentan` : ''}.`
-        : 'Este mes aún no tiene días cerrados.';
+        : 'Este mes aún no tiene días cerrados.') + saldo;
 
     const dias = [...datos.dias].reverse();
     $('dias').innerHTML = dias.length ? dias.map((d) => {
