@@ -719,7 +719,6 @@ export default async function handler(req, res) {
       }
 
       let fueraDeRed = false;
-      let sinPinAutorizado = false;
       let qrSinConexionDudoso = false;
       let ventanaQrUsada = null;
       let cfg = null;
@@ -735,47 +734,30 @@ export default async function handler(req, res) {
         cfg = await getCentroCfg(db, centro);
         const red = esRedAutorizada(req, cfg);
 
-        // Quién ficha: en el móvil lo dice la sesión del PIN, sin que haga
-        // falta volver a teclearlo en cada fichaje. El iPad del bar no tiene
-        // sesión propia —es una pantalla compartida—, así que sin PIN hace
-        // falta que lo autorice un encargado: es lo que impide que un
-        // compañero te fiche la entrada o la salida desde ahí. Un empleado
-        // que todavía no tiene PIN asignado sigue sin bloquearse (§ modo
-        // simple), igual que ya pasa al completar tareas.
-        //
-        // Excepción: la tablet del bar (dispositivo de confianza) ficha sin
-        // pedir PIN ni contraseña. Gerencia lo pidió así: en la barra se ficha
-        // tocando el nombre y ya, delante de todos; lo que se quería evitar
-        // era fichar desde el móvil, no tener que teclear nada en la tablet.
+        // Quién ficha: lo dice la sesión del PIN de su móvil (o su PIN). Nadie
+        // ficha por nadie (gerencia, 8 dic 2026): ni la tablet del bar —que
+        // solo enseña el código—, ni un encargado con su contraseña, ni nadie
+        // por quien aún no tiene PIN. Si alguien se queda sin móvil, gerencia
+        // lo arregla después en «Arreglar fichajes», que queda auditado.
         const sesionToken = req.body.sesion || req.headers['x-sesion'] || '';
-        const desdeTablet = esDispositivoConfianza(req, cfg);
-        const identidad = desdeTablet
-          ? { ok: true }
-          : await verificarPin(db, empleado, pin, sesionToken);
-        if (!identidad.ok) {
-          if (!claveResponsableValida(password_responsable)) {
-            return res.status(403).json({
-              error: "Ficha desde tu móvil. Si no lo tienes a mano, pide que te lo autorice un encargado.",
-              motivo: "identidad",
-            });
-          }
-          sinPinAutorizado = true;
-        }
-
-        // Modo estricto (gerencia lo activa cuando detecta trampas fichando
-        // desde el móvil): nada de QR ni de red sirve ya para un aparato que
-        // no sea la tablet — ni siquiera leer el código vale. A propósito NO
-        // hay excepción con contraseña de responsable aquí, a diferencia de
-        // la identidad o la red: el código del bar tampoco la tiene, porque
-        // es justo la prueba de presencia que no debería poder saltarse ni
-        // gerencia — si la tablet se estropea, se arregla el fichaje después
-        // desde "Arreglar fichajes" en el panel, no fichando por otra vía.
-        if (cfg.fichaje_solo_confianza && !esDispositivoConfianza(req, cfg)) {
+        const identidad = await verificarPin(db, empleado, pin, sesionToken);
+        if (identidad.ok && identidad.sinPin) {
           return res.status(403).json({
-            error: "Solo se puede fichar desde la tablet del bar",
-            motivo: "solo_tablet",
+            error: "Todavía no tienes PIN. Pídeselo a gerencia: sin PIN no se puede fichar.",
+            motivo: "sin_pin",
           });
         }
+        if (!identidad.ok) {
+          return res.status(403).json({
+            error: "Ficha desde tu móvil, con tu PIN, leyendo el código de la tablet del bar.",
+            motivo: "identidad",
+          });
+        }
+
+        // El antiguo modo «solo tablet» ya no bloquea la app: la tablet no ficha
+        // por nadie, así que bloquear los móviles dejaría a todo el local sin
+        // fichar. Ese ajuste solo sigue apagando el fichaje por Telegram
+        // (§ api/telegram-empleados.js).
 
         // Desde un móvil hay que haber leído el código del iPad. El iPad del
         // propio bar está registrado como dispositivo de confianza y ficha
@@ -892,20 +874,6 @@ export default async function handler(req, res) {
         }).catch(() => {});
       }
 
-      if (sinPinAutorizado) {
-        await auditar(db, req, {
-          tipo_evento: 'FICHAJE_SIN_PIN_AUTORIZADO', entidad: 'fichajes',
-          entidad_id: result.lastInsertRowid?.toString(),
-          empleado, centro, device_id: idDispositivo(req),
-          payload: { tipo, hora: horaGuardada },
-        }).catch(() => {});
-        await avisarGerencia(db, {
-          nivel: 'resumen', tipo: 'sin_pin', centro,
-          titulo: `${empleado} fichó sin PIN`,
-          texto: `Su ${tipo === 'entrada' ? 'entrada' : 'salida'}, autorizada con contraseña de encargado o gerencia.`, url: '/panel.html',
-        }).catch(() => {});
-      }
-
       if (ventanaQrUsada !== null) {
         await auditar(db, req, {
           tipo_evento: 'FICHAJE_POR_QR', entidad: 'fichajes',
@@ -926,7 +894,6 @@ export default async function handler(req, res) {
         success: true,
         id: result.lastInsertRowid.toString(),
         fuera_de_red: fueraDeRed,
-        sin_pin_autorizado: sinPinAutorizado,
         por_qr: ventanaQrUsada !== null,
         sin_conexion: sinConexion,
         timestamp: timestampGuardado, fecha: fechaGuardada, hora: horaGuardada,

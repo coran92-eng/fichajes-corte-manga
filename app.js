@@ -124,9 +124,34 @@ document.addEventListener('DOMContentLoaded', async () => {
         await mostrarSelectorCentro();
         return;
     }
+    // La tablet del bar no ficha: enseña el código que cada uno lee con su
+    // móvil. Su panel (equipo, tareas, notas) queda detrás de «Salir».
+    if (esIpadDelLocal() && !params.get('panel')) { irAlCodigo(); return; }
     arrancar();
     comprobarSesionGuardada();
 });
+
+function irAlCodigo() {
+    window.location.replace(`/qr.html?centro=${encodeURIComponent(centroActual || '')}`);
+}
+
+/** Panel de la tablet: sin nombres ni botones de fichar; a los 3 min sin tocar, vuelve al código. */
+function prepararPanelTablet() {
+    const fuera = [
+        document.getElementById('empleadosBotones')?.closest('.form-group'),
+        document.querySelector('.button-group'),
+        document.querySelector('.button-group-descanso'),
+        document.getElementById('estadoNota'),
+        document.getElementById('btnSolicitarCorreccion'),
+    ];
+    for (const el of fuera) if (el) el.style.display = 'none';
+    const sub = document.getElementById('subtituloHeader');
+    if (sub) sub.textContent = 'Pantalla del bar: equipo, tareas y parte del turno';
+    let t = null;
+    const rearmar = () => { clearTimeout(t); t = setTimeout(irAlCodigo, 3 * 60 * 1000); };
+    ['pointerdown', 'keydown', 'scroll'].forEach(ev => document.addEventListener(ev, rearmar, { passive: true }));
+    rearmar();
+}
 
 /**
  * La sesión guardada en el móvil deja de valer si a la persona le cambian el
@@ -288,16 +313,16 @@ function mostrarTecladoPin() {
     // deje a nadie sin fichar. Va detrás de contraseña a propósito: si fuera un
     // enlace suelto, el PIN sería decorativo.
     document.getElementById('pinEsElIpad').addEventListener('click', async () => {
-        // Con local elegido se da de alta en el servidor a la vez: si no, el
-        // iPad se cree «del bar» pero el servidor lo trata como un aparato
-        // cualquiera y no deja fichar (y en modo «solo tablet», nada).
-        const ok = centroActual
-            ? await darDeAltaEsteIpad()
-            : await autorizarConResponsable({ titulo: 'Este es el iPad del bar', texto: 'Un encargado o gerencia lo confirma.' });
+        // La tablet ya no ficha por nadie: marcarla solo la convierte en la
+        // pantalla del código.
+        const ok = await autorizarConResponsable({
+            titulo: 'Esta es la tablet del bar',
+            texto: 'Enseñará el código que cada uno lee con su móvil para fichar. Un encargado o gerencia lo confirma.',
+        });
         if (!ok) return;
         try { localStorage.setItem('dispositivoDeConfianza', '1'); } catch {}
         pantalla.classList.remove('visible');
-        if (centroActual) arrancar(); else mostrarSelectorCentro();
+        if (centroActual) irAlCodigo(); else mostrarSelectorCentro();
     });
 
     pintar();
@@ -325,63 +350,8 @@ window.elegirCentro = function(centro) {
     window.location.href = `/?centro=${centro}`;
 };
 
-// ¿Lo tiene el servidor como iPad del bar? null = aún no se sabe.
-let altaIpad = null;
-
-async function comprobarAltaIpad() {
-    if (!esIpadDelLocal() || !centroActual) return;
-    try {
-        const r = await fetch(`/api/red-local?centro=${encodeURIComponent(centroActual)}`, { headers: { 'X-Device-Id': idDispositivo() } });
-        if (!r.ok) return;
-        const d = await r.json();
-        altaIpad = !!d.es_de_confianza;
-        pintarAvisoCodigo();
-    } catch { /* sin red: se queda como estaba */ }
-}
-
-/**
- * Da de alta ESTE aparato como iPad del bar en el servidor, con la contraseña
- * de encargado o gerencia. El servidor solo lo acepta desde la red del local.
- * true si queda dado de alta.
- */
-async function darDeAltaEsteIpad() {
-    let error = '';
-    for (;;) {
-        const clave = await pedirClaveResponsable({
-            titulo: 'Dar de alta este iPad',
-            texto: 'Así se ficha aquí tocando el nombre, sin PIN ni contraseña. Hazlo solo con el iPad del bar y estando en el local.',
-            error,
-        });
-        if (!clave) return false;
-        let r;
-        try {
-            r = await fetch('/api/auth?rol=responsable', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: clave }),
-            });
-        } catch { mostrarMensaje('✗ Sin conexión. Prueba otra vez.', 'error'); return false; }
-        if (r.status === 401) { error = 'Contraseña incorrecta. Prueba otra vez.'; continue; }
-        const a = await r.json().catch(() => ({}));
-        if (!r.ok || !a.token) { mostrarMensaje(`✗ ${a.error || 'No se ha podido comprobar la contraseña'}`, 'error'); return false; }
-        let res, d = {};
-        try {
-            res = await fetch(`/api/red-local?recurso=dispositivo&centro=${encodeURIComponent(centroActual || '')}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Auth-Token': a.token, 'X-Device-Id': idDispositivo() },
-                body: JSON.stringify({ centro: centroActual, device_id: idDispositivo() }),
-            });
-            d = await res.json().catch(() => ({}));
-        } catch { mostrarMensaje('✗ Sin conexión. Prueba otra vez.', 'error'); return false; }
-        if (!res.ok) { mostrarMensaje(`✗ ${d.error || 'No se ha podido dar de alta este iPad'}`, 'error'); return false; }
-        try { localStorage.setItem('dispositivoDeConfianza', '1'); } catch {}
-        altaIpad = true;
-        pintarAvisoCodigo();
-        mostrarMensaje('✓ iPad dado de alta: aquí se ficha tocando el nombre', 'success');
-        return true;
-    }
-}
-
 function inicializar() {
-    comprobarAltaIpad();
+    if (esIpadDelLocal()) prepararPanelTablet();
     cargarEmpleados();
     configurarNFC();
     configurarBotones();
@@ -403,27 +373,17 @@ function pintarAvisoCodigo() {
     if (!caja || !txt) return;
 
     if (esIpadDelLocal()) {
-        // Aquí no hay sesión de nadie: es la pantalla compartida. Lo que cuenta
-        // es si el servidor lo tiene dado de alta (dispositivo de confianza):
-        // solo así se ficha tocando el nombre.
+        // Pantalla compartida: aquí no se ficha. Se pinta una vez (esto corre
+        // cada segundo y repintar rompería el botón a medio toque).
         caja.style.display = 'block';
         barra.style.display = 'none';
-        const k = `ipad:${altaIpad}`;
-        if (caja.dataset.k === k) return;   // se repinta cada segundo: no tocar si no cambia
-        caja.dataset.k = k;
-        if (altaIpad === false) {
-            caja.className = 'qr-aviso falta';
-            txt.innerHTML = '<strong>Este iPad no está dado de alta</strong>'
-                + 'Hasta que lo esté, no se puede fichar desde aquí. '
-                + '<button type="button" data-alta style="display:block;margin-top:8px;padding:10px 14px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:15px">Dar de alta este iPad</button>';
-        } else {
-            caja.className = 'qr-aviso info';
-            txt.innerHTML = '<strong>iPad del bar</strong>Toca tu nombre y ficha. Aquí no hace falta PIN ni código.';
-        }
-        if (!caja.dataset.escucha) {
-            caja.dataset.escucha = '1';
-            caja.addEventListener('click', (e) => { if (e.target.closest('[data-alta]')) darDeAltaEsteIpad(); });
-        }
+        if (caja.dataset.k === 'tablet') return;
+        caja.dataset.k = 'tablet';
+        caja.className = 'qr-aviso info';
+        txt.innerHTML = '<strong>Aquí no se ficha</strong>'
+            + 'Cada uno ficha desde su móvil, con su PIN, leyendo el código de esta tablet. '
+            + '<button type="button" data-codigo style="display:block;margin-top:8px;padding:10px 14px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;font-size:15px">Mostrar el código</button>';
+        caja.addEventListener('click', (e) => { if (e.target.closest('[data-codigo]')) irAlCodigo(); });
         return;
     }
 
@@ -826,13 +786,6 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
                 return;
             }
 
-            if (esIpadDelLocal() && (data.motivo === 'identidad' || data.motivo === 'solo_tablet')) {
-                altaIpad = false;
-                pintarAvisoCodigo();
-                if (await darDeAltaEsteIpad()) return registrarFichaje(tipo, horaPrevista, '', motivo);
-                return;
-            }
-
             if (data.motivo === 'red') {
                 const clave = await pedirClaveResponsable({
                     titulo: 'Fuera del local',
@@ -843,19 +796,8 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
                 return registrarFichaje(tipo, horaPrevista, clave, motivo);
             }
 
-            // Sin sesión de PIN (el iPad del bar, o un móvil cuya sesión ya no
-            // vale) no se sabe quién ficha realmente. Un encargado puede
-            // autorizar ese fichaje concreto, igual que con la excepción de
-            // red: queda registrado como excepción, no como algo normal.
-            if (data.motivo === 'identidad') {
-                const clave = await pedirClaveResponsable({
-                    titulo: 'Hace falta un encargado',
-                    texto: `Para fichar la ${ETIQUETA_TIPO[tipo] || 'fichaje'} de ${empleado} sin su móvil, un encargado o gerencia tiene que autorizarlo aquí.`,
-                    error: passwordResponsable ? 'Contraseña incorrecta. Prueba otra vez.' : '',
-                });
-                if (!clave) return;
-                return registrarFichaje(tipo, horaPrevista, clave, motivo);
-            }
+            // Sin sesión válida no se ficha, ni con contraseña de encargado:
+            // nadie ficha por nadie. El servidor explica qué falta.
             mostrarMensaje(data.error || 'No se ha podido fichar', 'error');
             return;
         }

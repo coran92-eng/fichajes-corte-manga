@@ -274,18 +274,18 @@ window.cargarEstadoRed = async function() {
                     ? `<div style="font-size:12px;color:#9ca3af;margin-top:8px">${d.dispositivos.length} aparatos de confianza en este centro.</div>` : ''}
             </div>`;
 
-        // ── Fichar solo desde la tablet (modo estricto, apaga QR móvil + Telegram) ──
+        // ── Bloquear Telegram (antes «solo tablet»; ya no toca la app: se ficha siempre desde el móvil con el código) ──
         const soloTxt = d.fichaje_solo_confianza
-            ? '<span style="color:#b91c1c">⚠ Activado: nadie puede fichar desde el móvil ni por Telegram, solo desde la tablet.</span>'
-            : '<span style="color:#6b7280">Desactivado: también se puede fichar desde el móvil (con el código) o por Telegram.</span>';
+            ? '<span style="color:#b91c1c">Activado: no se puede fichar por Telegram. En la app se ficha siempre desde el móvil, con el código de la tablet.</span>'
+            : '<span style="color:#6b7280">Desactivado: además de la app, se puede fichar por Telegram compartiendo ubicación (si está configurada abajo).</span>';
         lista.innerHTML += `
             <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e5e7eb">
-                <div style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:5px">FICHAR SOLO DESDE LA TABLET</div>
+                <div style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:5px">BLOQUEAR FICHAJE POR TELEGRAM</div>
                 <div style="font-size:13px;line-height:1.5;margin-bottom:10px">${soloTxt}</div>
                 ${d.fichaje_solo_confianza
-                    ? `<button type="button" onclick="window.quitarSoloTablet()" style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Permitir también desde el móvil</button>`
-                    : `<button type="button" onclick="window.activarSoloTablet()" style="border:none;background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Fichar solo desde la tablet</button>`}
-                <div style="font-size:12px;color:#9ca3af;margin-top:6px">Apaga a la vez el código desde el móvil y el fichaje por Telegram con ubicación. Hace falta tener ya marcado el aparato de confianza de arriba.</div>
+                    ? `<button type="button" onclick="window.quitarSoloTablet()" style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Volver a permitir Telegram</button>`
+                    : `<button type="button" onclick="window.activarSoloTablet()" style="border:none;background:#b91c1c;color:white;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Bloquear Telegram</button>`}
+                <div style="font-size:12px;color:#9ca3af;margin-top:6px">En la app nadie ficha por nadie: cada uno desde su móvil, con su PIN y el código de la tablet. Esto solo apaga además el fichaje por Telegram con ubicación.</div>
             </div>`;
 
         // ── Fichar por Telegram, compartiendo ubicación ──
@@ -319,9 +319,8 @@ window.cargarEstadoRed = async function() {
 window.activarSoloTablet = async function() {
     const centro = document.getElementById('redCentro').value;
     if (!confirm(
-        `¿Fichar solo desde la tablet en "${centro}"?\n\n` +
-        `A partir de ahora nadie podrá fichar entrada/salida desde su móvil (ni con el código, ni por Telegram) — ` +
-        `solo desde el aparato marcado como de confianza arriba.`
+        `¿Bloquear el fichaje por Telegram en "${centro}"?\n\n` +
+        `En la app se sigue fichando desde el móvil de cada uno, con su PIN y el código de la tablet.`
     )) return;
     try {
         const res = await fetch(`/api/red-local?recurso=modo-fichaje&centro=${encodeURIComponent(centro)}`, {
@@ -330,7 +329,7 @@ window.activarSoloTablet = async function() {
         if (siNoAutorizado(res, 'login.html')) return;
         const d = await res.json().catch(() => ({}));
         if (!res.ok) { mostrarMensaje(`✗ ${d.error || 'No se ha podido activar'}`, 'error'); return; }
-        mostrarMensaje('✓ Fichaje solo desde la tablet activado', 'success');
+        mostrarMensaje('✓ Fichaje por Telegram bloqueado', 'success');
         window.cargarEstadoRed();
     } catch {
         mostrarMensaje('✗ Error de conexión', 'error');
@@ -339,13 +338,13 @@ window.activarSoloTablet = async function() {
 
 window.quitarSoloTablet = async function() {
     const centro = document.getElementById('redCentro').value;
-    if (!confirm('¿Permitir de nuevo fichar también desde el móvil?')) return;
+    if (!confirm('¿Permitir de nuevo fichar por Telegram con ubicación? La ubicación del móvil se puede falsear.')) return;
     try {
         const res = await fetch(`/api/red-local?recurso=modo-fichaje&centro=${encodeURIComponent(centro)}`, {
             method: 'DELETE', headers: { 'X-Auth-Token': tokenAdmin() },
         });
         if (siNoAutorizado(res, 'login.html')) return;
-        mostrarMensaje('Fichaje desde el móvil permitido de nuevo', 'success');
+        mostrarMensaje('Fichaje por Telegram permitido de nuevo', 'success');
         window.cargarEstadoRed();
     } catch {
         mostrarMensaje('✗ Error de conexión', 'error');
