@@ -220,6 +220,13 @@ function claveResponsableValida(clave) {
 // pasarse del tiempo de espera. Mismo arreglo que se hizo en horarios.js.
 let esquemaListo = false;
 
+/** Desfase admitido entre el reloj del móvil y el del servidor. */
+const MAX_DESFASE_MS = 2 * 60_000;
+/** Un fichaje guardado sin conexión vale si llega en menos de un día. */
+const MAX_SIN_CONEXION_MS = 24 * 3600_000;
+/** Sin conexión, el código del bar tuvo que leerse en los 10 minutos anteriores (ventanas de 25 s). */
+const VENTANAS_QR_SIN_CONEXION = 24;
+
 async function prepararEsquema(db) {
   if (esquemaListo) return;
 
@@ -256,6 +263,13 @@ async function prepararEsquema(db) {
   // el móvil a un compañero. No identifica a nadie por sí solo —lo pone el
   // propio cliente—, pero sirve para que salte un aviso.
   try { await db.execute("ALTER TABLE fichajes ADD COLUMN device_id TEXT NOT NULL DEFAULT ''"); } catch {}
+
+  // Fichar sin cobertura: el móvil guarda el fichaje con su hora y lo manda al
+  // volver la red. id_cliente lo pone el móvil para que, si se corta la
+  // respuesta y lo vuelve a mandar, no quede guardado dos veces.
+  try { await db.execute("ALTER TABLE fichajes ADD COLUMN sin_conexion INTEGER NOT NULL DEFAULT 0"); } catch {}
+  try { await db.execute("ALTER TABLE fichajes ADD COLUMN id_cliente TEXT NOT NULL DEFAULT ''"); } catch {}
+  try { await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_fichajes_cliente ON fichajes (id_cliente) WHERE id_cliente <> ''"); } catch {}
 
   // Todas las pantallas leen por rango de fechas o por empleado; sin índice
   // cada consulta recorría la tabla entera.
@@ -666,6 +680,32 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Faltan campos requeridos" });
       }
 
+      const sinConexion = req.body.sin_conexion === true;
+      const idCliente = String(req.body.id_cliente || '').trim().slice(0, 64);
+      if (idCliente) {
+        const ya = (await db.execute({ sql: "SELECT id, timestamp, fecha, hora FROM fichajes WHERE id_cliente = ? LIMIT 1", args: [idCliente] })).rows[0];
+        if (ya) {
+          return res.status(200).json({ success: true, repetido: true, id: String(ya.id), timestamp: Number(ya.timestamp), fecha: ya.fecha, hora: ya.hora });
+        }
+      }
+
+      // La hora del fichaje. Con red, la del servidor si el reloj del móvil se
+      // desvía más de 2 minutos: si no, bastaría con atrasar el reloj para
+      // fichar antes. Sin red, la del momento en que se fichó, siempre que sea
+      // de las últimas 24 horas (más viejo ya es una corrección).
+      const ahoraServidor = Date.now();
+      let ts = Number(timestamp);
+      if (sinConexion) {
+        if (!Number.isFinite(ts) || ts > ahoraServidor + MAX_DESFASE_MS || ts < ahoraServidor - MAX_SIN_CONEXION_MS) {
+          return res.status(422).json({
+            error: "Ese fichaje es de hace más de un día. Pide una corrección desde «Mis horas».",
+            motivo: "sin_conexion_caducado",
+          });
+        }
+      } else if (!Number.isFinite(ts) || Math.abs(ts - ahoraServidor) > MAX_DESFASE_MS) {
+        ts = ahoraServidor;
+      }
+
       // Solo se ficha desde la red del local (§7). Si el centro no tiene
       // ninguna red autorizada todavía, no se restringe nada: así configurarlo
       // es una decisión, no un requisito para que la app funcione.
@@ -680,6 +720,7 @@ export default async function handler(req, res) {
 
       let fueraDeRed = false;
       let sinPinAutorizado = false;
+      let qrSinConexionDudoso = false;
       let ventanaQrUsada = null;
       let cfg = null;
       // La ficha del empleado manda sobre lo que diga el cliente (§ centroDeEmpleado):
@@ -749,8 +790,12 @@ export default async function handler(req, res) {
           // -alguien cubriendo turno-, mantiene ese otro nombre tal cual lo pidió
           // el cliente). El código que muestra el iPad se firma igual, así que un
           // token válido antes lo sigue siendo ahora.
-          const v = validarTokenQr(centro, qr);
-          if (!v.ok) {
+          // Sin red, el código tuvo que leerse poco antes de fichar (no ahora).
+          const v = sinConexion ? validarTokenQr(centro, qr, ts, VENTANAS_QR_SIN_CONEXION) : validarTokenQr(centro, qr);
+          if (!v.ok && sinConexion) {
+            // No se pierde un fichaje por eso, pero gerencia lo ve al momento.
+            qrSinConexionDudoso = true;
+          } else if (!v.ok) {
             return res.status(403).json({
               error: v.motivo === 'falta'
                 ? "Para fichar desde el móvil, lee antes el código de la pantalla del bar"
@@ -762,20 +807,22 @@ export default async function handler(req, res) {
           // Un mismo código sirve a varias personas —entran juntas al cambio de
           // turno— pero no dos veces a la misma: así cada acción exige que
           // alguien esté delante del iPad en ese momento.
-          const repe = await db.execute({
+          const repe = v.ok && !sinConexion ? await db.execute({
             sql: "SELECT 1 FROM fichajes WHERE empleado = ? AND qr_ventana = ? LIMIT 1",
             args: [empleado, v.ventana],
-          });
+          }) : { rows: [] };
           if (repe.rows.length) {
             return res.status(409).json({
               error: "Ya has usado este código. Pide uno nuevo en la pantalla del bar",
               motivo: "qr_repetido",
             });
           }
-          ventanaQrUsada = v.ventana;
+          if (v.ok) ventanaQrUsada = v.ventana;
         }
 
-        if (!red.permitido) {
+        // Lo fichado sin conexión llega cuando vuelve la red, a menudo ya
+        // desde fuera del local: no se rechaza por eso, queda marcado.
+        if (!red.permitido && !sinConexion) {
           // Excepción con contraseña de responsable: si alguien tiene que
           // fichar desde fuera por un motivo real, ese tiempo debe quedar
           // registrado igualmente.
@@ -789,17 +836,54 @@ export default async function handler(req, res) {
         }
       }
 
-      const result = await db.execute({
-        sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro, hora_prevista, motivo, qr_ventana, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        args: [empleado, tipo, fecha, hora, timestamp, centro, hora_prevista, String(motivo || '').slice(0, 500), ventanaQrUsada, idDispositivo(req)],
-      });
+      // Fecha y hora salen de la hora guardada, en la zona del local: el móvil
+      // puede tener otra zona horaria o el reloj mal.
+      const zona = cfg?.zona_horaria || 'Europe/Madrid';
+      const fechaGuardada = new Intl.DateTimeFormat('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ts);
+      const horaGuardada = new Intl.DateTimeFormat('en-GB', { timeZone: zona, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(ts);
+      const horaEnvio = new Intl.DateTimeFormat('en-GB', { timeZone: zona, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ahoraServidor);
+      const motivoGuardado = [String(motivo || ''), sinConexion ? `Fichado sin conexión; enviado a las ${horaEnvio}.` : '']
+        .filter(Boolean).join(' ').slice(0, 500);
+
+      let result;
+      try {
+        result = await db.execute({
+          sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro, hora_prevista, motivo, qr_ventana, device_id, sin_conexion, id_cliente) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          args: [empleado, tipo, fechaGuardada, horaGuardada, ts, centro, hora_prevista, motivoGuardado, ventanaQrUsada, idDispositivo(req), sinConexion ? 1 : 0, idCliente],
+        });
+      } catch (e) {
+        // Dos envíos del mismo fichaje a la vez: el segundo choca con el índice.
+        if (idCliente && /UNIQUE/i.test(String(e?.message))) {
+          const ya = (await db.execute({ sql: "SELECT id, timestamp, fecha, hora FROM fichajes WHERE id_cliente = ? LIMIT 1", args: [idCliente] })).rows[0];
+          return res.status(200).json({ success: true, repetido: true, id: String(ya?.id ?? ''), timestamp: Number(ya?.timestamp), fecha: ya?.fecha, hora: ya?.hora });
+        }
+        throw e;
+      }
+      const timestampGuardado = ts;
+
+      if (sinConexion) {
+        const retrasoMin = Math.round((ahoraServidor - ts) / 60000);
+        await auditar(db, req, {
+          tipo_evento: 'FICHAJE_SIN_CONEXION', entidad: 'fichajes', entidad_id: result.lastInsertRowid?.toString(),
+          empleado, centro, device_id: idDispositivo(req),
+          payload: { tipo, hora: horaGuardada, enviado: ahoraServidor, retraso_min: retrasoMin, codigo_del_bar: !qrSinConexionDudoso },
+        }).catch(() => {});
+        const que = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'fin de descanso' }[tipo] || tipo;
+        await avisarGerencia(db, {
+          nivel: qrSinConexionDudoso ? 'momento' : 'resumen', tipo: 'sin_conexion', centro,
+          titulo: `${empleado} fichó sin conexión`,
+          texto: `Su ${que} de las ${horaGuardada.slice(0, 5)}, enviada a las ${horaEnvio}`
+            + (qrSinConexionDudoso ? ', sin el código del bar: revisa que estuviera en el local.' : '.'),
+          url: '/panel.html',
+        }).catch(() => {});
+      }
 
       if (fueraDeRed) {
         await auditar(db, req, {
           tipo_evento: 'FICHAJE_FUERA_DE_RED', entidad: 'fichajes',
           entidad_id: result.lastInsertRowid?.toString(),
           empleado, centro,
-          payload: { tipo, hora, red: huellaRed(ipDeReq(req)) },
+          payload: { tipo, hora: horaGuardada, red: huellaRed(ipDeReq(req)) },
         });
         await avisarGerencia(db, {
           nivel: 'resumen', tipo: 'fuera_del_local', centro,
@@ -813,7 +897,7 @@ export default async function handler(req, res) {
           tipo_evento: 'FICHAJE_SIN_PIN_AUTORIZADO', entidad: 'fichajes',
           entidad_id: result.lastInsertRowid?.toString(),
           empleado, centro, device_id: idDispositivo(req),
-          payload: { tipo, hora },
+          payload: { tipo, hora: horaGuardada },
         }).catch(() => {});
         await avisarGerencia(db, {
           nivel: 'resumen', tipo: 'sin_pin', centro,
@@ -827,11 +911,11 @@ export default async function handler(req, res) {
           tipo_evento: 'FICHAJE_POR_QR', entidad: 'fichajes',
           entidad_id: result.lastInsertRowid?.toString(),
           empleado, centro, device_id: idDispositivo(req),
-          payload: { tipo, hora, ventana: ventanaQrUsada },
+          payload: { tipo, hora: horaGuardada, ventana: ventanaQrUsada },
         }).catch(() => {});
       }
 
-      await avisarFichajeTelegram(db, { empleado, tipo, centro, timestamp, hora });
+      await avisarFichajeTelegram(db, { empleado, tipo, centro, timestamp: timestampGuardado, hora: horaGuardada });
       if (centro) {
         await avisarDispositivoCompartido(db, req, cfg, {
           empleado, centro, device_id: idDispositivo(req), id_actual: result.lastInsertRowid,
@@ -844,6 +928,8 @@ export default async function handler(req, res) {
         fuera_de_red: fueraDeRed,
         sin_pin_autorizado: sinPinAutorizado,
         por_qr: ventanaQrUsada !== null,
+        sin_conexion: sinConexion,
+        timestamp: timestampGuardado, fecha: fechaGuardada, hora: horaGuardada,
       });
     } 
     else if (req.method === "DELETE") {

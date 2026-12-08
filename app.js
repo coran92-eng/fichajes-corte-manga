@@ -537,6 +537,12 @@ function configurarBotones() {
             toast.classList.remove('visible');
             if (undoTimer) clearTimeout(undoTimer);
             if (!ultimoFichaje) return;
+            if (ultimoFichaje.enCola && quitarDeCola(ultimoFichaje.id_cliente)) {
+                mostrarMensaje('Registro deshecho', 'info');
+                ultimoFichaje = null;
+                actualizarUltimaAccion();
+                return;
+            }
             try {
                 const res = await fetch(
                     `/api/fichajes?id=${ultimoFichaje.timestamp}&empleado=${encodeURIComponent(ultimoFichaje.empleado)}`,
@@ -555,6 +561,103 @@ function configurarBotones() {
         });
     }
 }
+
+// ── Fichajes sin conexión ─────────────────────────────────────
+// Si no hay cobertura al fichar, el fichaje se guarda en el móvil con la hora
+// en que se tocó el botón y se manda solo cuando vuelve la red. El servidor lo
+// acepta si llega en menos de un día y gerencia lo ve marcado para revisarlo.
+// En iPhone no se puede mandar con la app cerrada: sale al volver a abrirla.
+const CLAVE_COLA = 'fichajesPendientes';
+const ETIQUETA_TIPO = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'fin de descanso' };
+
+function colaFichajes() {
+    try { return JSON.parse(localStorage.getItem(CLAVE_COLA) || '[]'); } catch { return []; }
+}
+function guardarCola(cola) {
+    try { localStorage.setItem(CLAVE_COLA, JSON.stringify(cola)); } catch {}
+    pintarCola();
+}
+function nuevoIdCliente() {
+    try { if (crypto.randomUUID) return crypto.randomUUID(); } catch {}
+    return 'fc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+}
+function quitarDeCola(idCliente) {
+    const cola = colaFichajes();
+    const resto = cola.filter((x) => x.fichaje.id_cliente !== idCliente);
+    if (resto.length === cola.length) return false;
+    guardarCola(resto);
+    return true;
+}
+
+function pintarCola() {
+    const n = colaFichajes().length;
+    let aviso = document.getElementById('colaFichajes');
+    if (!aviso && !n) return;
+    if (!aviso) {
+        aviso = document.createElement('button');
+        aviso.id = 'colaFichajes';
+        aviso.type = 'button';
+        aviso.style.cssText = 'position:sticky;top:0;z-index:40;display:block;width:100%;border:none;padding:10px 14px;'
+            + 'background:#fef3c7;color:#92400e;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;text-align:left;cursor:pointer';
+        aviso.addEventListener('click', () => enviarPendientes(true));
+        document.body.prepend(aviso);
+    }
+    aviso.style.display = n ? 'block' : 'none';
+    aviso.textContent = `📶 ${n} ${n === 1 ? 'fichaje guardado' : 'fichajes guardados'} sin conexión. Se enviará${n === 1 ? '' : 'n'} al volver la red · Toca para reintentar`;
+}
+
+function guardarSinConexion(tipo, fichaje) {
+    const cola = colaFichajes();
+    // La contraseña de responsable no se guarda nunca en el móvil.
+    cola.push({ fichaje: { ...fichaje, password_responsable: '' }, sesion: testigoSesion(), device_id: idDispositivo() });
+    guardarCola(cola);
+    if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+    mostrarMensaje('📶 Sin conexión: tu fichaje queda guardado en el móvil con esta hora y se enviará solo al volver la red.', 'info');
+    fichaje.enCola = true;
+    actualizarEstadoBotones(tipo, fichaje);
+    mostrarUndoToast(tipo, fichaje);
+}
+
+let enviandoCola = false;
+async function enviarPendientes(aMano = false) {
+    if (enviandoCola) return;
+    const cola = colaFichajes();
+    if (!cola.length) return;
+    enviandoCola = true;
+    let enviados = 0;
+    try {
+        for (const item of cola) {
+            let r;
+            try {
+                r = await fetch('/api/fichajes', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Device-Id': item.device_id || idDispositivo(), 'X-Sesion': item.sesion || '' },
+                    body: JSON.stringify({ ...item.fichaje, sin_conexion: true }),
+                });
+            } catch { break; }           // sigue sin red: se reintenta luego
+            if (r.status >= 500) break;
+            quitarDeCola(item.fichaje.id_cliente);
+            if (r.ok) { enviados++; continue; }
+            const d = await r.json().catch(() => ({}));
+            const hora = String(item.fichaje.hora || '').slice(0, 5);
+            mostrarMensaje(`✗ No se pudo enviar tu ${ETIQUETA_TIPO[item.fichaje.tipo] || 'fichaje'} de las ${hora}: `
+                + (d.error || 'pide una corrección en «Mis horas».'), 'error');
+        }
+    } finally {
+        enviandoCola = false;
+    }
+    if (enviados) {
+        mostrarMensaje(`✓ ${enviados === 1 ? 'Enviado el fichaje' : `Enviados ${enviados} fichajes`} que tenías guardado${enviados === 1 ? '' : 's'}`, 'success');
+        actualizarUltimaAccion();
+    } else if (aMano && colaFichajes().length) {
+        mostrarMensaje('Sigue sin haber conexión. Se enviará solo en cuanto vuelva.', 'info');
+    }
+}
+
+window.addEventListener('online', () => enviarPendientes());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') enviarPendientes(); });
+setInterval(() => { if (colaFichajes().length) enviarPendientes(); }, 30000);
+document.addEventListener('DOMContentLoaded', () => { pintarCola(); enviarPendientes(); });
 
 async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '', motivo = '') {
     const empleado = document.getElementById('empleado').value;
@@ -581,18 +684,28 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             password_responsable: passwordResponsable || '',
             motivo: motivo || '',
             qr: codigoDelBar(),
-            device_id: idDispositivo()
+            device_id: idDispositivo(),
+            id_cliente: nuevoIdCliente()
         };
 
-        const response = await fetch('/api/fichajes', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Device-Id': idDispositivo(),
-                'X-Sesion': testigoSesion(),
-            },
-            body: JSON.stringify(fichaje)
-        });
+        let response;
+        try {
+            response = await fetch('/api/fichajes', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Device-Id': idDispositivo(),
+                    'X-Sesion': testigoSesion(),
+                },
+                body: JSON.stringify(fichaje)
+            });
+        } catch {
+            // Sin cobertura: se guarda en el móvil con esta hora y se manda solo
+            // al volver la red (ver «Fichajes sin conexión», más abajo).
+            guardarSinConexion(tipo, fichaje);
+            return;
+        }
+        if (response.status >= 502) { guardarSinConexion(tipo, fichaje); return; }
 
         // Fichaje fuera de la red del local (§7): se ofrece la excepción con
         // contraseña de responsable, para que un trabajo real nunca se quede
@@ -649,7 +762,10 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
         }
         if (!response.ok) throw new Error('Error en la respuesta del servidor');
 
-        await response.json().catch(() => ({}));
+        // El servidor puede haber corregido la hora (reloj del móvil desajustado):
+        // «Deshacer» tiene que usar la que quedó guardada.
+        const guardado = await response.json().catch(() => ({}));
+        if (guardado.timestamp) fichaje.timestamp = Number(guardado.timestamp);
 
         reproducirSonidoConfirmacion();
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
