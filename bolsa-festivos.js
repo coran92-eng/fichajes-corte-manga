@@ -28,7 +28,11 @@
     const h = (x) => `${x > 0 ? '+' : ''}${(Math.round(x * 100) / 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} h`;
     const n = (x) => `${(Math.round(x * 100) / 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} h`;
     const dia = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' });
-    const TIPO = { inicial: 'Saldo de partida', festivo: 'Festivo trabajado', compensacion: 'Día de compensación', parcial: 'Compensación de unas horas', ajuste: 'Ajuste', aviso: 'Ojo' };
+    const TIPO = { inicial: 'Saldo de partida', festivo: 'Festivo trabajado', compensacion: 'Día de compensación', parcial: 'Compensación de unas horas', ajuste: 'Ajuste', aviso: 'Ojo',
+        declarado: 'Festivo declarado', declarado_devuelto: 'Devuelto (declarado)' };
+    const ESTADO = { pendiente: ['Pendiente de revisar', '#1e40af', '#dbeafe'], aprobada: ['Aprobada', '#065f46', '#d1fae5'], rechazada: ['Rechazada', '#991b1b', '#fee2e2'] };
+    const chip = (e) => { const [t, c, f] = ESTADO[e] || [e, '#4b5563', '#f3f4f6']; return `<span style="background:${f};color:${c};border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;white-space:nowrap">${t}</span>`; };
+    const lineaDecl = (d) => `${d.tipo === 'devuelto' ? 'Día devuelto' : (d.festivo || 'Festivo trabajado')} · ${dia(d.fecha)} · ${n(d.horas)}`;
 
     async function api(metodo, url, cuerpo) {
         try {
@@ -37,8 +41,38 @@
         } catch { return { ok: false, datos: { error: 'Sin conexión.' } }; }
     }
 
-    window.pintarBolsa = function (cont, b, { gerencia = false, alCambiar = () => {}, aviso = (t) => alert(t) } = {}) {
+    window.pintarBolsa = function (cont, b, { gerencia = false, empleado = false, alCambiar = () => {}, aviso = (t) => alert(t) } = {}) {
         const movs = [...b.movimientos].reverse();
+        const decl = b.declaraciones || [];
+        const pend = decl.filter((d) => d.estado === 'pendiente');
+        const evidencia = (d) => d.fichado_h || d.horario_h
+            ? `La app tiene ese día: ${d.fichado_h ? `${n(d.fichado_h)} fichadas` : 'sin fichajes'}${d.horario_h ? ` · ${n(d.horario_h)} en el horario` : ''}`
+            : 'La app no tiene fichajes ni horario de ese día (antes de la app).';
+        const bloqueRevisar = gerencia && pend.length ? `
+            <div style="border:2px solid #f59e0b;border-radius:12px;padding:10px;margin-bottom:12px">
+                <b style="font-size:14px">Declarado por ${esc(b.nombre)}, para revisar (${pend.length})</b>
+                ${pend.map((d) => `<div class="bolsa-mov" style="flex-wrap:wrap">
+                    <div class="q"><b>${esc(lineaDecl(d))}</b><small>${esc(evidencia(d))}${d.nota ? ` · «${esc(d.nota)}»` : ''}</small>
+                    ${d.cubierto_por_saldo ? '<small style="color:#b91c1c">Ojo: es anterior a su saldo de partida; si lo apruebas, contaría dos veces.</small>' : ''}</div>
+                    <div style="display:flex;gap:6px;align-items:center">
+                        <input type="number" step="0.25" min="0.5" max="16" value="${d.horas}" data-horas="${d.id}" style="width:70px;font:inherit;padding:6px;border:1px solid #d1d5db;border-radius:8px" aria-label="Horas">
+                        <button class="bolsa-btn" type="button" data-revisar="${d.id}" data-aprobar="1">Aprobar</button>
+                        <button class="bolsa-quitar" type="button" data-revisar="${d.id}" data-aprobar="0" style="padding:8px 10px !important;font-size:13px !important">Rechazar</button>
+                    </div></div>`).join('')}
+            </div>` : '';
+        const bloqueMio = empleado ? `
+            <div style="margin:12px 0">
+                ${decl.length ? `<b style="font-size:14px">Lo que has declarado</b>${decl.map((d) => `<div class="bolsa-mov"><div class="q"><b>${esc(lineaDecl(d))}</b>
+                    <small>${d.estado === 'aprobada' && d.horas_aprobadas !== d.horas ? `Aprobadas ${esc(n(d.horas_aprobadas))}. ` : ''}${esc(d.nota_gerencia || d.nota || '')}</small></div>${chip(d.estado)}</div>`).join('')}` : ''}
+                <button class="bolsa-btn" type="button" data-abrir-declarar style="width:100%;margin-top:8px;padding:11px">Declarar horas de festivos de antes de la app</button>
+                <form class="bolsa-form" data-form="declarar" style="display:none">
+                    <b>Una línea por día. Gerencia lo revisa antes de sumarlo.</b>
+                    <div data-lineas style="grid-column:1/-1;display:grid;gap:8px"></div>
+                    <button type="button" data-mas-linea style="background:#e5e7eb;color:#1f2937">+ Otra línea</button>
+                    <button class="bolsa-btn" type="submit">Enviar a gerencia</button>
+                    <div data-resultado style="grid-column:1/-1;font-size:13px"></div>
+                </form>
+            </div>` : '';
         cont.innerHTML = `
             <div class="bolsa-resumen">
                 <div><span>Saldo hoy</span><b class="${b.saldo_h < 0 ? 'bolsa-menos' : ''}">${n(b.saldo_h)}</b></div>
@@ -46,6 +80,7 @@
                 <div><span>Quedará</span><b class="${b.saldo_tras_planificado_h < 0 ? 'bolsa-menos' : ''}">${n(b.saldo_tras_planificado_h)}</b></div>
                 <div><span>Generadas en festivos</span><b>${n(b.generado_h)}</b></div>
             </div>
+            ${bloqueRevisar}${bloqueMio}
             <p style="font-size:12px;color:#6b7280;margin-bottom:6px">Cuenta desde el ${esc(dia(b.inicio))}. Un día de compensación gasta las horas de su turno de ese día (si no tiene, ${esc(n(b.horas_dia_contrato))}).</p>
             <div>${movs.length ? movs.map((m) => `<div class="bolsa-mov ${m.planificado ? 'plan' : ''} ${m.tipo === 'aviso' ? 'aviso' : ''}">
                 <div class="q"><b>${esc(TIPO[m.tipo] || m.tipo)}</b>${m.planificado ? ' · planificado' : ''}<small>${esc(dia(m.fecha))} · ${esc(m.detalle || '')}</small></div>
@@ -69,6 +104,17 @@
                 <button class="bolsa-btn" type="submit">Guardar</button>
             </form>` : ''}`;
 
+        if (empleado) prepararDeclarar(cont, b, alCambiar, aviso);
+        cont.querySelectorAll('[data-revisar]').forEach((bt) => bt.addEventListener('click', async () => {
+            const aprobar = bt.dataset.aprobar === '1';
+            const nota = aprobar ? '' : prompt('¿Por qué? (lo verá la persona, opcional)');
+            if (nota === null) return;
+            const horas = Number(cont.querySelector(`[data-horas="${bt.dataset.revisar}"]`)?.value);
+            bt.disabled = true;
+            const r = await api('POST', '/api/horarios?modulo=festivos&accion=revisar', { id: Number(bt.dataset.revisar), aprobar, horas, nota });
+            aviso(r.ok ? (aprobar ? 'Aprobada: ya está en su bolsa.' : 'Rechazada.') : (r.datos.error || 'No se ha podido.'));
+            if (r.ok) alCambiar(); else bt.disabled = false;
+        }));
         if (!gerencia) return;
         cont.querySelector('[data-form="mov"]').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -92,3 +138,58 @@
         }));
     };
 })();
+
+function prepararDeclarar(cont, b, alCambiar, aviso) {
+    const form = cont.querySelector('[data-form="declarar"]');
+    const lineas = form.querySelector('[data-lineas]');
+    const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const dia = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const opciones = (b.festivos_declarables || []).map((f) => `<option value="${f.fecha}">${esc(dia(f.fecha))} · ${esc(f.nombre)}</option>`).join('');
+    const nueva = () => {
+        const fila = document.createElement('div');
+        fila.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;background:white;border-radius:8px;padding:8px';
+        fila.innerHTML = `
+            <label>Qué<select data-c="tipo"><option value="trabajado">Trabajé un festivo</option><option value="devuelto">Me devolvieron un día</option></select></label>
+            <label data-c="festivoL">Festivo<select data-c="festivo">${opciones || '<option value="">No te queda ninguno por declarar</option>'}</select></label>
+            <label data-c="fechaL" style="display:none">Día<input type="date" data-c="fecha"></label>
+            <label>Horas<input type="number" data-c="horas" min="0.5" max="16" step="0.25" placeholder="8"></label>
+            <label>Nota (opcional)<input data-c="nota" maxlength="200" placeholder="Turno de noche"></label>`;
+        const tipo = fila.querySelector('[data-c="tipo"]');
+        tipo.addEventListener('change', () => {
+            const dev = tipo.value === 'devuelto';
+            fila.querySelector('[data-c="festivoL"]').style.display = dev ? 'none' : '';
+            fila.querySelector('[data-c="fechaL"]').style.display = dev ? '' : 'none';
+        });
+        lineas.appendChild(fila);
+    };
+    cont.querySelector('[data-abrir-declarar]').addEventListener('click', (e) => {
+        e.target.style.display = 'none';
+        form.style.display = '';
+        if (!lineas.children.length) nueva();
+    });
+    form.querySelector('[data-mas-linea]').addEventListener('click', nueva);
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const datos = [...lineas.children].map((f) => {
+            const v = (c) => f.querySelector(`[data-c="${c}"]`).value;
+            const tipo = v('tipo');
+            return { tipo, fecha: tipo === 'devuelto' ? v('fecha') : v('festivo'), horas: Number(v('horas')), nota: v('nota') };
+        }).filter((l) => l.fecha || l.horas);
+        if (!datos.length) return aviso('Rellena al menos una línea.');
+        const enviar = form.querySelector('button[type="submit"]');
+        enviar.disabled = true;
+        let r;
+        try {
+            const res = await fetch('/api/horarios?modulo=festivos&accion=declarar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lineas: datos }) });
+            r = { ok: res.ok, datos: await res.json().catch(() => ({})) };
+        } catch { r = { ok: false, datos: { error: 'Sin conexión.' } }; }
+        enviar.disabled = false;
+        if (!r.ok) return aviso(r.datos.error || 'No se ha podido enviar.');
+        const { aceptadas, errores = [] } = r.datos;
+        if (!errores.length) { aviso(`Enviado: ${aceptadas} ${aceptadas === 1 ? 'línea' : 'líneas'}. Gerencia lo revisará.`); alCambiar(); return; }
+        form.querySelector('[data-resultado]').innerHTML = `<b>${aceptadas ? `Enviadas ${aceptadas}. ` : ''}Estas no se han podido enviar:</b>`
+            + errores.map((x) => `<div style="color:#991b1b">${esc(x.fecha ? dia(x.fecha) : 'Línea')}: ${esc(x.motivo)}</div>`).join('')
+            + (aceptadas ? '<div>Corrige las que fallan y vuelve a enviarlas.</div>' : '');
+        if (aceptadas) setTimeout(alCambiar, 4000);
+    });
+}
