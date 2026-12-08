@@ -142,3 +142,22 @@ test('al validar la semana: aviso a cada uno y la semana queda publicada', async
   const s = await db.execute("SELECT estado FROM horario_semanas WHERE lunes = '2027-01-11'");
   assert.equal(s.rows[0].estado, 'publicada');
 });
+
+test('aviso de prueba: le llega solo a quien lo pide', async () => {
+  enviados.length = 0;
+  const res = await llamar(peticion({ method: 'POST', query: { modulo: 'push', accion: 'prueba' }, headers: sesion('Paola', 'h1') }));
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.enviados, 1);
+  assert.deepEqual(enviados[0].a, ['Paola']);
+  assert.equal(enviados[0].titulo, 'Aviso de prueba');
+  const subs = await db.execute("SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = 'Paola'");
+  assert.equal(Number(subs.rows[0].n), 0, 'la prueba no guarda ninguna suscripción');
+});
+
+test('aviso de prueba sin avisos activados en ningún móvil: lo dice claro', async () => {
+  const res = respuesta();
+  await atenderModulo(db, peticion({ method: 'POST', query: { modulo: 'push', accion: 'prueba' }, headers: sesion('Paola', 'h1') }), res,
+    { ...deps, enviarPush: async () => ({ enviados: 0, borrados: 0 }) });
+  assert.equal(res.statusCode, 404);
+  assert.match(res.body.error, /no tienes los avisos activados/i);
+});

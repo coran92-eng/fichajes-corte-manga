@@ -26,6 +26,8 @@
         button { font: inherit; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; }
         .btn-volver { background: #6b7280; color: white; padding: 8px 12px; font-size: 13px; }
         .btn-principal { background: #2563eb; color: white; padding: 11px 16px; font-size: 14px; width: 100%; }
+        .btn-secundario { background: #e5e7eb; color: #1f2937; padding: 11px 16px; font-size: 14px; width: 100%; }
+        .btn-secundario:disabled { color: #9ca3af; cursor: default; }
         .btn-principal:disabled { background: #93c5fd; cursor: default; }
         .aviso { border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.4; }
         .aviso.info { background: #eff6ff; color: #1e40af; }
@@ -119,7 +121,10 @@
                 <li>Abre la app desde el icono nuevo, entra en «Pedir días» y toca «Activar avisos».</li>
             </ol>
         </div>
-        <div class="acciones"><button class="btn-principal" id="btnAvisos" type="button">Activar avisos</button></div>
+        <div class="acciones">
+            <button class="btn-principal" id="btnAvisos" type="button">Activar avisos</button>
+            <button class="btn-secundario hidden" id="btnProbarAviso" type="button">Enviarme un aviso de prueba</button>
+        </div>
     </div>
 </div>
 <div class="toast" id="toast"></div>

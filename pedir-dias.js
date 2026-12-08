@@ -192,6 +192,7 @@ async function prepararAvisos() {
     const boton = document.getElementById('btnAvisos');
     const texto = document.getElementById('avisosEstado');
     const soporta = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    mostrar('btnProbarAviso', false);
     mostrar('guiaIphone', esIphone() && !instalada());
     if (!estado.clavePush) { texto.textContent = 'Los avisos aún no están activados en la app.'; mostrar('btnAvisos', false); return; }
     if (!soporta) {
@@ -203,6 +204,7 @@ async function prepararAvisos() {
     const sub = await reg.pushManager.getSubscription();
     if (sub && Notification.permission === 'granted') {
         texto.textContent = 'Avisos activados en este móvil ✓';
+        mostrar('btnProbarAviso', true);
         boton.textContent = 'Desactivar avisos';
         boton.onclick = async () => {
             await api('DELETE', { modulo: 'push' }, { endpoint: sub.endpoint });
@@ -217,6 +219,14 @@ async function prepararAvisos() {
         boton.textContent = 'Activar avisos';
         boton.onclick = activarAvisos;
     }
+}
+
+async function probarAviso() {
+    const b = document.getElementById('btnProbarAviso');
+    b.disabled = true;
+    const r = await api('POST', { modulo: 'push', accion: 'prueba' });
+    toast(r.ok ? 'Enviado. Si no salta, mira las notificaciones del móvil.' : (r.datos.error || 'No se ha podido enviar.'));
+    setTimeout(() => { b.disabled = false; }, 5000);
 }
 
 async function activarAvisos() {
@@ -236,5 +246,6 @@ async function activarAvisos() {
 document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnVolver').addEventListener('click', () => { window.location.href = '/'; });
     document.getElementById('btnGuardarPrefs').addEventListener('click', guardarPreferencias);
+    document.getElementById('btnProbarAviso').addEventListener('click', probarAviso);
     cargar();
 });

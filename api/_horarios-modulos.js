@@ -422,6 +422,14 @@ export async function atenderModulo(db, req, res, deps = {}) {
     const ficha = await fichaDe(db, emp.nombre);
     if (q.modulo === 'push') {
       if (req.method === 'GET') return responder([200, { clave: (await llavesVapid(db)).publica }]);
+      if (req.method === 'POST' && q.accion === 'prueba') {
+        // Para que cada uno compruebe en el momento que le llegan (en iPhone, solo con la app instalada).
+        const r = await d.enviarPush(db, [emp.nombre], {
+          titulo: 'Aviso de prueba', cuerpo: 'Si lees esto, los avisos te llegan bien.', url: '/pedir-dias.html',
+        });
+        if (!r.enviados) return responder([404, { error: 'No tienes los avisos activados en ningún móvil. Toca «Activar avisos».' }]);
+        return responder([200, { enviados: r.enviados }]);
+      }
       if (req.method === 'POST') { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); return responder([200, { ok: true }]); }
       if (req.method === 'DELETE') { await borrarSuscripcion(db, String(req.body?.endpoint || q.endpoint || '')); return responder([200, { ok: true }]); }
     }
