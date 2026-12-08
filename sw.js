@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fichaje-v45';
+const CACHE_NAME = 'fichaje-v46';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -9,7 +9,9 @@ const urlsToCache = [
   // La pantalla del código vive encendida en el bar: se guarda junto con su
   // generador para que una caída de red no deje al equipo sin poder fichar.
   '/qr.html',
-  '/vendor/qr.mjs'
+  '/vendor/qr.mjs',
+  // El lector de QR de la app (iPhone no trae uno propio).
+  '/vendor/jsqr.js'
 ];
 
 // Instalar service worker
