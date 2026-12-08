@@ -22,6 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
+import { verReparto, cerrarReparto, reabrirReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
@@ -481,6 +482,25 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return responder([200, { ok: true }]);
     }
     return responder([405, { error: 'Method not allowed' }]);
+  }
+
+  if (q.modulo === 'propinas') {
+    // Reparto de propinas de 25 a 24 por horas de horario. Solo gerencia; cada uno ve lo suyo en «Mis horas».
+    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    if (req.method === 'POST' && q.accion === 'cerrar') return responder(await cerrarReparto(db, req.body || {}, 'gerencia', req, d, d.ahora()));
+    if (req.method === 'POST' && q.accion === 'reabrir') return responder(await reabrirReparto(db, req.body || {}, 'gerencia', req));
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    if (!q.centro) return responder([400, { error: 'Falta el local' }]);
+    let r;
+    try { r = await verReparto(db, { centro: q.centro, periodo: q.periodo, tarjeta: q.tarjeta, efectivo: q.efectivo, ahora: d.ahora() }); }
+    catch (e) { return responder([400, { error: e.message }]); }
+    if (q.formato === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="propinas-${r.periodo}-${String(q.centro).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv"`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(propinasCsv(r));
+    }
+    return responder([200, r]);
   }
 
   if (q.modulo === 'nominas') {
