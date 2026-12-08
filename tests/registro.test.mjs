@@ -112,7 +112,7 @@ const llamar = async (headers, query) => {
 };
 const PERIODO = { empleado: 'Paola', desde: '2026-12-01', hasta: '2026-12-31' };
 
-test('el registro lo descarga gerencia o la propia persona; nadie más', async () => {
+test('el registro en PDF lo descarga solo gerencia (el empleado no, por decisión de gerencia)', async () => {
   assert.equal((await llamar({}, PERIODO)).statusCode, 401);
   assert.equal((await llamar({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') }, PERIODO)).statusCode, 403);
   const adm = await llamar({ 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') }, PERIODO);
@@ -120,7 +120,7 @@ test('el registro lo descarga gerencia o la propia persona; nadie más', async (
   assert.equal(adm.headers['Content-Type'], 'application/pdf');
   assert.match(adm.headers['Content-Disposition'], /Registro de jornada Paola 2026-12-01 a 2026-12-31\.pdf/);
   const suya = await llamar({ 'x-sesion-empleado': emitirSesionEmpleado('Paola', 'h1') }, PERIODO);
-  assert.equal(suya.statusCode, 200, 'cada uno puede bajarse el suyo');
+  assert.equal(suya.statusCode, 403, 'el empleado no se descarga el suyo: si lo pide, se lo da gerencia');
   const ajena = await llamar({ 'x-sesion-empleado': emitirSesionEmpleado('Albert', 'h2') }, PERIODO);
   assert.equal(ajena.statusCode, 403);
   const largo = await llamar({ 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') }, { ...PERIODO, desde: '2025-01-01' });

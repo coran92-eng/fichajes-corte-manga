@@ -577,14 +577,13 @@ export async function atenderModulo(db, req, res, deps = {}) {
   }
 
   if (q.modulo === 'registro') {
-    // Registro de jornada en PDF: gerencia, de cualquiera; cada persona, el suyo.
+    // Registro de jornada en PDF: solo gerencia. Decisión de gerencia: el empleado no se lo descarga
+    // él mismo; si lo pide, se lo da gerencia (el registro tiene que estar a su disposición, art. 34.9 ET).
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     const quien = await quienPide(db, req);
     if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
     const empleado = String(q.empleado || '').trim();
-    const esGerencia = quien.rol === 'responsable' && quien.nivel === 'ADMIN';
-    const esSuyo = quien.rol === 'empleado' && quien.nombre.trim().toLowerCase() === empleado.toLowerCase();
-    if (!esGerencia && !esSuyo) return responder([403, { error: 'Solo gerencia o la propia persona.' }]);
+    if (!(quien.rol === 'responsable' && quien.nivel === 'ADMIN')) return responder([403, { error: 'El registro en PDF lo descarga gerencia. Pídeselo si lo necesitas.' }]);
     const fecha = /^\d{4}-\d{2}-\d{2}$/;
     if (!empleado || !fecha.test(q.desde || '') || !fecha.test(q.hasta || '') || q.desde > q.hasta) {
       return responder([400, { error: 'Faltan la persona o las fechas (AAAA-MM-DD).' }]);
