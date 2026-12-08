@@ -64,6 +64,26 @@ test('dos piden a la vez la última plaza: solo uno se la queda', async () => {
   assert.equal(Number(n.rows[0].n), 1);
 });
 
+test('quien toca «Librar» en dos días muy seguidos se queda con un solo libre esa semana', async () => {
+  // Pasó de verdad: dos toques antes de que la pantalla bloqueara el resto y entraron los dos.
+  const pedir = (fecha) => llamar(peticion({ method: 'POST', query: { modulo: 'mis-dias' }, headers: sesion('Jecko', 'h3'),
+    body: { fecha, tipo: 'libre' } }));
+  const [a, b] = await Promise.all([pedir('2027-01-12'), pedir('2027-01-15')]);
+  assert.deepEqual([a.statusCode, b.statusCode].sort(), [201, 409]);
+  assert.match((a.statusCode === 409 ? a : b).body.error, /Ya tienes un día libre/);
+  const n = await db.execute("SELECT COUNT(*) AS n FROM horario_peticiones WHERE empleado = 'Jecko' AND tipo = 'libre'");
+  assert.equal(Number(n.rows[0].n), 1);
+  await db.execute("DELETE FROM horario_peticiones WHERE empleado = 'Jecko'");
+});
+
+test('un libre en sábado sigue entrando (la regla de un fin de semana al mes va en la misma consulta)', async () => {
+  const sinLibre = (await db.execute("SELECT nombre FROM empleados WHERE nombre IN ('Paola', 'Albert') AND nombre NOT IN (SELECT empleado FROM horario_peticiones WHERE tipo = 'libre')")).rows[0].nombre;
+  const res = await llamar(peticion({ method: 'POST', query: { modulo: 'mis-dias' }, headers: sesion(sinLibre, sinLibre === 'Paola' ? 'h1' : 'h2'),
+    body: { fecha: '2027-01-16', tipo: 'libre' } }));
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  await db.execute({ sql: 'DELETE FROM horario_peticiones WHERE id = ?', args: [res.body.id] });
+});
+
 test('mañana o tarde no gasta plaza; se puede quitar una petición propia', async () => {
   const res = await llamar(peticion({ method: 'POST', query: { modulo: 'mis-dias' }, headers: sesion('Jecko', 'h3'),
     body: { fecha: '2027-01-14', tipo: 'tarde' } }));

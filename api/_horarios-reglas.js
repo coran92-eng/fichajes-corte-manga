@@ -23,7 +23,7 @@ export function sumarDiasIso(fecha, dias) {
   return d.toISOString().slice(0, 10);
 }
 
-function esFinDeSemana(fecha) {
+export function esFinDeSemana(fecha) {
   const dia = new Date(`${fecha}T12:00:00Z`).getUTCDay();
   return dia === 0 || dia === 6;
 }
