@@ -175,3 +175,21 @@ test('una semana publicada sigue a la vista aunque se retoque un turno: ese día
   assert.equal(ger.body.pendientes, 1, 'gerencia ve que hay un cambio por validar');
   assert.equal(ger.body.dias[0].filas.find((f) => f.empleado === 'Albert').tipo, 'turno');
 });
+
+test('el cuadrante en PDF lo genera el servidor (en el móvil, imprimir desde la app no siempre funciona)', async () => {
+  const r = await llamar(ADMIN, { centro: CM, lunes: LUNES, formato: 'pdf' });
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.headers['Content-Type'], 'application/pdf');
+  assert.match(r.headers['Content-Disposition'], /Cuadrante Corte de Manga 2026-12-07\.pdf/);
+  assert.ok(Buffer.isBuffer(r.body) && r.body.subarray(0, 5).toString() === '%PDF-', 'es un PDF');
+  const { PDFDocument } = await import('pdf-lib');
+  const doc = await PDFDocument.load(r.body);
+  assert.equal(doc.getPageCount(), 1, 'la semana en una hoja');
+  const [w, h] = [doc.getPage(0).getWidth(), doc.getPage(0).getHeight()];
+  assert.ok(w > h, 'apaisado');
+  // El equipo, con las mismas reglas que en pantalla: de otro local no.
+  assert.equal((await llamar(MARE, { centro: CM, lunes: LUNES, formato: 'pdf' })).statusCode, 403);
+  // Un nombre con letras que la fuente del PDF no tiene no lo rompe.
+  await H('Łukasz 🎉', '2026-12-13', '10:00', '18:00', { estado: 'validado' });
+  assert.equal((await llamar(ADMIN, { centro: CM, lunes: LUNES, formato: 'pdf' })).statusCode, 200);
+});

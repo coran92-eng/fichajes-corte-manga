@@ -23,6 +23,7 @@ import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
 import { cuadranteSemana, lunesValido } from './_cuadrante.js';
+import { pdfCuadrante } from './_cuadrante-pdf.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
@@ -578,9 +579,19 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!lunesValido(q.lunes)) return responder([400, { error: 'Hace falta el lunes de la semana (AAAA-MM-DD).' }]);
     const quien = await quienPide(db, req);
     if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    // ?formato=pdf: la misma semana en PDF, generado aquí (en el móvil, imprimir desde la app no siempre va).
+    const enviar = async (c, gerencia) => {
+      if (q.formato !== 'pdf') return responder([200, c]);
+      const pdf = await pdfCuadrante(c, { gerencia });
+      const nombre = `Cuadrante ${c.centro} ${c.lunes}.pdf`.replace(/[^\p{L}\p{N} ._-]/gu, '');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${nombre}"; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(Buffer.from(pdf));
+    };
     if (quien.rol === 'responsable') {
       // Las peticiones y si se han cumplido: solo gerencia.
-      return responder([200, await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes, conPeticiones: quien.nivel === 'ADMIN' })]);
+      return enviar(await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes, conPeticiones: quien.nivel === 'ADMIN' }), true);
     }
     if (quien.rol !== 'empleado') return responder([403, { error: 'No tienes acceso a esto.' }]);
     if (String(quien.centro || '').trim().toLowerCase() !== String(q.centro).trim().toLowerCase()) {
@@ -588,7 +599,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     }
     const c = await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes, soloValidado: true });
     if (!c.publicado) return responder([404, { error: 'El horario de esa semana aún no está publicado.' }]);
-    return responder([200, c]);
+    return enviar(c, false);
   }
 
   if (q.modulo === 'propinas') {
