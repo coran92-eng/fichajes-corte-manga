@@ -2,6 +2,7 @@ import { getDbClient } from "./_db.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { centroDeEmpleado, telegramChatDeEmpleado, esEncargadoOSuperior } from "./_tareas-lib.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
+import { quienPide, sinAcceso } from "./_acceso.js";
 
 const TIPOS_SOLICITUD = ['modificar', 'crear', 'eliminar'];
 const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
@@ -125,7 +126,12 @@ export default async function handler(req, res) {
     } catch {}
 
     if (req.method === "GET") {
-      const { estado, empleado, centro } = req.query;
+      const { estado, centro } = req.query;
+      // Las correcciones llevan motivos personales: sin sesión no se ven, y
+      // cada empleado solo ve las suyas.
+      const quien = await quienPide(db, req);
+      if (!quien || quien.rol === 'local') return sinAcceso(res, quien);
+      const empleado = quien.rol === 'empleado' ? quien.nombre : req.query.empleado;
 
       let conditions = [];
       let args = [];
