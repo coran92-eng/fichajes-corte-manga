@@ -11,6 +11,7 @@ const hoy = new Date();
 let anio = hoy.getFullYear();
 let mes = hoy.getMonth();
 let datos = null;
+let bolsas = new Map();
 let editando = null;
 
 function toast(t) {
@@ -40,27 +41,32 @@ async function cargar() {
     $('anioTexto').textContent = anio;
     const centro = $('selCentro').value;
     if (!centro) { $('tabla').innerHTML = '<div class="vacio">No hay centros configurados.</div>'; return; }
-    const r = await api('GET', `/api/horarios?modulo=vacaciones&anio=${anio}&centro=${encodeURIComponent(centro)}`);
+    const [r, rb] = await Promise.all([
+        api('GET', `/api/horarios?modulo=vacaciones&anio=${anio}&centro=${encodeURIComponent(centro)}`),
+        api('GET', `/api/horarios?modulo=festivos&centro=${encodeURIComponent(centro)}`),
+    ]);
     if (!r.ok) { $('tabla').innerHTML = `<div class="vacio">${esc(r.datos.error || 'No se pudo cargar.')}</div>`; return; }
     datos = r.datos;
+    bolsas = new Map((rb.datos.personas || []).map((b) => [b.nombre, b]));
     pintar();
 }
 
 function pintar() {
-    $('sub').textContent = `${datos.festivos.length} festivos apuntados en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario para contar los trabajados)');
+    $('sub').textContent = `${datos.festivos.length} festivos de este local en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario)');
     $('coincideCard').classList.toggle('hidden', !datos.coincidencias.length);
     $('coincideTexto').innerHTML = datos.coincidencias.map((c) => `${esc(c.personas.join(' y '))}: ${c.desde === c.hasta ? `el ${corta(c.desde)}` : `del ${corta(c.desde)} al ${corta(c.hasta)}`}`).join('<br>');
 
     $('tabla').innerHTML = datos.personas.length ? `<table>
-        <thead><tr><th>Persona</th><th>Vacaciones quedan</th><th>Festivos pendientes</th><th>Tocan</th><th>Cogidas</th><th>Planificadas</th><th>Semanas · sueltos</th>
-            <th>Fest. trabajados</th><th>Previstos</th><th>Compensados</th><th>Pagados</th>${esGerencia ? '<th></th>' : ''}</tr></thead>
+        <thead><tr><th>Persona</th><th>Vacaciones quedan</th><th>Bolsa de festivos</th><th>Quedará</th><th>Tocan</th><th>Cogidas</th><th>Planificadas</th><th>Semanas · sueltos</th>
+            ${esGerencia ? '<th></th>' : ''}</tr></thead>
         <tbody>${datos.personas.map((p) => `<tr>
             <td><b>${esc(p.nombre)}</b></td>
             <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b></td>
-            <td><b class="${p.festivos.pendientes > 0 ? 'menos' : ''}">${n(p.festivos.pendientes)}</b>${p.festivos.previos ? ` <span class="sub">(${n(p.festivos.previos)} de antes)</span>` : ''}</td>
+            ${(() => { const b = bolsas.get(p.nombre); return b
+                ? `<td><b>${n(b.saldo_h)} h</b> <button class="mini" type="button" data-bolsa="${esc(p.nombre)}">Ver</button>${b.avisos ? ' <span class="etiqueta e-ambar">revisar</span>' : ''}</td><td class="${b.saldo_tras_planificado_h < 0 ? 'menos' : ''}">${n(b.saldo_tras_planificado_h)} h</td>`
+                : '<td>—</td><td>—</td>'; })()}
             <td>${n(p.vacaciones.tocan)}</td><td>${p.vacaciones.cogidas}</td><td>${p.vacaciones.planificadas}</td>
             <td>${p.vacaciones.semanas_completas} · ${p.vacaciones.sueltos}</td>
-            <td>${p.festivos.trabajados}</td><td>${p.festivos.previstos}</td><td>${p.festivos.compensados}</td><td>${n(p.festivos.pagados)}</td>
             ${esGerencia ? `<td><button class="mini" type="button" data-editar="${esc(p.nombre)}">Editar</button></td>` : ''}
         </tr>`).join('')}</tbody></table>` : '<div class="vacio">No hay nadie en este local.</div>';
 
@@ -98,7 +104,7 @@ function pintarCalendario() {
 }
 
 async function apuntar() {
-    const cuerpo = { empleado: $('aEmpleado').value, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value };
+    const cuerpo = { empleado: $('aEmpleado').value, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value, horas_dia: $('aHoras').value };
     if (!cuerpo.empleado || !cuerpo.desde) return toast('Elige la persona y el día de inicio.');
     $('btnApuntar').disabled = true;
     const r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
@@ -114,15 +120,13 @@ function abrirSaldo(nombre) {
     editando = nombre;
     $('hojaTitulo').textContent = `${nombre} · ${anio}`;
     $('sVac').value = p.vacaciones.tocan;
-    $('sPrev').value = p.festivos.previos;
-    $('sPag').value = p.festivos.pagados;
     $('velo').classList.remove('hidden');
 }
 
 async function guardarSaldo(e) {
     e.preventDefault();
     const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', {
-        empleado: editando, anio, vacaciones_dias: $('sVac').value, festivos_previos: $('sPrev').value, festivos_pagados: $('sPag').value,
+        empleado: editando, anio, vacaciones_dias: $('sVac').value,
     });
     if (!r.ok) return toast(r.datos.error || 'No se ha podido guardar.');
     $('velo').classList.add('hidden');
@@ -136,7 +140,21 @@ $('mesAntes').addEventListener('click', () => { mes = (mes + 11) % 12; if (datos
 $('mesDespues').addEventListener('click', () => { mes = (mes + 1) % 12; if (datos) pintarCalendario(); });
 $('selCentro').addEventListener('change', () => { localStorage.setItem('vacacionesCentro', $('selCentro').value); cargar(); });
 $('btnApuntar').addEventListener('click', apuntar);
-$('tabla').addEventListener('click', (e) => { const b = e.target.closest('[data-editar]'); if (b) abrirSaldo(b.dataset.editar); });
+$('tabla').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-editar]'); if (b) abrirSaldo(b.dataset.editar);
+    const v = e.target.closest('[data-bolsa]'); if (v) abrirBolsa(v.dataset.bolsa);
+});
+$('aTipo').addEventListener('change', () => $('aHorasL').classList.toggle('hidden', $('aTipo').value !== 'compensacion'));
+$('btnCerrarBolsa').addEventListener('click', () => { $('veloBolsa').classList.add('hidden'); cargar(); });
+
+async function abrirBolsa(nombre) {
+    $('bolsaTitulo').textContent = `Bolsa de festivos · ${nombre}`;
+    $('bolsa').innerHTML = '<div class="vacio">Cargando…</div>';
+    $('veloBolsa').classList.remove('hidden');
+    const r = await api('GET', `/api/horarios?modulo=festivos&nombre=${encodeURIComponent(nombre)}`);
+    if (!r.ok) { $('bolsa').innerHTML = `<div class="vacio">${esc(r.datos.error || 'No se pudo cargar.')}</div>`; return; }
+    pintarBolsa($('bolsa'), r.datos, { gerencia: esGerencia, alCambiar: () => abrirBolsa(nombre), aviso: toast });
+}
 $('lista').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-quitar]');
     if (!b || !confirm('¿Quitar esta ausencia?')) return;

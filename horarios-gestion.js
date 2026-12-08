@@ -195,10 +195,12 @@ async function guardarFicha(i, boton) {
 async function cargarCalendario() {
     const r = await api('GET', { que: 'calendario' });
     const hoy = new Date().toISOString().slice(0, 10);
-    const festivos = (r.datos.festivos || []).filter((f) => f.fecha >= hoy);
-    document.getElementById('tablaFestivos').innerHTML = '<tr><th>Fecha</th><th>Festivo</th><th>Cómo va</th><th></th></tr>' +
+    // Solo los festivos de este local (los de Madrid y Barcelona no son los mismos).
+    const deAqui = (f) => !f.centros || f.centros.split(',').map((c) => c.trim().toLowerCase()).includes(CENTRO.toLowerCase());
+    const festivos = (r.datos.festivos || []).filter((f) => f.fecha >= hoy && deAqui(f));
+    document.getElementById('tablaFestivos').innerHTML = '<tr><th>Fecha</th><th>Festivo</th><th>De</th><th>Cómo va</th><th></th></tr>' +
         festivos.map((f) => `<tr><td>${new Date(`${f.fecha}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}</td>
-        <td>${esc(f.nombre)}</td><td><select data-modo="${f.fecha}" data-nombre="${esc(f.nombre)}"><option value="fuerte" ${f.modo !== 'normal' ? 'selected' : ''}>Fuerte</option><option value="normal" ${f.modo === 'normal' ? 'selected' : ''}>Normal</option></select></td>
+        <td>${esc(f.nombre)}</td><td>${f.centros ? esc(f.centros.split(',').join(', ')) : 'Todos'}</td><td><select data-modo="${f.fecha}" data-nombre="${esc(f.nombre)}"><option value="fuerte" ${f.modo !== 'normal' ? 'selected' : ''}>Fuerte</option><option value="normal" ${f.modo === 'normal' ? 'selected' : ''}>Normal</option></select></td>
         <td><button class="rojo" type="button" data-borrar-festivo="${f.fecha}">Quitar</button></td></tr>`).join('');
     document.querySelectorAll('[data-modo]').forEach((s) => s.addEventListener('change', async () => {
         const r2 = await api('PUT', { que: 'festivo' }, { fecha: s.dataset.modo, nombre: s.dataset.nombre, modo: s.value }, { salirSiNoAutorizado: false });
@@ -255,7 +257,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     enviarFormulario('btnFestivo', 'festivo', () => {
         const fecha = document.getElementById('fFecha').value;
         if (!fecha) { toast('Pon la fecha'); return null; }
-        return { fecha, nombre: document.getElementById('fNombre').value, modo: document.getElementById('fModo').value };
+        return { fecha, nombre: document.getElementById('fNombre').value, modo: document.getElementById('fModo').value,
+            centros: document.getElementById('fCentros').value === 'este' ? CENTRO : '' };
     }, cargarCalendario);
     enviarFormulario('btnEspecial', 'especial', () => {
         const fecha = document.getElementById('eFecha').value;

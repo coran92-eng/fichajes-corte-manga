@@ -22,6 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
+import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa } from './_festivos.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
@@ -258,7 +259,7 @@ async function verGestion(db, q) {
   return [400, { error: 'Falta qué consultar' }];
 }
 
-async function cambiarGestion(db, req, esAdmin) {
+async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   const q = req.query || {};
   const b = req.body || {};
   const soloAdmin = ['ficha', 'ausencia'].includes(q.que);
@@ -289,10 +290,14 @@ async function cambiarGestion(db, req, esAdmin) {
   if (q.que === 'festivo') {
     if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_festivos WHERE fecha = ?', args: [q.fecha || ''] }); return [200, { ok: true }]; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '')) return [400, { error: 'Fecha no válida' }];
+    await prepararBolsa(db);
+    // «centros»: vacío = de todos los locales; si no, solo de esos. Si no se manda, se deja como estaba.
+    const centros = typeof b.centros === 'string' ? b.centros.split(',').map((c) => c.trim()).filter(Boolean).join(',') : null;
     await db.execute({
-      sql: `INSERT INTO horario_festivos (fecha, nombre, modo) VALUES (?, ?, ?)
-            ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre, modo = excluded.modo`,
-      args: [b.fecha, b.nombre || '', b.modo === 'normal' ? 'normal' : 'fuerte'],
+      sql: `INSERT INTO horario_festivos (fecha, nombre, modo, centros) VALUES (?, ?, ?, ?)
+            ON CONFLICT(fecha) DO UPDATE SET nombre = excluded.nombre, modo = excluded.modo,
+              centros = CASE WHEN ? IS NULL THEN horario_festivos.centros ELSE excluded.centros END`,
+      args: [b.fecha, b.nombre || '', b.modo === 'normal' ? 'normal' : 'fuerte', centros ?? '', centros],
     });
     return [200, { ok: true }];
   }
@@ -312,10 +317,16 @@ async function cambiarGestion(db, req, esAdmin) {
     if (!b.empleado || !/^\d{4}-\d{2}-\d{2}$/.test(b.desde || '')) return [400, { error: 'Falta la persona o la fecha de inicio.' }];
     if (b.hasta && (!/^\d{4}-\d{2}-\d{2}$/.test(b.hasta) || b.hasta < b.desde)) return [400, { error: '«Hasta» no puede ser antes que «Desde».' }];
     const tipo = ['vacaciones', 'baja', 'compensacion'].includes(b.tipo) ? b.tipo : 'vacaciones';
-    await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES (?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo] });
+    // Compensación de festivo: horas que gasta cada día (vacío = las de su turno ese día, o su contrato ÷ 5).
+    const horasDia = tipo === 'compensacion' && b.horas_dia !== '' && b.horas_dia != null && Number(b.horas_dia) > 0 ? Number(b.horas_dia) : null;
+    await prepararBolsa(db);
+    await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo, horas_dia) VALUES (?, ?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo, horasDia] });
     // La norma es que no libren dos a la vez: se apunta igual, pero se dice con quién coincide.
     let avisos = [];
     try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
+    if (tipo === 'compensacion') {
+      try { avisos.push(...await avisoSaldoCompensacion(db, { empleado: b.empleado }, d.ahora())); } catch { /* sin datos */ }
+    }
     return [200, { ok: true, avisos }];
   }
   if (q.que === 'hueco' && req.method === 'PUT') {
@@ -490,6 +501,28 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder([200, informe]);
   }
 
+  if (q.modulo === 'festivos') {
+    // Bolsa de horas de festivos: la ven encargado, gerencia y cada uno la suya; la toca gerencia.
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    const gerencia = quien.rol === 'responsable' && quien.nivel === 'ADMIN';
+    if (req.method !== 'GET') {
+      if (!gerencia) return responder([403, { error: 'Solo gerencia cambia la bolsa de festivos.' }]);
+      if (req.method === 'PUT' && q.accion === 'inicio') return responder(await guardarInicio(db, req.body || {}, req, d.ahora()));
+      if (req.method === 'POST' && q.accion === 'movimiento') return responder(await apuntarMovimiento(db, req.body || {}, quien.nivel, req, d.ahora()));
+      if (req.method === 'DELETE' && q.accion === 'movimiento') return responder(await borrarMovimiento(db, q.id, req));
+      return responder([400, { error: 'Acción desconocida' }]);
+    }
+    if (q.nombre) {
+      const suya = quien.rol === 'empleado' && quien.nombre.trim().toLowerCase() === String(q.nombre).trim().toLowerCase();
+      if (!suya && quien.rol !== 'responsable') return responder([403, { error: 'Cada uno ve la suya.' }]);
+      return responder([200, await bolsaDe(db, { nombre: String(q.nombre), ahora: d.ahora() })]);
+    }
+    if (quien.rol !== 'responsable') return responder([403, { error: 'No autorizado' }]);
+    if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
+    return responder([200, await bolsasDelCentro(db, q.centro, d.ahora())]);
+  }
+
   if (q.modulo === 'persona' || q.modulo === 'equipo') {
     // La ficha de cada persona y la lista del local: datos de contrato y horas, solo gerencia.
     if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
@@ -608,6 +641,14 @@ export async function atenderModulo(db, req, res, deps = {}) {
     });
     const reloj = await revisarReloj(db, ahora, d);
     try { await repararHorasCorregidas(db); } catch (e) { console.error('Reparar horas corregidas:', e); }
+    // Festivos oficiales de cada ciudad (una vez por versión de la lista).
+    try {
+      const v = await db.execute("SELECT valor FROM horario_config WHERE clave = 'festivos_oficiales'");
+      if (v.rows[0]?.valor !== '2026-12-08') {
+        await cargarFestivosOficiales(db);
+        await db.execute("INSERT INTO horario_config (clave, valor) VALUES ('festivos_oficiales', '2026-12-08') ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor");
+      }
+    } catch (e) { console.error('Festivos oficiales:', e); }
     let nominas = { avisado: false };
     try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
     return responder([200, { ok: true, ...reloj, nominas: nominas.avisado }]);
@@ -622,7 +663,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return responder(await lanzarMotor(db, q, d));
     }
     if (req.method === 'GET') return responder(await verGestion(db, q));
-    return responder(await cambiarGestion(db, req, esAdmin));
+    return responder(await cambiarGestion(db, req, esAdmin, d));
   }
 
   if (['mis-dias', 'preferencias', 'push'].includes(q.modulo)) {

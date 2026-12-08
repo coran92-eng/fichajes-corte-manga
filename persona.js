@@ -23,10 +23,15 @@ async function api(metodo, url, cuerpo) {
 }
 
 async function cargar() {
-    const r = await api('GET', `/api/horarios?modulo=persona&nombre=${encodeURIComponent(nombre)}`);
+    const [r, rb] = await Promise.all([
+        api('GET', `/api/horarios?modulo=persona&nombre=${encodeURIComponent(nombre)}`),
+        api('GET', `/api/horarios?modulo=festivos&nombre=${encodeURIComponent(nombre)}`),
+    ]);
     if (!r.ok) { $('nombre').textContent = r.datos.error || 'No se pudo cargar.'; return; }
     p = r.datos;
     pintar();
+    if (rb.ok) pintarBolsa($('bolsa'), rb.datos, { gerencia: true, alCambiar: cargar, aviso: toast });
+    else $('bolsa').innerHTML = `<div class="vacio">${esc(rb.datos.error || 'No se pudo cargar.')}</div>`;
 }
 
 function pintar() {
@@ -57,11 +62,10 @@ function pintar() {
     $('fProd').checked = !!f.produccion; $('fAbre').checked = f.puede_abrir !== false; $('fCierra').checked = f.puede_cerrar !== false;
     $('btnFicha').textContent = p.ficha ? 'Guardar contrato' : 'Crear ficha';
 
-    const v = p.saldo?.vacaciones; const fe = p.saldo?.festivos;
+    const v = p.saldo?.vacaciones;
     $('saldo').innerHTML = v ? [
         ['Vacaciones quedan', `${num(v.quedan)} de ${num(v.tocan)}`], ['Cogidas · planificadas', `${v.cogidas} · ${v.planificadas}`],
-        ['Semanas · sueltos', `${v.semanas_completas} · ${v.sueltos}`], ['Festivos pendientes', `${num(fe.pendientes)}`],
-        ['Festivos trabajados · previstos', `${fe.trabajados} · ${fe.previstos}`], ['Compensados · pagados', `${fe.compensados} · ${num(fe.pagados)}`],
+        ['Semanas · sueltos', `${v.semanas_completas} · ${v.sueltos}`],
     ].map(([t, x]) => `<div class="dato"><span>${t}</span><b>${x}</b></div>`).join('') : '<div class="vacio">Sin datos.</div>';
 
     $('ausencias').innerHTML = p.ausencias.length ? p.ausencias.map((a) => `<div><span>${TIPO[a.tipo] || esc(a.tipo)} · ${dia(a.desde)}${a.hasta ? (a.hasta !== a.desde ? ` – ${dia(a.hasta)}` : '') : ' – sin fecha'}</span>
@@ -109,7 +113,7 @@ async function bajarRegistro() {
 }
 
 async function apuntar() {
-    const cuerpo = { empleado: p.nombre, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value };
+    const cuerpo = { empleado: p.nombre, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value, horas_dia: $('aHoras').value };
     if (!cuerpo.desde) return toast('Pon el día de inicio.');
     const r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
     if (!r.ok) return toast(r.datos.error || 'No se ha podido apuntar.');
@@ -122,11 +126,7 @@ async function editarSaldo() {
     const anio = new Date().getFullYear();
     const vac = prompt(`Días de vacaciones de ${p.nombre} en ${anio}:`, p.saldo?.vacaciones.tocan ?? 30);
     if (vac === null) return;
-    const prev = prompt('Festivos pendientes de años anteriores:', p.saldo?.festivos.previos ?? 0);
-    if (prev === null) return;
-    const pag = prompt(`Festivos pagados en dinero en ${anio}:`, p.saldo?.festivos.pagados ?? 0);
-    if (pag === null) return;
-    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: p.nombre, anio, vacaciones_dias: vac, festivos_previos: prev, festivos_pagados: pag });
+    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: p.nombre, anio, vacaciones_dias: vac });
     toast(r.ok ? 'Guardado.' : (r.datos.error || 'No se ha podido guardar.'));
     if (r.ok) cargar();
 }
