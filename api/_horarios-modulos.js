@@ -22,7 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
-import { verReparto, cerrarReparto, reabrirReparto, propinasCsv } from './_propinas.js';
+import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
@@ -485,8 +485,17 @@ export async function atenderModulo(db, req, res, deps = {}) {
   }
 
   if (q.modulo === 'propinas') {
-    // Reparto de propinas de 25 a 24 por horas de horario. Solo gerencia; cada uno ve lo suyo en «Mis horas».
-    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    // Reparto de propinas de 25 a 24 por horas de horario. El encargado mete los importes y lo
+    // envía; gerencia lo valida (cierra) o lo reabre. Cada uno ve lo suyo en «Mis horas».
+    const nivel = nivelDesdeReq(req);
+    if (nivel !== 'ADMIN' && !esEncargadoOSuperior(req)) return responder([403, { error: 'Solo gerencia o el encargado.' }]);
+    const gerencia = nivel === 'ADMIN';
+    if (req.method === 'POST' && q.accion === 'proponer') {
+      return responder(await proponerReparto(db, req.body || {}, gerencia ? 'gerencia' : 'encargado', req, d, d.ahora()));
+    }
+    if (req.method === 'POST' && (q.accion === 'cerrar' || q.accion === 'reabrir') && !gerencia) {
+      return responder([403, { error: 'Lo valida gerencia.' }]);
+    }
     if (req.method === 'POST' && q.accion === 'cerrar') return responder(await cerrarReparto(db, req.body || {}, 'gerencia', req, d, d.ahora()));
     if (req.method === 'POST' && q.accion === 'reabrir') return responder(await reabrirReparto(db, req.body || {}, 'gerencia', req));
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);

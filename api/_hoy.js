@@ -16,6 +16,7 @@
 import { prepararAvisos, GERENCIA } from './_avisos.js';
 import { cambiosPorAprobar } from './_cambios.js';
 import { declaracionesPorRevisar } from './_festivos.js';
+import { propinasPorValidar } from './_propinas.js';
 import { fechaMadrid } from './_reloj.js';
 
 const HORA = 3600_000;
@@ -107,11 +108,13 @@ export async function verHoy(db, ahora = Date.now()) {
   try { cambios = await cambiosPorAprobar(db); } catch { /* sin tabla todavía */ }
   let declaraciones = [];
   try { declaraciones = await declaracionesPorRevisar(db); } catch { /* sin tabla todavía */ }
+  let propinas = [];
+  try { propinas = await propinasPorValidar(db); } catch { /* sin tabla todavía */ }
 
   const pendientes = correcciones.length + semanas.length + sinCerrar.length + cajas.length
-    + incidencias.length + tareas.length + paraRevisar.length + cambios.length + horariosManuales.length + declaraciones.length;
+    + incidencias.length + tareas.length + paraRevisar.length + cambios.length + horariosManuales.length + declaraciones.length + propinas.length;
   return {
-    hoy, pendientes, correcciones, semanas, horariosManuales, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro, cambios, declaraciones,
+    hoy, pendientes, correcciones, semanas, horariosManuales, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro, cambios, declaraciones, propinas,
     equipo: { sinPin, sinFicha, avisosGerencia },
   };
 }

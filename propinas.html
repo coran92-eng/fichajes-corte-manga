@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="/icono-180.png">
     <title>Propinas · Gerencia</title>
     <script src="auth-cliente.js"></script>
-    <script>exigirSesionAdmin('login.html');</script>
+    <script>exigirSesion('login.html');</script>
     <script src="/nav-gerencia.js" defer></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -63,6 +63,7 @@
         .chip { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 12px; font-weight: 700; margin-left: 6px; vertical-align: middle; }
         .c-abierto { background: #dbeafe; color: #1e40af; }
         .c-cerrado { background: #d1fae5; color: #065f46; }
+        .c-propuesto { background: #fef3c7; color: #92400e; }
         .acciones { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; margin-top: 12px; }
         .verde { background: #059669; color: white; padding: 11px 16px; font-size: 15px; }
     </style>
@@ -89,6 +90,9 @@
         <div><b id="avisoValidarTxt"></b><br><span class="sub">Solo cuentan los horarios validados. Valídalos antes de cerrar el reparto.</span></div>
         <a class="boton azul" href="/horarios-gestion.html">Ir a horarios</a>
     </div>
+    <div class="card aviso hidden" id="avisoPropuesta" style="border-color:#2563eb">
+        <div><b id="avisoPropuestaTxt"></b><br><span class="sub" id="avisoPropuestaSub"></span></div>
+    </div>
     <div class="card aviso hidden" id="avisoAbierto">
         <div><b id="avisoAbiertoTxt"></b><br><span class="sub">Puedes ver cómo va; se cierra a partir del día 25.</span></div>
     </div>
@@ -110,7 +114,8 @@
         <p class="nota">
             Entran todos los que tienen horas en el <b>horario validado</b> del local entre el 25 y el 24, y se reparte en proporción a esas horas.
             No cuentan los días de baja, vacaciones o ausencia apuntados en la app. Se reparte al céntimo y la suma cuadra con el total.
-            Al cerrar queda fijo, a cada persona le llega un aviso y ve su parte (solo la suya) en «Mis horas».
+            El encargado mete lo de tarjeta y efectivo y lo envía; gerencia lo revisa y lo valida. Al validarlo queda fijo,
+            a cada persona le llega un aviso y ve su parte (solo la suya) en «Mis horas».
         </p>
     </div>
 </main>
