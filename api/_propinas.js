@@ -7,12 +7,15 @@
  * proporción a esas horas (como «Horas para nóminas»). No cuentan los turnos de
  * los días de baja, vacaciones o ausencia apuntados en la app.
  *
+ * El encargado mete lo de tarjeta y efectivo y lo envía («propuesto»); gerencia
+ * lo revisa, puede ajustarlo, y lo valida (cierra).
+ *
  * Al cerrarlo queda fijo (horas e importes guardados): si luego cambia el
  * horario, el reparto no se mueve salvo que gerencia lo reabra. Cada persona ve
  * su parte en «Mis horas», y solo la suya.
  */
 import { auditar } from './_tareas-lib.js';
-import { avisarPersona } from './_avisos.js';
+import { avisarPersona, avisarGerencia } from './_avisos.js';
 import { fechaMadrid } from './_reloj.js';
 
 const HASTA_ABIERTA = '9999-12-31';
@@ -32,7 +35,13 @@ export async function prepararPropinas(db) {
   await db.execute(`CREATE TABLE IF NOT EXISTS propinas_lineas (
     reparto_id INTEGER NOT NULL, empleado TEXT NOT NULL, minutos INTEGER NOT NULL, importe_cent INTEGER NOT NULL,
     PRIMARY KEY (reparto_id, empleado))`);
+  for (const c of ["propuesto_por TEXT NOT NULL DEFAULT ''", 'propuesto_en INTEGER']) {
+    try { await db.execute(`ALTER TABLE propinas_repartos ADD COLUMN ${c}`); } catch { /* ya está */ }
+  }
 }
+
+const dado = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+const eur = (c) => `${(c / 100).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
 /** '2026-12' → del 25 de noviembre al 24 de diciembre. */
 export function periodoDePropinas(periodo) {
@@ -155,12 +164,18 @@ export async function verReparto(db, { centro, periodo, tarjeta, efectivo, ahora
       cerrado_en: Number(g.cerrado_en), cerrado_por: g.cerrado_por, sin_validar: 0, personas: conPorcentaje(lineas),
     };
   }
-  const tc = tarjeta !== undefined ? aCentimos(tarjeta) : Number(g?.tarjeta_cent || 0);
-  const ec = efectivo !== undefined ? aCentimos(efectivo) : Number(g?.efectivo_cent || 0);
+  const tecleado = dado(tarjeta) || dado(efectivo);
+  const tc = tecleado ? aCentimos(tarjeta) : Number(g?.tarjeta_cent || 0);
+  const ec = tecleado ? aCentimos(efectivo) : Number(g?.efectivo_cent || 0);
   if (tc === null || ec === null) throw new Error('Importe no válido');
   const { personas, sinValidar } = await horasDePropinas(db, { centro, desde: p.desde, hasta: p.hasta });
+  const propuesto = g?.estado === 'propuesto';
   return {
-    ...base, estado: 'abierto', tarjeta: tc / 100, efectivo: ec / 100, total: (tc + ec) / 100, nota: g?.nota || '',
+    ...base, estado: propuesto ? 'propuesto' : 'abierto', tarjeta: tc / 100, efectivo: ec / 100, total: (tc + ec) / 100, nota: g?.nota || '',
+    propuesta: propuesto ? {
+      tarjeta: Number(g.tarjeta_cent) / 100, efectivo: Number(g.efectivo_cent) / 100, nota: g.nota,
+      por: g.propuesto_por, en: Number(g.propuesto_en),
+    } : null,
     sin_validar: sinValidar, personas: conPorcentaje(repartir(tc + ec, personas)),
   };
 }
@@ -175,7 +190,10 @@ export async function cerrarReparto(db, { centro, periodo, tarjeta, efectivo, no
   }
   const g = await guardado(db, centro, periodo);
   if (g?.estado === 'cerrado') return [409, { error: 'Ese reparto ya está cerrado. Reábrelo para cambiarlo.' }];
-  const tc = aCentimos(tarjeta), ec = aCentimos(efectivo);
+  const usarPropuesta = g?.estado === 'propuesto' && !dado(tarjeta) && !dado(efectivo);
+  const tc = usarPropuesta ? Number(g.tarjeta_cent) : aCentimos(tarjeta);
+  const ec = usarPropuesta ? Number(g.efectivo_cent) : aCentimos(efectivo);
+  if (usarPropuesta && !dado(nota)) nota = g.nota;
   if (tc === null || ec === null) return [400, { error: 'Importe no válido.' }];
   if (tc + ec <= 0) return [400, { error: 'Pon lo que se ha hecho de propina (tarjeta y efectivo).' }];
   const { personas } = await horasDePropinas(db, { centro, desde: p.desde, hasta: p.hasta });
@@ -200,7 +218,10 @@ export async function cerrarReparto(db, { centro, periodo, tarjeta, efectivo, no
   }
   await auditar(db, req || { headers: {} }, {
     tipo_evento: 'PROPINAS_CERRADAS', entidad: 'propinas', entidad_id: String(id), centro,
-    payload: { periodo, tarjeta_cent: tc, efectivo_cent: ec, lineas, por },
+    payload: {
+      periodo, tarjeta_cent: tc, efectivo_cent: ec, lineas, por,
+      propuesta: g?.estado === 'propuesto' ? { por: g.propuesto_por, tarjeta_cent: Number(g.tarjeta_cent), efectivo_cent: Number(g.efectivo_cent) } : null,
+    },
   });
   const nombre = nombrePeriodo(p);
   for (const l of lineas) {
@@ -209,6 +230,53 @@ export async function cerrarReparto(db, { centro, periodo, tarjeta, efectivo, no
     }, `propinas|${centro}|${periodo}|${l.empleado}|${ahora}`, deps);
   }
   return [200, { ok: true }];
+}
+
+/** El encargado (o gerencia) mete lo de tarjeta y efectivo y lo envía a gerencia para validar. */
+export async function proponerReparto(db, { centro, periodo, tarjeta, efectivo, nota = '' }, por, req, deps = {}, ahora = Date.now()) {
+  await prepararPropinas(db);
+  let p;
+  try { p = periodoDePropinas(periodo); } catch (e) { return [400, { error: e.message }]; }
+  if (!centro) return [400, { error: 'Falta el local' }];
+  if (fechaMadrid(ahora) <= p.hasta) {
+    return [409, { error: `Este periodo acaba el ${Number(p.hasta.slice(8, 10))}/${Number(p.hasta.slice(5, 7))}: se envía a partir del día 25.` }];
+  }
+  const g = await guardado(db, centro, periodo);
+  if (g?.estado === 'cerrado') return [409, { error: 'Gerencia ya lo ha validado. Si hay que cambiar algo, díselo.' }];
+  const tc = aCentimos(tarjeta), ec = aCentimos(efectivo);
+  if (tc === null || ec === null) return [400, { error: 'Importe no válido.' }];
+  if (tc + ec <= 0) return [400, { error: 'Pon lo que se ha hecho de propina (tarjeta y efectivo).' }];
+  await db.execute({
+    sql: `INSERT INTO propinas_repartos (centro, periodo, desde, hasta, tarjeta_cent, efectivo_cent, estado, nota, propuesto_por, propuesto_en)
+          VALUES (?, ?, ?, ?, ?, ?, 'propuesto', ?, ?, ?)
+          ON CONFLICT(centro, periodo) DO UPDATE SET tarjeta_cent = excluded.tarjeta_cent, efectivo_cent = excluded.efectivo_cent,
+            estado = 'propuesto', nota = excluded.nota, propuesto_por = excluded.propuesto_por, propuesto_en = excluded.propuesto_en`,
+    args: [centro, periodo, p.desde, p.hasta, tc, ec, String(nota || '').slice(0, 200), por || '', ahora],
+  });
+  const id = (await guardado(db, centro, periodo)).id;
+  await auditar(db, req || { headers: {} }, {
+    tipo_evento: 'PROPINAS_PROPUESTAS', entidad: 'propinas', entidad_id: String(id), centro,
+    payload: { periodo, tarjeta_cent: tc, efectivo_cent: ec, nota, por },
+  });
+  if (por !== 'gerencia') {
+    await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'propinas_por_validar', centro,
+      titulo: `Propinas de ${nombrePeriodo(p)} por validar`,
+      texto: `${eur(tc + ec)} (tarjeta ${eur(tc)}, efectivo ${eur(ec)}). Revísalo y valídalo.`,
+      url: `/propinas.html?centro=${encodeURIComponent(centro)}&periodo=${periodo}`,
+      clave: `propinas|${centro}|${periodo}|${ahora}`,
+    }, deps);
+  }
+  return [200, { ok: true }];
+}
+
+/** Para «Hoy»: repartos que el encargado ha enviado y gerencia aún no ha validado. */
+export async function propinasPorValidar(db) {
+  try { await prepararPropinas(db); } catch { return []; }
+  return (await db.execute("SELECT * FROM propinas_repartos WHERE estado = 'propuesto' ORDER BY periodo, centro")).rows.map((g) => ({
+    centro: g.centro, periodo: g.periodo, nombre: nombrePeriodo(g),
+    total: (Number(g.tarjeta_cent) + Number(g.efectivo_cent)) / 100, por: g.propuesto_por,
+  }));
 }
 
 export async function reabrirReparto(db, { centro, periodo }, por, req) {

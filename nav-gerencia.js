@@ -11,8 +11,8 @@
         ['Equipo', sessionStorage.getItem('adminToken') ? '/equipo.html' : '/admin.html?seccion=empleados'],
         ['Vacaciones', '/vacaciones.html'],
         ['Caja', '/caja-admin.html'],
-        // El reparto de propinas lleva importes de cada persona: solo gerencia.
-        ...(sessionStorage.getItem('adminToken') ? [['Propinas', '/propinas.html']] : []),
+        // Propinas: el encargado mete los importes y lo envía; gerencia lo valida.
+        ['Propinas', '/propinas.html'],
         // Gerencia ve las horas para nóminas (con contrato); encargado, el previsto frente a lo real.
         ['Horas', sessionStorage.getItem('adminToken') ? '/nominas.html' : '/horas-mes.html'],
         ['Cómo va el bar', '/panel.html'],

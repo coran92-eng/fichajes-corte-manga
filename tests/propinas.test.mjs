@@ -20,6 +20,7 @@ const { prepararEsquemaHorarios } = await import('../api/_horarios-esquema.js');
 const { msDeMadrid } = await import('../api/_reloj.js');
 const { atenderModulo } = await import('../api/_horarios-modulos.js');
 const { repartir, periodoDePropinas } = await import('../api/_propinas.js');
+const { verHoy } = await import('../api/_hoy.js');
 
 const db = createClient({ url: process.env.TURSO_DATABASE_URL });
 const CM = 'Corte de Manga';
@@ -93,10 +94,12 @@ test('gerencia ve el reparto: horas del horario validado del local, sin ausencia
   assert.equal(b.estado, 'abierto');
 });
 
-test('solo gerencia', async () => {
-  assert.equal((await llamar(ENC, { query: { centro: CM, periodo: '2026-12' } })).statusCode, 403);
+test('lo ven gerencia y el encargado; nadie más', async () => {
+  assert.equal((await llamar(ENC, { query: { centro: CM, periodo: '2026-12' } })).statusCode, 200);
   assert.equal((await llamar(PAOLA, { query: { centro: CM, periodo: '2026-12' } })).statusCode, 403);
   assert.equal((await llamar({}, { query: { centro: CM, periodo: '2026-12' } })).statusCode, 403);
+  const p = await llamar(PAOLA, { method: 'POST', query: { accion: 'proponer' }, body: { centro: CM, periodo: '2026-12', tarjeta: '1' } });
+  assert.equal(p.statusCode, 403);
 });
 
 test('no se cierra antes de que acabe el periodo, ni sin importe', async () => {
@@ -109,10 +112,33 @@ test('no se cierra antes de que acabe el periodo, ni sin importe', async () => {
   assert.equal(cero.statusCode, 400);
 });
 
-test('al cerrar queda fijo, se avisa a cada uno y cada uno ve solo lo suyo', async () => {
-  const c = await llamar(ADMIN, { method: 'POST', query: { accion: 'cerrar' }, body: { centro: CM, periodo: '2026-12', tarjeta: '300,50', efectivo: '120', nota: 'TPV + caja' } });
+test('el encargado mete los importes y lo envía; no puede validarlo', async () => {
+  ahora = msDeMadrid('2026-12-24', '23:00');
+  assert.equal((await llamar(ENC, { method: 'POST', query: { accion: 'proponer' }, body: { centro: CM, periodo: '2026-12', tarjeta: '300' } })).statusCode, 409, 'antes del 25 no');
+  ahora = msDeMadrid('2026-12-25', '10:00');
+  assert.equal((await llamar(ENC, { method: 'POST', query: { accion: 'proponer' }, body: { centro: CM, periodo: '2026-12', tarjeta: '0' } })).statusCode, 400);
+  const p = await llamar(ENC, { method: 'POST', query: { accion: 'proponer' }, body: { centro: CM, periodo: '2026-12', tarjeta: '290', efectivo: '120', nota: 'caja' } });
+  assert.equal(p.statusCode, 200, JSON.stringify(p.body));
+  // Se puede corregir mientras no esté validado.
+  const p2 = await llamar(ENC, { method: 'POST', query: { accion: 'proponer' }, body: { centro: CM, periodo: '2026-12', tarjeta: '300,50', efectivo: '120', nota: 'TPV + caja' } });
+  assert.equal(p2.statusCode, 200);
+  const visto = await llamar(ADMIN, { query: { centro: CM, periodo: '2026-12' } });
+  assert.equal(visto.body.estado, 'propuesto');
+  assert.deepEqual([visto.body.propuesta.tarjeta, visto.body.propuesta.efectivo, visto.body.propuesta.por], [300.5, 120, 'encargado']);
+  assert.equal(visto.body.total, 420.5, 'gerencia lo ve ya con los importes del encargado');
+  const av = (await db.execute("SELECT titulo FROM avisos_gerencia WHERE tipo = 'propinas_por_validar'")).rows;
+  assert.ok(av.length >= 1 && /propinas/i.test(av[0].titulo));
+  const hoy = await verHoy(db, ahora);
+  assert.deepEqual(hoy.propinas.map((x) => [x.centro, x.periodo, x.total]), [[CM, '2026-12', 420.5]]);
+  assert.equal((await llamar(ENC, { method: 'POST', query: { accion: 'cerrar' }, body: { centro: CM, periodo: '2026-12' } })).statusCode, 403);
+  assert.equal((await llamar(ENC, { method: 'POST', query: { accion: 'reabrir' }, body: { centro: CM, periodo: '2026-12' } })).statusCode, 403);
+});
+
+test('al validar queda fijo, se avisa a cada uno y cada uno ve solo lo suyo', async () => {
+  // Validar sin tocar nada usa lo que puso el encargado.
+  const c = await llamar(ADMIN, { method: 'POST', query: { accion: 'cerrar' }, body: { centro: CM, periodo: '2026-12' } });
   assert.equal(c.statusCode, 200, JSON.stringify(c.body));
-  assert.deepEqual(avisos.map((a) => a.a).flat().sort(), ['Carlos', 'Jecko', 'Paola']);
+  assert.deepEqual(avisos.filter((a) => /reparto de propinas/i.test(a.titulo || '')).map((a) => a.a).flat().sort(), ['Carlos', 'Jecko', 'Paola']);
   // Después de cerrar, un cambio en el horario no mueve el reparto.
   await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Paola', ?, '2026-12-05', '10:00', '20:00', 'x', 'validado', 1)", args: [CM] });
   const visto = await llamar(ADMIN, { query: { centro: CM, periodo: '2026-12' } });
@@ -125,6 +151,9 @@ test('al cerrar queda fijo, se avisa a cada uno y cada uno ve solo lo suyo', asy
   assert.equal(res.statusCode, 200, JSON.stringify(res.body));
   assert.deepEqual(res.body.propinas.map((p) => [p.periodo, p.horas, p.importe, p.total]), [['2026-12', 14, 203, 420.5]]);
   assert.ok(!JSON.stringify(res.body.propinas).includes('Carlos'));
+  assert.equal((await verHoy(db, ahora)).propinas.length, 0, 'ya no está por validar');
+  const tarde = await llamar(ENC, { method: 'POST', query: { accion: 'proponer' }, body: { centro: CM, periodo: '2026-12', tarjeta: '1' } });
+  assert.equal(tarde.statusCode, 409, 'validado, el encargado ya no lo cambia');
 });
 
 test('reabrir lo vuelve a calcular con el horario de ahora (y deja de verse en «Mis horas»)', async () => {
@@ -138,5 +167,5 @@ test('reabrir lo vuelve a calcular con el horario de ahora (y deja de verse en �
   await atenderModulo(db, peticion({ query: { modulo: 'mis-horas', mes: '2026-12' }, headers: PAOLA }), res, deps);
   assert.deepEqual(res.body.propinas, []);
   const audit = (await db.execute("SELECT tipo_evento FROM evento_auditoria WHERE tipo_evento LIKE 'PROPINAS%' ORDER BY id")).rows.map((x) => x.tipo_evento);
-  assert.deepEqual(audit, ['PROPINAS_CERRADAS', 'PROPINAS_REABIERTAS']);
+  assert.deepEqual(audit, ['PROPINAS_PROPUESTAS', 'PROPINAS_PROPUESTAS', 'PROPINAS_CERRADAS', 'PROPINAS_REABIERTAS']);
 });

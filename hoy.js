@@ -80,6 +80,14 @@ function pintar(h) {
         `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
     ))));
 
+    // Solo gerencia valida las propinas: el encargado no ve aquí lo que él mismo ha enviado.
+    if (sessionStorage.getItem('adminToken')) {
+        const eu = (x) => `${Number(x || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+        bloques.push(tarjeta('Propinas por validar', (h.propinas || []).map((x) => item(
+            `${esc(x.nombre)} · ${esc(x.centro)}`, `${eu(x.total)} enviado por ${x.por === 'gerencia' ? 'gerencia' : 'el encargado'}. Revísalo y valídalo.`,
+            `<a class="boton azul" href="/propinas.html?centro=${encodeURIComponent(x.centro)}&periodo=${x.periodo}">Revisar</a>`))));
+    }
+
     bloques.push(tarjeta('Horas de festivos declaradas', (h.declaraciones || []).map((x) => item(
         `${esc(x.empleado)} ha declarado ${x.lineas} ${x.lineas === 1 ? 'día' : 'días'}`, 'Festivos de antes de la app: compruébalos y apruébalos para que entren en su bolsa.',
         `<a class="boton azul" href="/persona.html?nombre=${encodeURIComponent(x.empleado)}">Revisar</a>`))));
