@@ -159,7 +159,9 @@ async function pedir() {
 
 document.getElementById('btnSalir').addEventListener('click', () => {
     if (bloqueo) bloqueo.release().catch(() => {});
-    window.location.href = `/?centro=${encodeURIComponent(centro)}`;
+    // Al panel del bar (equipo, tareas, notas). Sin «panel=1» la tablet
+    // volvería directa aquí.
+    window.location.href = `/?centro=${encodeURIComponent(centro)}&panel=1`;
 });
 
 mantenerEncendido();
