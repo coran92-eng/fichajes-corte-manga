@@ -80,6 +80,10 @@ function pintar(h) {
         `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
     ))));
 
+    bloques.push(tarjeta('Horarios hechos a mano por validar', (h.horariosManuales || []).map((s) => item(
+        `Semana del ${ddmm(s.lunes)} · ${esc(s.centro)}`, `${s.turnos} ${s.turnos === 1 ? 'turno' : 'turnos'} sin validar, hechos en Horario de turno.`,
+        `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`))));
+
     bloques.push(tarjeta('Turnos sin cerrar', h.sinCerrar.map((s) => item(
         `${esc(s.empleado)} no ha fichado la salida`, `Última marca ${haceHoras(s.desde)}${s.centro ? ` · ${esc(s.centro)}` : ''}`,
         '<a class="boton azul" href="/mantenimiento.html">Arreglar</a>',

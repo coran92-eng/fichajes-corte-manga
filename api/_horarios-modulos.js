@@ -22,6 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
+import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
@@ -470,6 +471,18 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return res.status(200).send(aCsv(informe));
     }
     return responder([200, informe]);
+  }
+
+  if (q.modulo === 'persona' || q.modulo === 'equipo') {
+    // La ficha de cada persona y la lista del local: datos de contrato y horas, solo gerencia.
+    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    if (q.modulo === 'equipo') {
+      if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
+      return responder([200, await equipoDe(db, q.centro, d.ahora())]);
+    }
+    const ficha = await fichaPersona(db, String(q.nombre || ''), d.ahora());
+    return ficha ? responder([200, ficha]) : responder([404, { error: 'No hay nadie con ese nombre.' }]);
   }
 
   if (q.modulo === 'vacaciones') {

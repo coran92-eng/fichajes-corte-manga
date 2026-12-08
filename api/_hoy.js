@@ -93,13 +93,22 @@ export async function verHoy(db, ahora = Date.now()) {
       ORDER BY e.nombre`)).map((e) => e.nombre);
   const avisosGerencia = Number((await filas(db, 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', [GERENCIA]))[0]?.n || 0);
 
+  // Horarios hechos a mano (Horario de turno) que esperan validación. Los del
+  // generador automático ya salen en «Horarios por validar».
+  const generadas = new Set(semanas.map((x) => `${String(x.centro).trim().toLowerCase()}|${x.lunes}`));
+  const lunesDe = (f) => { const d = new Date(`${f}T12:00:00Z`); return new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * DIA).toISOString().slice(0, 10); };
+  const horariosManuales = (await filas(db, `SELECT centro, semana, MIN(fecha) AS desde, COUNT(*) AS turnos FROM horarios
+      WHERE LOWER(TRIM(estado)) = 'pendiente' AND fecha >= ? GROUP BY centro, semana ORDER BY desde`, [fechaMadrid(ahora - 7 * DIA)]))
+    .map((x) => ({ centro: x.centro, semana: x.semana, lunes: lunesDe(x.desde), turnos: Number(x.turnos) }))
+    .filter((x) => !generadas.has(`${String(x.centro).trim().toLowerCase()}|${x.lunes}`));
+
   let cambios = [];
   try { cambios = await cambiosPorAprobar(db); } catch { /* sin tabla todavía */ }
 
   const pendientes = correcciones.length + semanas.length + sinCerrar.length + cajas.length
-    + incidencias.length + tareas.length + paraRevisar.length + cambios.length;
+    + incidencias.length + tareas.length + paraRevisar.length + cambios.length + horariosManuales.length;
   return {
-    hoy, pendientes, correcciones, semanas, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro, cambios,
+    hoy, pendientes, correcciones, semanas, horariosManuales, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro, cambios,
     equipo: { sinPin, sinFicha, avisosGerencia },
   };
 }

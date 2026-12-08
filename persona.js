@@ -1,0 +1,146 @@
+/* Ficha de una persona: todo en una pantalla. Ver api/_equipo.js. */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (x) => (Math.round(x * 10) / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+const dia = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+const TIPO = { vacaciones: 'Vacaciones', compensacion: 'Compensación de festivo', baja: 'Baja' };
+const nombre = new URLSearchParams(location.search).get('nombre') || '';
+let p = null;
+
+function toast(t) {
+    const el = $('toast');
+    el.textContent = t;
+    el.classList.add('visible');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => el.classList.remove('visible'), 6000);
+}
+async function api(metodo, url, cuerpo) {
+    try {
+        const r = await fetch(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+        if (metodo === 'GET' && typeof siNoAutorizado === 'function' && siNoAutorizado(r, 'login.html')) return { ok: false, datos: {} };
+        return { ok: r.ok, datos: await r.json().catch(() => ({})) };
+    } catch { return { ok: false, datos: { error: 'Sin conexión.' } }; }
+}
+
+async function cargar() {
+    const r = await api('GET', `/api/horarios?modulo=persona&nombre=${encodeURIComponent(nombre)}`);
+    if (!r.ok) { $('nombre').textContent = r.datos.error || 'No se pudo cargar.'; return; }
+    p = r.datos;
+    pintar();
+}
+
+function pintar() {
+    document.title = `${p.nombre} · Gerencia`;
+    $('nombre').textContent = p.nombre;
+    $('subtitulo').textContent = [p.centro, p.rol, p.tiene_pin ? 'con PIN' : 'sin PIN', p.telegram ? 'Telegram vinculado' : ''].filter(Boolean).join(' · ');
+    $('btnPin').textContent = p.tiene_pin ? 'PIN nuevo' : 'Generar PIN';
+    const avisos = [
+        !p.tiene_pin ? 'No tiene PIN: no puede entrar en su móvil.' : '',
+        !p.ficha ? 'No tiene ficha de contrato: el horario automático no la tiene en cuenta y no hay horas con las que comparar. Rellena «Contrato y horario».' : '',
+        p.mes?.turnos_abiertos ? `${p.mes.turnos_abiertos} turno(s) sin cerrar este mes: <a href="/mantenimiento.html">arréglalos</a>.` : '',
+        p.correcciones_pendientes ? `${p.correcciones_pendientes} corrección(es) pendientes: <a href="/hoy.html">resuélvelas en Hoy</a>.` : '',
+    ].filter(Boolean);
+    $('avisoCard').classList.toggle('hidden', !avisos.length);
+    $('avisoTexto').innerHTML = avisos.join('<br>');
+
+    const m = p.mes;
+    $('resumen').innerHTML = m ? [
+        ['Trabajadas este mes', `${num(m.trabajado_h)} h`], ['Esperadas', `${num(m.esperado_h)} h`],
+        ['Diferencia', `<span class="${m.diferencia_h >= 1 ? 'mas' : m.diferencia_h <= -1 ? 'menos' : ''}">${m.diferencia_h > 0 ? '+' : ''}${num(m.diferencia_h)} h</span>`],
+        ['Según horario', `${num(m.horario_h)} h`],
+    ].map(([t, v]) => `<div class="dato"><span>${t}</span><b>${v}</b></div>`).join('') : '';
+
+    const f = p.ficha || { horas_contrato: '', horas_max: null, alta: '', baja: '', turno_fijo: '', preferencia: '', areas: 'sala', produccion: false, puede_abrir: true, puede_cerrar: true };
+    $('fHoras').value = f.horas_contrato; $('fMax').value = f.horas_max ?? ''; $('fAlta').value = f.alta && f.alta !== '2000-01-01' ? f.alta : '';
+    $('fBaja').value = f.baja || ''; $('fFijo').value = f.turno_fijo || ''; $('fPref').value = f.preferencia || '';
+    $('fSala').checked = String(f.areas).includes('sala'); $('fCocina').checked = String(f.areas).includes('cocina');
+    $('fProd').checked = !!f.produccion; $('fAbre').checked = f.puede_abrir !== false; $('fCierra').checked = f.puede_cerrar !== false;
+    $('btnFicha').textContent = p.ficha ? 'Guardar contrato' : 'Crear ficha';
+
+    const v = p.saldo?.vacaciones; const fe = p.saldo?.festivos;
+    $('saldo').innerHTML = v ? [
+        ['Vacaciones quedan', `${num(v.quedan)} de ${num(v.tocan)}`], ['Cogidas · planificadas', `${v.cogidas} · ${v.planificadas}`],
+        ['Semanas · sueltos', `${v.semanas_completas} · ${v.sueltos}`], ['Festivos pendientes', `${num(fe.pendientes)}`],
+        ['Festivos trabajados · previstos', `${fe.trabajados} · ${fe.previstos}`], ['Compensados · pagados', `${fe.compensados} · ${num(fe.pagados)}`],
+    ].map(([t, x]) => `<div class="dato"><span>${t}</span><b>${x}</b></div>`).join('') : '<div class="vacio">Sin datos.</div>';
+
+    $('ausencias').innerHTML = p.ausencias.length ? p.ausencias.map((a) => `<div><span>${TIPO[a.tipo] || esc(a.tipo)} · ${dia(a.desde)}${a.hasta ? (a.hasta !== a.desde ? ` – ${dia(a.hasta)}` : '') : ' – sin fecha'}</span>
+        <button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></div>`).join('') : '<div><span class="sub">Nada apuntado.</span></div>';
+    $('proximos').innerHTML = p.proximos.length ? p.proximos.map((t) => `<div><span style="text-transform:capitalize">${dia(t.fecha)}</span><b>${esc(t.entrada)}–${esc(t.salida)}</b></div>`).join('')
+        : '<div><span class="sub">Sin turnos publicados en las dos próximas semanas.</span></div>';
+}
+
+async function guardarFicha() {
+    const areas = [$('fSala').checked && 'sala', $('fCocina').checked && 'cocina'].filter(Boolean).join(',');
+    if (!areas) return toast('Marca sala, cocina o las dos.');
+    if ($('fHoras').value === '') return toast('Pon las horas de contrato.');
+    const r = await api('PUT', '/api/horarios?modulo=gestion&que=ficha', {
+        empleado: p.nombre, centro: p.centro, areas, horas_contrato: Number($('fHoras').value),
+        horas_max: $('fMax').value === '' ? null : Number($('fMax').value), produccion: $('fProd').checked,
+        puede_abrir: $('fAbre').checked, puede_cerrar: $('fCierra').checked, turno_fijo: $('fFijo').value.trim(),
+        preferencia: $('fPref').value, alta: $('fAlta').value, baja: $('fBaja').value,
+    });
+    toast(r.ok ? 'Contrato guardado.' : (r.datos.error || 'No se ha podido guardar.'));
+    if (r.ok) cargar();
+}
+
+async function generarPin() {
+    if (!confirm(p.tiene_pin ? `¿Generar un PIN nuevo para ${p.nombre}? El anterior deja de valer y se cierra su sesión en el móvil.` : `¿Generar el PIN de ${p.nombre}?`)) return;
+    const r = await api('PUT', '/api/empleados', { nombre: p.nombre, pin: 'generar' });
+    if (!r.ok || !r.datos.pin) return toast(r.datos.error || 'No se ha podido generar.');
+    // Se enseña una sola vez: se guarda cifrado y no se puede volver a ver.
+    alert(`PIN de ${p.nombre}: ${r.datos.pin}\n\nApúntalo ahora: no se puede volver a ver. Si se pierde, se genera otro.`);
+    cargar();
+}
+
+async function bajarRegistro() {
+    const hoy = new Date();
+    const desde = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
+    const hasta = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-${String(hoy.getDate()).padStart(2, '0')}`;
+    try {
+        const r = await fetch(`/api/horarios?modulo=registro&empleado=${encodeURIComponent(p.nombre)}&desde=${desde}&hasta=${hasta}`);
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo descargar.');
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement('a');
+        a.href = url; a.download = `Registro de jornada ${p.nombre} ${desde} a ${hasta}.pdf`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { toast(e.message); }
+}
+
+async function apuntar() {
+    const cuerpo = { empleado: p.nombre, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value };
+    if (!cuerpo.desde) return toast('Pon el día de inicio.');
+    const r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
+    if (!r.ok) return toast(r.datos.error || 'No se ha podido apuntar.');
+    toast(r.datos.avisos?.length ? `Apuntado. Ojo: ${r.datos.avisos.join(' ')}` : 'Apuntado.');
+    $('aDesde').value = ''; $('aHasta').value = '';
+    cargar();
+}
+
+async function editarSaldo() {
+    const anio = new Date().getFullYear();
+    const vac = prompt(`Días de vacaciones de ${p.nombre} en ${anio}:`, p.saldo?.vacaciones.tocan ?? 30);
+    if (vac === null) return;
+    const prev = prompt('Festivos pendientes de años anteriores:', p.saldo?.festivos.previos ?? 0);
+    if (prev === null) return;
+    const pag = prompt(`Festivos pagados en dinero en ${anio}:`, p.saldo?.festivos.pagados ?? 0);
+    if (pag === null) return;
+    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: p.nombre, anio, vacaciones_dias: vac, festivos_previos: prev, festivos_pagados: pag });
+    toast(r.ok ? 'Guardado.' : (r.datos.error || 'No se ha podido guardar.'));
+    if (r.ok) cargar();
+}
+
+$('btnFicha').addEventListener('click', guardarFicha);
+$('btnPin').addEventListener('click', generarPin);
+$('btnRegistro').addEventListener('click', bajarRegistro);
+$('btnAusencia').addEventListener('click', apuntar);
+$('btnSaldo').addEventListener('click', editarSaldo);
+$('ausencias').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-quitar]');
+    if (!b || !confirm('¿Quitar esta ausencia?')) return;
+    const r = await api('DELETE', `/api/horarios?modulo=gestion&que=ausencia&id=${b.dataset.quitar}`);
+    toast(r.ok ? 'Quitada.' : (r.datos.error || 'No se ha podido.'));
+    cargar();
+});
+if (!nombre) location.href = '/equipo.html'; else cargar();
