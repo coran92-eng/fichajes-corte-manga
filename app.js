@@ -205,7 +205,7 @@ function mostrarTecladoPin() {
             // de fichaje. Mismo teclado, dos destinos.
             if (r.ok && d.nivel === 'admin' && d.token) {
                 try { sessionStorage.setItem('adminToken', d.token); } catch {}
-                window.location.href = d.destino || 'panel.html';
+                window.location.href = d.destino || 'hoy.html';
                 return;
             }
 

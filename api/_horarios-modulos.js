@@ -19,6 +19,7 @@ import { avisarTelegram as avisarTelegramReal, conEnlacePanel, escTelegram } fro
 import { GERENCIA, avisarGerencia } from './_avisos.js';
 import { revisarReloj } from './_reloj.js';
 import { quienPide } from './_acceso.js';
+import { verHoy, marcarVisto } from './_hoy.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
 const RELOJ_CADA_MS = 4 * 60_000;
@@ -429,6 +430,19 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!(await esDelMotor(req, { obtenerClaves: d.obtenerClaves }))) return responder([403, { error: 'No autorizado' }]);
     if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
     return responder(await atenderAviso(db, req.body || {}, d));
+  }
+
+  if (q.modulo === 'hoy') {
+    // La pantalla de inicio de gerencia: lo que espera una decisión.
+    if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
+    if (req.method === 'GET') return responder([200, await verHoy(db, d.ahora())]);
+    if (req.method === 'POST' && q.accion === 'visto') {
+      const { tipo, ref } = req.body || {};
+      if (!['caja', 'tarea', 'revisar'].includes(tipo) || !ref) return responder([400, { error: 'Falta qué marcar como visto' }]);
+      await marcarVisto(db, tipo, ref, d.ahora());
+      return responder([200, { ok: true }]);
+    }
+    return responder([405, { error: 'Method not allowed' }]);
   }
 
   if (q.modulo === 'push-gerencia') {

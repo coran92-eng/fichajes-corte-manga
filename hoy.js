@@ -1,0 +1,229 @@
+'use strict';
+// «Hoy» de gerencia: lo que espera una decisión, con su botón. Datos de ?modulo=hoy (api/_hoy.js).
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ddmm = (f) => { const [, m, d] = String(f || '').split('-'); return d && m ? `${d}/${m}` : String(f || ''); };
+const euros = (n) => `${Number(n) >= 0 ? '+' : '−'}${Math.abs(Number(n) || 0).toFixed(2).replace('.', ',')} €`;
+const haceHoras = (ts) => { const h = Math.round((Date.now() - Number(ts)) / 3600000); return h < 1 ? 'hace menos de 1 h' : `hace ${h} h`; };
+const TURNO = { manana: 'mañana', tarde: 'tarde' };
+
+function toast(texto) {
+    const t = document.getElementById('toast');
+    t.textContent = texto;
+    t.classList.add('visible');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => t.classList.remove('visible'), 3200);
+}
+
+async function api(metodo, url, cuerpo) {
+    try {
+        const r = await fetch(url, {
+            method: metodo,
+            headers: { 'Content-Type': 'application/json' },
+            body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+        });
+        if (metodo === 'GET' && typeof siNoAutorizado === 'function' && siNoAutorizado(r, 'login.html')) return { ok: false, datos: {} };
+        return { ok: r.ok, datos: await r.json().catch(() => ({})) };
+    } catch {
+        return { ok: false, datos: { error: 'Sin conexión' } };
+    }
+}
+
+/** Semana ISO ('2027-W02') del lunes dado: así la guarda la tabla de horarios. */
+function semanaIso(lunes) {
+    const jueves = new Date(`${lunes}T00:00:00Z`);
+    jueves.setUTCDate(jueves.getUTCDate() - ((jueves.getUTCDay() + 6) % 7) + 3);
+    const año = jueves.getUTCFullYear();
+    const sem1 = new Date(Date.UTC(año, 0, 4)); // el 4 de enero siempre cae en la semana 1
+    const n = 1 + Math.round(((jueves - sem1) / 86400000 - 3 + ((sem1.getUTCDay() + 6) % 7)) / 7);
+    return `${año}-W${String(n).padStart(2, '0')}`;
+}
+
+function tarjeta(titulo, items) {
+    if (!items.length) return '';
+    return `<section class="card"><h2>${esc(titulo)} <span class="n">${items.length}</span></h2>${items.join('')}</section>`;
+}
+const item = (que, detalle, acciones = '') => `<div class="item"><div class="que"><b>${que}</b><span>${detalle}</span></div><div class="acciones">${acciones}</div></div>`;
+
+function textoHoras(resumen) {
+    const partes = [];
+    const sobran = Object.entries(resumen?.horas_sobrantes || {}).filter(([, h]) => h > 0);
+    const faltan = Object.entries(resumen?.horas_que_faltan || {}).filter(([, h]) => h > 0);
+    if (sobran.length) partes.push(`Sobran: ${sobran.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}`);
+    if (faltan.length) partes.push(`Faltan: ${faltan.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}`);
+    return partes.join(' · ') || 'Horas cuadradas con los contratos.';
+}
+
+function pintar(h) {
+    document.getElementById('fecha').textContent = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    const bloques = [];
+
+    bloques.push(tarjeta('Correcciones de fichaje', h.correcciones.map((c) => {
+        const que = c.tipo_solicitud === 'crear' ? 'añadir' : c.tipo_solicitud === 'eliminar' ? 'quitar' : 'cambiar';
+        const horas = c.hora_original && c.hora_propuesta ? `${esc(String(c.hora_original).slice(0, 5))} → ${esc(String(c.hora_propuesta).slice(0, 5))}`
+            : esc(String(c.hora_propuesta || c.hora_original || '').slice(0, 5));
+        return item(`${esc(c.empleado)} quiere ${que} su ${esc(String(c.tipo_fichaje).replace(/_/g, ' '))} del ${ddmm(c.fecha)}`,
+            `${horas}${c.motivo ? ` · «${esc(c.motivo)}»` : ''}`,
+            `<button class="verde" data-accion="aprobar" data-id="${c.id}">Aprobar</button><button class="rojo" data-accion="rechazar" data-id="${c.id}">Rechazar</button>`);
+    })));
+
+    bloques.push(tarjeta('Horarios por validar', h.semanas.map((s) => item(
+        `Semana del ${ddmm(s.lunes)}${s.centro ? ` · ${esc(s.centro)}` : ''}`, textoHoras(s.resumen),
+        `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
+    ))));
+
+    bloques.push(tarjeta('Turnos sin cerrar', h.sinCerrar.map((s) => item(
+        `${esc(s.empleado)} no ha fichado la salida`, `Última marca ${haceHoras(s.desde)}${s.centro ? ` · ${esc(s.centro)}` : ''}`,
+        '<a class="boton azul" href="/mantenimiento.html">Arreglar</a>',
+    ))));
+
+    bloques.push(tarjeta('Caja', h.cajas.map((c) => item(
+        `<span class="${c.semaforo === 'rojo' ? 'rojo-t' : ''}">${c.semaforo === 'rojo' ? 'Descuadre' : 'Caja en naranja'}</span> · ${esc(c.centro)}`,
+        `${esc(TURNO[c.turno] || c.turno)} del ${ddmm(c.fecha)} · ${esc(c.empleado)} · efectivo ${euros(c.dif_efectivo)}, tarjeta ${euros(c.dif_tarjeta)}`,
+        `<a class="boton gris" href="/caja-admin.html">Ver</a><button class="gris" data-accion="visto" data-tipo="caja" data-ref="${c.id}">Visto</button>`,
+    ))));
+
+    bloques.push(tarjeta('Roturas y cosas agotadas', h.incidencias.map((n) => item(
+        `${n.prioridad === 'alta' ? '<span class="rojo-t">Urgente</span> · ' : ''}${esc(n.texto)}`,
+        `${n.tipo === 'falta' ? 'Se ha acabado' : 'Incidencia'} · ${esc(n.centro)} · ${esc(n.autor || 'sin autor')} · ${ddmm(n.fecha_operativa)}`,
+        `<button class="verde" data-accion="resuelta" data-id="${n.id}">Resuelta</button>`,
+    ))));
+
+    bloques.push(tarjeta('Tareas bloqueantes sin hacer', h.tareas.map((t) => item(
+        esc(t.nombre), `${esc(t.centro)} · ${ddmm(t.fecha_operativa)}`,
+        `<button class="gris" data-accion="visto" data-tipo="tarea" data-ref="${t.id}">Visto</button>`,
+    ))));
+
+    if (h.paraRevisar.length) {
+        const lista = h.paraRevisar.map((a) => item(esc(a.titulo), `${esc(a.texto)}${a.centro ? ` · ${esc(a.centro)}` : ''}`)).join('');
+        bloques.push(`<section class="card"><h2>Para revisar <span class="n">${h.paraRevisar.length}</span></h2>${lista}
+            <div class="acciones" style="margin-top:8px"><button class="gris" data-accion="revisado" data-ids="${h.paraRevisar.map((a) => a.id).join(',')}">Visto todo</button></div></section>`);
+    }
+
+    document.getElementById('pendientes').innerHTML = bloques.join('');
+    document.getElementById('todoEnOrden').classList.toggle('hidden', h.pendientes > 0);
+
+    const centros = Object.entries(h.dentro || {});
+    document.getElementById('centros').innerHTML = centros.length
+        ? centros.map(([c, nombres]) => `<div class="centro"><b>${esc(c || 'Sin centro')}</b>${nombres.map(esc).join(', ')}</div>`).join('')
+        : '<p class="sub">Ahora mismo no hay nadie fichado dentro.</p>';
+
+    const eq = h.equipo || {};
+    const faltas = [];
+    if (eq.sinPin?.length) faltas.push(`<p class="sub">Sin PIN (no pueden entrar en la app):</p><div class="chips">${eq.sinPin.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>`);
+    if (eq.sinFicha?.length) faltas.push(`<p class="sub" style="margin-top:8px">Sin ficha de horario (no entran en el horario automático ni pueden pedir días):</p><div class="chips">${eq.sinFicha.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>`);
+    if (faltas.length) faltas.push('<div class="acciones" style="margin-top:10px"><a class="boton gris" href="/admin.html?seccion=empleados">Equipo</a><a class="boton gris" href="/horarios-gestion.html">Plantilla del horario</a></div>');
+    document.getElementById('equipo').innerHTML = faltas.join('');
+    document.getElementById('equipoCard').classList.toggle('hidden', !faltas.length);
+}
+
+async function cargar() {
+    const r = await api('GET', '/api/horarios?modulo=hoy');
+    if (!r.ok) { toast(r.datos.error || 'No se ha podido cargar.'); return; }
+    pintar(r.datos);
+}
+
+async function accion(b) {
+    const a = b.dataset.accion;
+    b.disabled = true;
+    let r = { ok: true, datos: {} };
+    if (a === 'aprobar' || a === 'rechazar') {
+        const nota = a === 'rechazar' ? (prompt('¿Por qué? (lo verá la persona, opcional)') ?? null) : '';
+        if (nota === null) { b.disabled = false; return; }
+        r = await api('PUT', '/api/solicitudes', { id: b.dataset.id, estado: a === 'aprobar' ? 'aprobada' : 'rechazada', nota_admin: nota });
+    } else if (a === 'validar') {
+        if (!confirm(`¿Validar y publicar la semana del ${ddmm(b.dataset.lunes)}? A cada uno le llegará su horario.`)) { b.disabled = false; return; }
+        r = await api('PUT', '/api/horarios', { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' });
+        if (r.ok && !r.datos.filas) r = { ok: false, datos: { error: 'No había turnos de esa semana para validar. Revísala en Horario de turno.' } };
+    } else if (a === 'resuelta') {
+        r = await api('PUT', '/api/turno-notas', { id: b.dataset.id, estado: 'resuelta', empleado: 'Gerencia' });
+    } else if (a === 'visto') {
+        r = await api('POST', '/api/horarios?modulo=hoy&accion=visto', { tipo: b.dataset.tipo, ref: b.dataset.ref });
+    } else if (a === 'revisado') {
+        for (const id of b.dataset.ids.split(',')) {
+            r = await api('POST', '/api/horarios?modulo=hoy&accion=visto', { tipo: 'revisar', ref: id });
+            if (!r.ok) break;
+        }
+    }
+    if (!r.ok) { toast(r.datos.error || 'No se ha podido hacer.'); b.disabled = false; return; }
+    toast('Hecho');
+    cargar();
+}
+
+// ── Avisos en este móvil (push de gerencia) ────────────────────────────────
+const claveBytes = (b64) => {
+    const relleno = '='.repeat((4 - (b64.length % 4)) % 4);
+    const crudo = atob((b64 + relleno).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from([...crudo].map((c) => c.charCodeAt(0)));
+};
+
+async function prepararAvisos() {
+    const card = document.getElementById('avisosCard');
+    const texto = document.getElementById('avisosTexto');
+    const boton = document.getElementById('btnAvisos');
+    const probar = document.getElementById('btnProbar');
+    card.classList.remove('hidden');
+    if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
+        texto.textContent = /iPhone|iPad/.test(navigator.userAgent)
+            ? 'En iPhone los avisos solo funcionan con la app instalada: Safari → Compartir → «Añadir a pantalla de inicio», y ábrela desde el icono.'
+            : 'Este navegador no admite avisos. Mientras tanto, lo urgente te llega por Telegram.';
+        boton.classList.add('hidden');
+        return;
+    }
+    const reg = await navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready);
+    const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') {
+        texto.textContent = 'Avisos activados en este móvil ✓ Lo urgente te llega aquí al momento.';
+        boton.textContent = 'Desactivar';
+        boton.className = 'gris';
+        probar.classList.remove('hidden');
+        boton.onclick = async () => {
+            await api('DELETE', '/api/horarios?modulo=push-gerencia', { endpoint: sub.endpoint });
+            await sub.unsubscribe().catch(() => {});
+            toast('Avisos desactivados');
+            prepararAvisos();
+        };
+        return;
+    }
+    probar.classList.add('hidden');
+    boton.textContent = 'Activar avisos';
+    boton.className = 'azul';
+    boton.onclick = async () => {
+        boton.disabled = true;
+        try {
+            if (await Notification.requestPermission() !== 'granted') {
+                toast('Sin permiso: actívalo en los ajustes del móvil para esta app.');
+                return;
+            }
+            const { datos } = await api('GET', '/api/horarios?modulo=push-gerencia');
+            const nueva = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: claveBytes(datos.clave) });
+            const r = await api('POST', '/api/horarios?modulo=push-gerencia', { suscripcion: nueva.toJSON() });
+            toast(r.ok ? 'Avisos activados' : (r.datos.error || 'No se han podido activar.'));
+        } finally {
+            boton.disabled = false;
+            prepararAvisos();
+        }
+    };
+}
+
+document.getElementById('btnProbar').addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    const r = await api('POST', '/api/horarios?modulo=push-gerencia&accion=prueba');
+    toast(r.ok ? 'Enviado. Si no salta, mira las notificaciones del móvil.' : (r.datos.error || 'No se ha podido enviar.'));
+    setTimeout(() => { e.target.disabled = false; }, 5000);
+});
+document.getElementById('pendientes').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-accion]');
+    if (b) accion(b);
+});
+document.getElementById('btnRecargar').addEventListener('click', cargar);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cargar(); });
+
+// Gerencia también hace de reloj de avisos mientras tiene esto abierto (ver app.js).
+const latir = () => { if (document.visibilityState === 'visible') fetch('/api/horarios?modulo=reloj', { method: 'POST' }).catch(() => {}); };
+
+cargar();
+prepararAvisos().catch(() => {});
+latir();
+setInterval(latir, 5 * 60 * 1000);
+setInterval(cargar, 2 * 60 * 1000);
