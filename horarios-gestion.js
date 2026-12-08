@@ -196,7 +196,8 @@ async function cargarFichas() {
             <td><input type="checkbox" data-c="puede_abrir" ${f.puede_abrir ? 'checked' : ''}></td>
             <td><input type="checkbox" data-c="puede_cerrar" ${f.puede_cerrar ? 'checked' : ''}></td>
             <td><input type="text" data-c="turno_fijo" value="${esc(f.turno_fijo)}" placeholder="—" title="Turno fijo, p. ej. 10:00-18:00" style="width:105px"></td>
-            <td><select data-c="preferencia"><option value="">—</option><option value="manana" ${f.preferencia === 'manana' ? 'selected' : ''}>Mañanas</option><option value="tarde" ${f.preferencia === 'tarde' ? 'selected' : ''}>Tardes</option></select></td>
+            <td><select data-c="preferencia" title="«Prefiere» se respeta si se puede; «Solo» es obligatorio"><option value="">—</option>${[['manana', 'Prefiere mañanas'], ['tarde', 'Prefiere tardes'], ['solo_manana', 'Solo mañanas'], ['solo_tarde', 'Solo tardes']]
+                .map(([v, t]) => `<option value="${v}" ${f.preferencia === v ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
             <td><input type="date" data-c="alta" value="${esc(f.alta)}"></td>
             <td><input type="date" data-c="baja" value="${esc(f.baja)}"></td>
             <td><button class="azul" type="button" data-guardar="${i}">Guardar</button></td></tr>`;

@@ -364,6 +364,11 @@ class Modelo:
                         self.m.Add(b == self.jornadas[w.id, d].trabaja)
                 if w.preferencia:
                     self._penaliza_dias(pesos.PESO_PREFERENCIA_FIJA, w.id, d, w.preferencia)
+                if w.solo and (w.id, d) in self.jornadas:
+                    # «Solo tardes/mañanas»: obligatorio siempre (también al relajar horas); lo que no
+                    # pueda cubrir va a extras.
+                    b = self._indicador(w.id, d, w.solo)
+                    self.m.Add(b == self.jornadas[w.id, d].trabaja)
             for dia, valor in w.preferencias_dia:
                 d = dia - 1
                 if not 0 <= d < 7:

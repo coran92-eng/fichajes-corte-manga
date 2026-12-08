@@ -7,11 +7,16 @@
  * o una ausencia (baja, vacaciones…). Las horas cuentan de punta a punta,
  * descanso incluido, como en el Excel.
  *
+ * Los turnos que el motor deja para extras (horario_huecos) salen detrás, como
+ * «EXTRA 1», «EXTRA 2»… por día (sala antes que cocina, por hora de entrada), o
+ * con el nombre de quien lo cubre si ya se ha puesto en «Turnos para extras».
+ *
  * Gerencia y el encargado ven también la propuesta sin validar; el equipo, solo
  * cuando la semana está publicada (todo validado), y solo la de su local.
  */
 const HASTA_ABIERTA = '9999-12-31';
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+const ORDEN_AREA = { sala: 0, cocina: 1 };
 const norm = (s) => String(s || '').trim().toLowerCase();
 const hhmm = (x) => String(x || '').slice(0, 5);
 const minutos = (x) => { const [h, m] = hhmm(x).split(':').map(Number); return h * 60 + m; };
@@ -71,6 +76,12 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false 
     sql: "SELECT empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)",
     args: [domingo, lunes],
   })).rows.map((a) => ({ k: norm(a.empleado), desde: a.desde, hasta: a.hasta || HASTA_ABIERTA, tipo: norm(a.tipo) || 'ausencia' }));
+  const huecos = (await db.execute({
+    sql: `SELECT fecha, area, inicio, fin, quien FROM horario_huecos
+          WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?`,
+    args: [centro, lunes, domingo],
+  })).rows.sort((a, b) => (ORDEN_AREA[norm(a.area)] ?? 9) - (ORDEN_AREA[norm(b.area)] ?? 9)
+    || minutos(a.inicio) - minutos(b.inicio));
   const { publicado, pendientes } = await semanaPublicada(db, { centro, lunes });
 
   const dias = [];
@@ -107,7 +118,18 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false 
       vistos.add(norm(e.empleado));
     }
     // Quien trabaja ese día sin ser del equipo (extras), detrás, por orden de entrada.
-    for (const [k, p] of porPersona) if (!vistos.has(k)) filas.push(fila(p.nombre));
+    for (const [k, p] of porPersona) if (!vistos.has(k)) { filas.push(fila(p.nombre)); vistos.add(k); }
+    // Turnos para extras: «EXTRA n» si nadie los cubre todavía.
+    let n = 0;
+    for (const h of huecos.filter((x) => x.fecha === fecha)) {
+      const quien = String(h.quien || '').trim();
+      if (quien && vistos.has(norm(quien))) continue;     // ya sale con su turno
+      filas.push({
+        empleado: quien || `EXTRA ${++n}`, tipo: 'turno', hueco: true, por_cubrir: !quien, area: norm(h.area),
+        tramos: [{ desde: hhmm(h.inicio), hasta: hhmm(h.fin), rol: 'extra' }], descanso: '',
+        horas: Math.round((duracion(h.inicio, h.fin) / 60) * 100) / 100, pendiente: false,
+      });
+    }
     dias.push({ fecha, nombre: DIAS[i], filas });
   }
   return { centro, lunes, domingo, publicado, pendientes, dias };
