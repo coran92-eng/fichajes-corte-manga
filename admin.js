@@ -1058,6 +1058,11 @@ function configurarBotones() {
             renderEmpleados();
         }
     });
+    // Desde el menú de gerencia, «Equipo» abre directamente la gestión de empleados.
+    if (new URLSearchParams(location.search).get('seccion') === 'empleados') {
+        document.getElementById('btnEmpleados').click();
+        document.getElementById('panelEmpleados')?.scrollIntoView({ block: 'start' });
+    }
 
     configurarFormEmpleados();
 

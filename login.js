@@ -2,7 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Si ya tiene sesión válida, redirige a admin
     const token = sessionStorage.getItem('adminToken');
     if (token) {
-        window.location.href = 'panel.html';
+        window.location.href = 'hoy.html';
     }
 
     // Configurar form
@@ -60,7 +60,7 @@ async function intentarLogin() {
 
         mostrarMensaje('✓ Acceso correcto. Redirigiendo...', 'success');
         setTimeout(() => {
-            window.location.href = 'panel.html';
+            window.location.href = 'hoy.html';
         }, 500);
 
     } catch (error) {

@@ -1,0 +1,101 @@
+/**
+ * «Hoy»: la pantalla de inicio de gerencia. Solo lo que espera una decisión,
+ * cada cosa con lo necesario para resolverla desde ahí mismo:
+ *  - correcciones de fichaje pendientes,
+ *  - semanas de horario generadas sin validar,
+ *  - turnos sin cerrar (más de 12 h desde la última marca, sin salida),
+ *  - cajas en naranja o rojo de los últimos 7 días,
+ *  - incidencias y faltas sin resolver,
+ *  - tareas bloqueantes vencidas de hoy y ayer,
+ *  - lo que durante el día fue al resumen («Para revisar»),
+ * y además quién está dentro ahora en cada centro y qué le falta al equipo
+ * (PIN, ficha de horario, avisos de gerencia activados).
+ * Cada consulta va por separado: si falta una tabla, esa tarjeta sale vacía
+ * y el resto sigue.
+ */
+import { prepararAvisos, GERENCIA } from './_avisos.js';
+import { fechaMadrid } from './_reloj.js';
+
+const HORA = 3600_000;
+const DIA = 24 * HORA;
+
+async function filas(db, sql, args = []) {
+  try { return (await db.execute({ sql, args })).rows; } catch { return []; }
+}
+
+async function prepararVistos(db) {
+  await db.execute(`CREATE TABLE IF NOT EXISTS hoy_vistos (
+    tipo TEXT NOT NULL, ref TEXT NOT NULL, visto_en INTEGER NOT NULL, PRIMARY KEY (tipo, ref))`);
+}
+
+export async function marcarVisto(db, tipo, ref, ahora = Date.now()) {
+  if (tipo === 'revisar') {
+    await prepararAvisos(db);
+    await db.execute({ sql: 'UPDATE avisos_gerencia SET resumido_en = ? WHERE id = ?', args: [ahora, Number(ref)] });
+    return;
+  }
+  await prepararVistos(db);
+  await db.execute({ sql: 'INSERT OR IGNORE INTO hoy_vistos (tipo, ref, visto_en) VALUES (?, ?, ?)', args: [tipo, String(ref), ahora] });
+}
+
+export async function verHoy(db, ahora = Date.now()) {
+  try { await prepararVistos(db); await prepararAvisos(db); } catch { /* base sin preparar */ }
+  const hoy = fechaMadrid(ahora);
+  const ayer = fechaMadrid(ahora - DIA);
+  const visto = (tipo) => `NOT EXISTS (SELECT 1 FROM hoy_vistos v WHERE v.tipo = '${tipo}' AND v.ref = CAST(x.id AS TEXT))`;
+
+  const correcciones = await filas(db, `SELECT id, empleado, centro, tipo_solicitud, tipo_fichaje, fecha, hora_original,
+      hora_propuesta, motivo, creado_en FROM solicitudes WHERE estado = 'pendiente' ORDER BY creado_en`);
+
+  const semanas = (await filas(db, `SELECT centro, lunes, resumen, actualizado_en FROM horario_semanas
+      WHERE estado = 'generada' ORDER BY lunes`)).map((s) => {
+    let resumen = {};
+    try { resumen = JSON.parse(s.resumen || '{}'); } catch { /* resumen viejo */ }
+    return { centro: s.centro, lunes: s.lunes, resumen };
+  });
+
+  const ultimas = await filas(db, `SELECT f.empleado, f.centro, f.tipo, f.timestamp FROM fichajes f
+      WHERE f.timestamp BETWEEN ? AND ? AND f.timestamp = (
+        SELECT MAX(g.timestamp) FROM fichajes g WHERE LOWER(TRIM(g.empleado)) = LOWER(TRIM(f.empleado)) AND g.timestamp <= ?)`,
+  [ahora - 3 * DIA, ahora, ahora]);
+  const abiertas = ultimas.filter((f) => f.tipo !== 'salida');
+  const sinCerrar = abiertas.filter((f) => ahora - Number(f.timestamp) > 12 * HORA)
+    .map((f) => ({ empleado: f.empleado, centro: f.centro, tipo: f.tipo, desde: Number(f.timestamp) }));
+  const dentro = {};
+  for (const f of abiertas.filter((x) => ahora - Number(x.timestamp) <= 16 * HORA)) {
+    (dentro[f.centro || ''] ||= []).push(f.empleado);
+  }
+  for (const c of Object.keys(dentro)) dentro[c].sort((a, b) => String(a).localeCompare(String(b)));
+
+  const cajas = (await filas(db, `SELECT x.id, x.centro, x.turno, x.fecha, x.empleado, x.cierre_semaforo AS semaforo,
+      x.cierre_dif_efectivo AS dif_efectivo, x.cierre_dif_tarjeta AS dif_tarjeta FROM caja_turnos x
+      WHERE x.cierre_semaforo IN ('naranja', 'rojo') AND x.fecha >= ? AND ${visto('caja')}
+      ORDER BY x.fecha DESC`, [fechaMadrid(ahora - 7 * DIA)]));
+
+  const incidencias = await filas(db, `SELECT id, centro, tipo, texto, autor, prioridad, estado, fecha_operativa, creado_en
+      FROM turno_notas WHERE tipo IN ('incidencia', 'falta') AND estado <> 'resuelta' AND creado_en >= ?
+      ORDER BY CASE prioridad WHEN 'alta' THEN 0 ELSE 1 END, creado_en DESC`, [ahora - 14 * DIA]);
+
+  const tareas = await filas(db, `SELECT x.id, x.centro, x.fecha_operativa, p.nombre FROM tarea_instancias x
+      JOIN tarea_plantillas p ON p.id = x.plantilla_version_id
+      WHERE x.estado = 'VENCIDA' AND p.criticidad = 'BLOQUEANTE' AND x.fecha_operativa IN (?, ?) AND ${visto('tarea')}
+      ORDER BY x.fecha_operativa DESC`, [hoy, ayer]);
+
+  const paraRevisar = await filas(db, `SELECT id, centro, tipo, titulo, texto, url, creado_en FROM avisos_gerencia
+      WHERE nivel = 'resumen' AND resumido_en IS NULL AND creado_en >= ? ORDER BY creado_en DESC LIMIT 30`, [ahora - 2 * DIA]);
+
+  const sinPin = (await filas(db, `SELECT nombre FROM empleados WHERE COALESCE(pin_hash, '') = '' ORDER BY nombre`)).map((e) => e.nombre);
+  // Sin ficha de horario: solo en los centros que ya usan el horario automático.
+  const sinFicha = (await filas(db, `SELECT e.nombre FROM empleados e
+      WHERE LOWER(TRIM(COALESCE(e.centro, ''))) IN (SELECT DISTINCT LOWER(TRIM(centro)) FROM horario_fichas)
+        AND NOT EXISTS (SELECT 1 FROM horario_fichas f WHERE LOWER(TRIM(f.empleado)) = LOWER(TRIM(e.nombre)) AND f.activo = 1)
+      ORDER BY e.nombre`)).map((e) => e.nombre);
+  const avisosGerencia = Number((await filas(db, 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', [GERENCIA]))[0]?.n || 0);
+
+  const pendientes = correcciones.length + semanas.length + sinCerrar.length + cajas.length
+    + incidencias.length + tareas.length + paraRevisar.length;
+  return {
+    hoy, pendientes, correcciones, semanas, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro,
+    equipo: { sinPin, sinFicha, avisosGerencia },
+  };
+}

@@ -210,3 +210,15 @@ test('volver a validar una semana ya publicada avisa de que ha cambiado', async 
   await alValidarSemana(db, '2027-W02', CENTRO, deps);
   assert.equal(enviados[0].titulo, 'Ha cambiado tu horario');
 });
+
+test('Hoy: solo para responsables; «Visto» se guarda', async () => {
+  const nadie = await llamar(peticion({ query: { modulo: 'hoy' } }));
+  assert.equal(nadie.statusCode, 403);
+  const res = await llamar(peticion({ query: { modulo: 'hoy' }, headers: gerenciaH() }));
+  assert.equal(res.statusCode, 200);
+  assert.ok('pendientes' in res.body && 'equipo' in res.body);
+  const v = await llamar(peticion({ method: 'POST', query: { modulo: 'hoy', accion: 'visto' }, headers: gerenciaH(), body: { tipo: 'caja', ref: '7' } }));
+  assert.equal(v.statusCode, 200);
+  const mal = await llamar(peticion({ method: 'POST', query: { modulo: 'hoy', accion: 'visto' }, headers: gerenciaH(), body: { tipo: 'otra', ref: '7' } }));
+  assert.equal(mal.statusCode, 400);
+});
