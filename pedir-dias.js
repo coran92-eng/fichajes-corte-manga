@@ -3,6 +3,15 @@
 const API = '/api/horarios';
 const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 const OPCIONES_PREF = [['manana', 'Mañana'], ['tarde', 'Tarde'], ['librar', 'Librar'], ['igual', 'Da igual']];
+// Lo habitual (preferencias) se enseña en gris en cada día de la semana: una sola tabla para pedir.
+const TEXTO_HABITUAL = { manana: 'Sueles preferir mañana', tarde: 'Sueles preferir tarde', librar: 'Sueles preferir librar' };
+const BOTON_HABITUAL = { manana: 'manana', tarde: 'tarde', librar: 'libre' };
+
+/** 1 = lunes … 7 = domingo, como guarda las preferencias la API. */
+function diaSemanaIso(fecha) {
+    const d = new Date(`${fecha}T12:00:00Z`).getUTCDay();
+    return String(d === 0 ? 7 : d);
+}
 
 let estado = null;
 let prefs = {};
@@ -69,6 +78,8 @@ function pintarSemana() {
     cont.innerHTML = '';
     for (const d of estado.dias) {
         const mia = estado.mias.find((p) => p.fecha === d.fecha);
+        const pref = estado.preferencias?.[diaSemanaIso(d.fecha)];
+        const habitual = TEXTO_HABITUAL[pref] ? pref : null;
         const div = document.createElement('div');
         div.className = 'dia' + (mia ? ' mio' : '');
         const textoPlazas = d.quedan > 0 ? `Quedan ${d.quedan} ${d.quedan === 1 ? 'plaza' : 'plazas'} para librar` : 'Completo para librar';
@@ -77,6 +88,7 @@ function pintarSemana() {
                 <span class="dia-nombre">${nombreDia(d.fecha)}</span>
                 <span class="plazas ${d.quedan > 0 ? '' : 'completo'}">${textoPlazas}</span>
             </div>
+            ${habitual && !mia ? `<div class="habitual">${TEXTO_HABITUAL[habitual]}</div>` : ''}
             <div class="opciones">
                 <button type="button" class="op" data-tipo="libre">Librar</button>
                 <button type="button" class="op" data-tipo="manana">Mañana</button>
@@ -91,6 +103,7 @@ function pintarSemana() {
                 b.addEventListener('click', () => quitar(mia.id));
                 return;
             }
+            if (!mia && habitual && BOTON_HABITUAL[habitual] === tipo) b.classList.add('sugerida');
             const bloqueado = !estado.tieneFicha || !!mia || (tipo === 'libre' && (d.quedan <= 0 || tieneLibre));
             b.disabled = bloqueado;
             b.addEventListener('click', () => pedir(d.fecha, tipo));
@@ -101,6 +114,9 @@ function pintarSemana() {
 
 function pintarPreferencias() {
     mostrar('prefsCard', true);
+    // Plegado si hay semana abierta (lo principal es pedir); abierto si no, porque es lo único que se puede hacer.
+    if (!pintarPreferencias.hecho) document.getElementById('prefsCard').open = !estado.semana;
+    pintarPreferencias.hecho = true;
     prefs = { ...estado.preferencias };
     const cont = document.getElementById('prefs');
     cont.innerHTML = '';
@@ -155,8 +171,10 @@ async function guardarPreferencias() {
     const b = document.getElementById('btnGuardarPrefs');
     b.disabled = true;
     const r = await api('PUT', { modulo: 'preferencias' }, prefs);
-    toast(r.ok ? 'Preferencias guardadas' : (r.datos.error || 'No se han podido guardar.'));
-    if (!r.ok) b.disabled = false;
+    toast(r.ok ? 'Guardado' : (r.datos.error || 'No se ha podido guardar.'));
+    if (!r.ok) { b.disabled = false; return; }
+    estado.preferencias = { ...prefs };
+    pintarSemana();
 }
 
 // ── Avisos (web push) ──────────────────────────────────────────────────────────────────────
