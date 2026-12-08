@@ -310,6 +310,14 @@
             </div>
         </div>
 
+        <a href="/cambios-turno.html" id="btnCambios" style="display:none;margin:0 0 12px;padding:11px 14px;border-radius:10px;background:#7c3aed;color:white;font-weight:600;text-decoration:none;text-align:center">
+            Cambiar o ceder un turno
+        </a>
+        <script>
+            // Solo en el móvil de cada uno, con su PIN: en el iPad del bar no hay de quién.
+            try { if (JSON.parse(localStorage.getItem('sesionEmpleado') || 'null')?.sesion) document.getElementById('btnCambios').style.display = 'block'; } catch {}
+        </script>
+
         <div class="tabs">
             <button class="tab active" data-tab="general">General (todos)</button>
             <button class="tab" data-tab="mio">Mi horario</button>

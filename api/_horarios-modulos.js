@@ -22,6 +22,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
+import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
@@ -464,6 +465,24 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return res.status(200).send(aCsv(informe));
     }
     return responder([200, informe]);
+  }
+
+  if (q.modulo === 'cambios') {
+    // Cambios de turno: la persona pide y responde; encargado o gerencia aprueba.
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    const cuerpo = req.body || {};
+    if (req.method === 'POST' && q.accion === 'resolver') {
+      if (quien.rol !== 'responsable') return responder([403, { error: 'Lo aprueba el encargado o gerencia.' }]);
+      return responder(await resolverCambio(db, cuerpo, quien.nivel, req, d, d.ahora()));
+    }
+    if (quien.rol !== 'empleado') return responder([403, { error: 'Esto es para cada persona del equipo, con su PIN.' }]);
+    if (req.method === 'GET') return responder([200, await verCambios(db, quien.nombre, d.ahora())]);
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    if (q.accion === 'pedir') return responder(await pedirCambio(db, quien.nombre, cuerpo, d, d.ahora()));
+    if (q.accion === 'responder') return responder(await responderCambio(db, quien.nombre, { id: cuerpo.id, acepta: cuerpo.acepta === true }, d, d.ahora()));
+    if (q.accion === 'cancelar') return responder(await cancelarCambio(db, quien.nombre, cuerpo, d.ahora()));
+    return responder([400, { error: 'Acción desconocida' }]);
   }
 
   if (q.modulo === 'mis-horas') {

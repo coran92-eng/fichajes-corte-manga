@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/icono.svg" type="image/svg+xml">
+    <script src="/api-cliente.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#203828">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icono-180.png">
+    <title>Cambios de turno · Fichaje</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f3f4f6;
+            min-height: 100dvh; padding: 16px 16px 40px; color: #1f2937; }
+        main { max-width: 640px; margin: 0 auto; }
+        .volver { background: none; border: none; color: #2563eb; font: 600 15px inherit; padding: 4px 0; cursor: pointer; margin-bottom: 6px; }
+        h1 { font-size: 24px; }
+        .sub { color: #6b7280; font-size: 14px; }
+        .mes { display: flex; align-items: center; justify-content: space-between; background: white; border-radius: 12px; padding: 4px;
+            margin: 14px 0 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .mes b { text-transform: capitalize; font-size: 16px; }
+        .plano { background: none; border: none; font-size: 22px; padding: 6px 14px; cursor: pointer; color: #1f2937; }
+        .plano:disabled { opacity: .25; }
+        .resumen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+        .dato { background: white; border-radius: 12px; padding: 10px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .dato > span { color: #6b7280; font-size: 12px; display: block; }
+        .dato b { font-size: 20px; }
+        .mas { color: #047857; } .menos { color: #b91c1c; }
+        .card { background: white; border-radius: 12px; padding: 4px 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .card h2 { font-size: 15px; padding: 12px 0 6px; }
+        .dia { border-top: 1px solid #f3f4f6; padding: 11px 0; }
+        .dia:first-of-type { border-top: none; }
+        .fila { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+        .fecha { font-weight: 700; text-transform: capitalize; }
+        .horas { font-weight: 700; font-variant-numeric: tabular-nums; }
+        .linea { color: #6b7280; font-size: 13px; margin-top: 2px; }
+        .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; align-items: center; }
+        .chip { border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; }
+        .c-rojo { background: #fee2e2; color: #991b1b; } .c-ambar { background: #fef3c7; color: #92400e; }
+        .c-gris { background: #f3f4f6; color: #4b5563; } .c-azul { background: #dbeafe; color: #1e40af; } .c-verde { background: #d1fae5; color: #065f46; }
+        button, .boton { font: inherit; border: none; border-radius: 10px; cursor: pointer; font-weight: 600; padding: 10px 14px; font-size: 14px; }
+        .azul { background: #2563eb; color: white; } .gris { background: #e5e7eb; color: #1f2937; }
+        .enlace { background: none; color: #2563eb; padding: 2px 0; font-size: 13px; margin-left: auto; }
+        .ancho { width: 100%; margin-bottom: 12px; }
+        .vacio { text-align: center; padding: 24px 8px; color: #6b7280; }
+        .hidden { display: none !important; }
+        .velo { position: fixed; inset: 0; background: rgba(17,24,39,.45); display: flex; align-items: flex-end; justify-content: center; z-index: 20; }
+        .hoja { background: white; width: 100%; max-width: 640px; border-radius: 16px 16px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); max-height: 90dvh; overflow-y: auto; }
+        .hoja h3 { font-size: 18px; margin-bottom: 4px; }
+        .opciones { display: grid; gap: 8px; margin: 12px 0; }
+        .opciones label { display: flex; gap: 10px; align-items: center; border: 1px solid #e5e7eb; border-radius: 10px; padding: 10px 12px; font-size: 15px; }
+        .opciones input { width: 18px; height: 18px; }
+        .campo { margin-bottom: 10px; }
+        .campo label { display: block; font-size: 13px; color: #6b7280; margin-bottom: 4px; }
+        .campo input, .campo select, .campo textarea { width: 100%; font: inherit; font-size: 16px; padding: 10px; border: 1px solid #d1d5db; border-radius: 10px; }
+        .acciones { display: flex; gap: 8px; margin-top: 6px; } .acciones button { flex: 1; }
+        #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: white; z-index: 30;
+            padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
+        #toast.visible { opacity: 1; }
+        .turno { border-top: 1px solid #f3f4f6; padding: 11px 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+        .turno:first-of-type { border-top: none; }
+        .turno .que { flex: 1 1 200px; }
+        .turno .que b { display: block; text-transform: capitalize; }
+        .botones { display: flex; gap: 6px; align-items: center; }
+        .botones button { padding: 8px 12px; font-size: 13px; }
+        .verde { background: #059669; color: white; } .rojo { background: #fee2e2; color: #991b1b; }
+    </style>
+</head>
+<body>
+<main>
+    <button class="volver" id="btnVolver" type="button">‹ Volver al horario</button>
+    <h1>Cambios de turno</h1>
+    <p class="sub" id="quien">Cargando…</p>
+    <p class="sub" style="margin-top:6px">Cede un turno o cámbialo por uno de un compañero. Cuando él o ella acepte, lo aprueba el encargado o gerencia, y entonces cambia vuestro horario.</p>
+
+    <div id="contenido" style="margin-top:14px">
+        <div class="card hidden" id="recCard"><h2>Te piden un cambio</h2><div id="recibidas"></div></div>
+        <div class="card"><h2>Tus próximos turnos</h2><div id="mios"><div class="vacio">Cargando…</div></div></div>
+        <div class="card hidden" id="envCard"><h2>Lo que has pedido</h2><div id="enviadas"></div></div>
+    </div>
+</main>
+
+<div class="velo hidden" id="velo">
+    <form class="hoja" id="hoja">
+        <h3>Cambiar o ceder</h3>
+        <p class="sub" id="hojaSub"></p>
+        <div class="campo" style="margin-top:12px"><label for="selCompa">¿Con quién?</label><select id="selCompa"></select></div>
+        <div class="opciones" id="opciones">
+            <label><input type="radio" name="modo" value="ceder" checked> Que lo haga él o ella</label>
+            <label><input type="radio" name="modo" value="cambiar"> A cambio de uno suyo</label>
+        </div>
+        <div class="campo hidden" id="campoSuyo"><label for="selSuyo">¿Cuál de sus turnos haces tú?</label><select id="selSuyo"></select></div>
+        <div class="campo"><label for="inMensaje">Mensaje (opcional)</label><input id="inMensaje" maxlength="200" placeholder="Por ejemplo: tengo médico"></div>
+        <div class="acciones">
+            <button class="gris" type="button" id="btnCancelar">Cancelar</button>
+            <button class="azul" type="submit" id="btnEnviar">Pedírselo</button>
+        </div>
+    </form>
+</div>
+<div id="toast"></div>
+<script src="/cambios-turno.js"></script>
+</body>
+</html>
