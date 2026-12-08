@@ -115,12 +115,16 @@ export async function registroDeJornada(db, { empleado, desde, hasta }) {
   }
   const dias = [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
 
-  const correcciones = (await db.execute({
+  let filasCorr = [];
+  try {
+    filasCorr = (await db.execute({
     sql: `SELECT fecha, tipo_solicitud, tipo_fichaje, hora_original, hora_propuesta, estado, resuelto_en, resuelto_por
           FROM solicitudes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ? AND estado = 'aprobada'
           ORDER BY fecha, resuelto_en`,
     args: [empleado, desde, hasta],
-  })).rows.map((c) => ({
+    })).rows;
+  } catch { /* sin tabla de correcciones todavía */ }
+  const correcciones = filasCorr.map((c) => ({
     fecha: c.fecha, que: c.tipo_solicitud, fichaje: String(c.tipo_fichaje).replace(/_/g, ' '),
     antes: String(c.hora_original || '').slice(0, 5), despues: String(c.hora_propuesta || '').slice(0, 5),
     aprobada_el: c.resuelto_en ? fechaMadrid(Number(c.resuelto_en)) : '',

@@ -21,6 +21,7 @@ import { revisarReloj } from './_reloj.js';
 import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
+import { misHoras } from './_mis-horas.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
@@ -463,6 +464,16 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return res.status(200).send(aCsv(informe));
     }
     return responder([200, informe]);
+  }
+
+  if (q.modulo === 'mis-horas') {
+    // El mes de cada persona, visto por ella misma (gerencia tiene Horas para nóminas).
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    if (quien.rol !== 'empleado') return responder([403, { error: 'Esto es para cada persona del equipo, con su PIN.' }]);
+    try { return responder([200, await misHoras(db, { nombre: quien.nombre, mes: q.mes, ahora: d.ahora() })]); }
+    catch (e) { return responder([400, { error: e.message }]); }
   }
 
   if (q.modulo === 'registro') {
