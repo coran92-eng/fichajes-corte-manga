@@ -125,7 +125,32 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
     }
     arrancar();
+    comprobarSesionGuardada();
 });
+
+/**
+ * La sesión guardada en el móvil deja de valer si a la persona le cambian el
+ * PIN. Sin esta comprobación la app la seguía dando por dentro y las pantallas
+ * que sí preguntan al servidor («Pedir días», «Mis horas») la mandaban a entrar
+ * aquí… en bucle. Solo se borra con un «no» claro del servidor: sin red se
+ * sigue como estaba, para poder fichar sin cobertura.
+ */
+async function comprobarSesionGuardada() {
+    if (esIpadDelLocal() || !sesionEmpleado()) return;
+    let r;
+    try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 6000);
+        r = await fetch('/api/horarios?modulo=push', { headers: { 'X-Sesion-Empleado': testigoSesion() }, signal: ctrl.signal, cache: 'no-store' });
+        clearTimeout(t);
+    } catch { return; }
+    if (r.status !== 401) return;
+    try {
+        localStorage.removeItem('sesionEmpleado');
+        sessionStorage.setItem('avisoPin', 'Tu sesión ya no vale (puede que te hayan cambiado el PIN). Entra otra vez.');
+    } catch {}
+    window.location.reload();
+}
 
 function arrancar() {
     document.getElementById('centroBadge').textContent = centroActual;
@@ -180,6 +205,10 @@ function mostrarTecladoPin() {
     let marcado = '';
     let enviando = false;
     pantalla.classList.add('visible');
+    try {
+        const aviso = sessionStorage.getItem('avisoPin');
+        if (aviso) { errorEl.textContent = aviso; sessionStorage.removeItem('avisoPin'); }
+    } catch {}
 
     const pintar = () => {
         puntos.innerHTML = Array.from({ length: LARGO }, (_, i) =>

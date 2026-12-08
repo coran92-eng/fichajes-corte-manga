@@ -16,6 +16,14 @@ function diaSemanaIso(fecha) {
 let estado = null;
 let prefs = {};
 
+/** Sesión que el servidor ya no acepta (p. ej. le cambiaron el PIN): se olvida para que «entrar» pida el PIN otra vez. */
+function olvidarSesionCaducada() {
+    try {
+        localStorage.removeItem('sesionEmpleado');
+        sessionStorage.setItem('avisoPin', 'Tu sesión ya no vale (puede que te hayan cambiado el PIN). Entra otra vez.');
+    } catch {}
+}
+
 function sesion() {
     try {
         const s = JSON.parse(localStorage.getItem('sesionEmpleado') || 'null');
@@ -147,7 +155,7 @@ async function cargar() {
     if (!s) { mostrar('sinSesion', true); return; }
     document.getElementById('saludo').textContent = `Hola, ${s.nombre}`;
     const r = await api('GET', { modulo: 'mis-dias' });
-    if (r.status === 401) { mostrar('sinSesion', true); return; }
+    if (r.status === 401) { olvidarSesionCaducada(); mostrar('sinSesion', true); return; }
     if (!r.ok) { toast(r.datos.error || 'No se ha podido cargar. Prueba otra vez.'); return; }
     estado = r.datos;
     pintarSemana();

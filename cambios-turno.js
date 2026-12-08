@@ -27,6 +27,14 @@ async function api(metodo, url, cuerpo) {
     } catch { return { ok: false, status: 0, datos: { error: 'Sin conexión. Prueba otra vez.' } }; }
 }
 
+/** Sesión que el servidor ya no acepta (p. ej. le cambiaron el PIN): se olvida para que «entrar» pida el PIN otra vez. */
+function olvidarSesionCaducada() {
+    try {
+        localStorage.removeItem('sesionEmpleado');
+        sessionStorage.setItem('avisoPin', 'Tu sesión ya no vale (puede que te hayan cambiado el PIN). Entra otra vez.');
+    } catch {}
+}
+
 const sinSesion = () => {
     $('quien').textContent = '';
     $('contenido').innerHTML = '<div class="card"><div class="vacio">Entra con tu PIN en la pantalla de fichar, en tu móvil, para cambiar turnos.</div></div>';
@@ -34,6 +42,7 @@ const sinSesion = () => {
 
 async function cargar() {
     const r = await api('GET', '/api/horarios?modulo=cambios');
+    if (r.status === 401) olvidarSesionCaducada();
     if (r.status === 401 || r.status === 403) return sinSesion();
     if (!r.ok) { $('mios').innerHTML = `<div class="vacio">${esc(r.datos.error || 'No se pudo cargar.')}</div>`; return; }
     datos = r.datos;
