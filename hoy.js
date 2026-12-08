@@ -80,6 +80,10 @@ function pintar(h) {
         `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
     ))));
 
+    bloques.push(tarjeta('Horas de festivos declaradas', (h.declaraciones || []).map((x) => item(
+        `${esc(x.empleado)} ha declarado ${x.lineas} ${x.lineas === 1 ? 'día' : 'días'}`, 'Festivos de antes de la app: compruébalos y apruébalos para que entren en su bolsa.',
+        `<a class="boton azul" href="/persona.html?nombre=${encodeURIComponent(x.empleado)}">Revisar</a>`))));
+
     bloques.push(tarjeta('Horarios hechos a mano por validar', (h.horariosManuales || []).map((s) => item(
         `Semana del ${ddmm(s.lunes)} · ${esc(s.centro)}`, `${s.turnos} ${s.turnos === 1 ? 'turno' : 'turnos'} sin validar, hechos en Horario de turno.`,
         `<a class="boton gris" href="/horario-encargado.html">Revisar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`))));

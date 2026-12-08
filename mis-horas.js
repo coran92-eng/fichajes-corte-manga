@@ -63,7 +63,7 @@ function pintar() {
     const v = datos.saldo?.vacaciones;
     const saldo = v ? ` Vacaciones de ${datos.mes.slice(0, 4)}: te quedan ${v.quedan} días${v.planificadas ? ` (y ${v.planificadas} ya planificados)` : ''}.` : '';
     $('bolsaCard').classList.toggle('hidden', !datos.bolsa);
-    if (datos.bolsa) pintarBolsa($('bolsa'), datos.bolsa, { gerencia: false });
+    if (datos.bolsa) pintarBolsa($('bolsa'), datos.bolsa, { gerencia: false, empleado: true, alCambiar: cargar, aviso: toast });
     $('nota').textContent = (s.hasta
         ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias} días de ausencia, que no cuentan` : ''}.`
         : 'Este mes aún no tiene días cerrados.') + saldo;
