@@ -156,6 +156,8 @@ async function cargar() {
 }
 
 async function pedir(fecha, tipo) {
+    // Mientras se guarda, nada más se puede tocar: dos toques seguidos salían a la vez.
+    document.querySelectorAll('#dias .op').forEach((b) => { b.disabled = true; });
     const r = await api('POST', { modulo: 'mis-dias' }, { fecha, tipo });
     toast(r.ok ? (tipo === 'libre' ? 'Día libre reservado' : 'Apuntado') : (r.datos.error || 'No se ha podido.'));
     await cargar();

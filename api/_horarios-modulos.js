@@ -11,7 +11,7 @@
  */
 import { validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado } from './_tareas-lib.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
-import { areaDePlaza, comprobarPeticion, sumarDiasIso } from './_horarios-reglas.js';
+import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana } from './_horarios-reglas.js';
 import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, llavesVapid } from './_push.js';
 import { atenderMotor, esDelMotor, llaveDeLaApp } from './_horarios-motor.js';
 import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
@@ -142,21 +142,38 @@ async function pedirDia(db, emp, ficha, body, d) {
       AND substr(fecha, 1, 7) = ?`, [emp.nombre, String(fecha || '').slice(0, 7)]),
   });
   if (!ok.ok) return [409, { error: ok.motivo }];
-  // La plaza se comprueba otra vez dentro del mismo INSERT: una sola sentencia es atómica, así que si
-  // dos piden a la vez la última plaza, solo una fila entra (sin transacciones interactivas).
+  // Las reglas de «libre» se comprueban otra vez dentro del mismo INSERT: una sola sentencia es
+  // atómica (sin transacciones interactivas). Así, si dos piden a la vez la última plaza, solo
+  // entra una; y si alguien toca «Librar» en dos días antes de que la pantalla bloquee el resto
+  // (pasó: dos libres en la misma semana), solo entra el primero.
   const valores = [centro, semana.lunes, ficha.empleado, fecha, tipo, tipo === 'libre' ? area : '', d.ahora()];
+  const esMio = 'LOWER(TRIM(empleado)) = LOWER(TRIM(?))';
+  const yaLibreSemana = `EXISTS (SELECT 1 FROM horario_peticiones WHERE ${esMio} AND lunes = ? AND tipo = 'libre')`;
+  // Sábado, domingo o festivo: uno al mes (solo si el día pedido es uno de esos).
+  const cuentaFinde = esFinDeSemana(fecha) || (await q('SELECT 1 FROM horario_festivos WHERE fecha = ?', [fecha])).length > 0;
+  const yaFindeMes = `EXISTS (SELECT 1 FROM horario_peticiones p WHERE ${esMio.replace('empleado', 'p.empleado')} AND p.tipo = 'libre'
+    AND substr(p.fecha, 1, 7) = ? AND (strftime('%w', p.fecha) IN ('0', '6') OR p.fecha IN (SELECT fecha FROM horario_festivos)))`;
   try {
     const r = tipo === 'libre'
       ? await db.execute({
         sql: `INSERT INTO horario_peticiones (centro, lunes, empleado, fecha, tipo, area, creado_en)
-              SELECT ?, ?, ?, ?, ?, ?, ? WHERE (${contar}) < COALESCE((${cupo}), 0)`,
-        args: [...valores, centro, fecha, area, centro, fecha, area],
+              SELECT ?, ?, ?, ?, ?, ?, ? WHERE (${contar}) < COALESCE((${cupo}), 0)
+                AND NOT ${yaLibreSemana}${cuentaFinde ? ` AND NOT ${yaFindeMes}` : ''}`,
+        args: [...valores, centro, fecha, area, centro, fecha, area, ficha.empleado, semana.lunes,
+          ...(cuentaFinde ? [ficha.empleado, String(fecha).slice(0, 7)] : [])],
       })
       : await db.execute({
         sql: `INSERT INTO horario_peticiones (centro, lunes, empleado, fecha, tipo, area, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?)`,
         args: valores,
       });
-    if (!Number(r.rowsAffected)) return [409, { error: 'No quedan plazas ese día.' }];
+    if (!Number(r.rowsAffected)) {
+      // Se repite la comprobación para decir el motivo exacto.
+      const libre = (await q(`SELECT 1 FROM horario_peticiones WHERE ${esMio} AND lunes = ? AND tipo = 'libre'`, [ficha.empleado, semana.lunes])).length;
+      if (libre) return [409, { error: 'Ya tienes un día libre pedido esta semana. El segundo lo pone el horario pegado a ese.' }];
+      const finde = cuentaFinde && (await q(yaFindeMes.replace(/^EXISTS /, 'SELECT EXISTS ') + ' AS n', [ficha.empleado, String(fecha).slice(0, 7)]))[0]?.n;
+      if (Number(finde)) return [409, { error: 'Ya has pedido un sábado, domingo o festivo este mes.' }];
+      return [409, { error: 'No quedan plazas ese día.' }];
+    }
     return [201, { ok: true, id: Number(r.lastInsertRowid) }];
   } catch (e) {
     if (/UNIQUE/i.test(String(e?.message))) return [409, { error: 'Ya tienes una petición ese día. Quítala antes.' }];
