@@ -187,3 +187,30 @@ test('solo se despierta al motor para los locales que ya lleva (nunca empieza un
   await reloj();                       // sin semanas: solo Corte de Manga
   assert.deepEqual(llamadas.map((l) => l[1].inputs.centro), [CM]);
 });
+
+test('reabrir el plazo: descarta la propuesta del motor (no lo puesto a mano) y vuelve a admitir peticiones', async () => {
+  const L = '2027-01-11';
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen) VALUES (?, ?, ?, ?, 'generada', '{\"horas\":{}}')",
+    args: [CM, L, T0 - 600 * MIN, T0 + 10 * 24 * 60 * MIN] });
+  const turno = (empleado, fecha, notas, estado = 'pendiente') => db.execute({
+    sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en, notas) VALUES (?, ?, ?, '10:00', '18:00', '2027-W02', ?, 1, ?)",
+    args: [empleado, CM, fecha, estado, notas],
+  });
+  await turno('Paola', '2027-01-11', 'auto');
+  await turno('Paola', '2027-01-12', '');                   // puesto a mano: se queda
+  await turno('Paola', '2027-01-13', 'auto', 'validado');   // validado: se queda
+  await db.execute({ sql: "INSERT INTO horario_huecos (centro, lunes, fecha, area, inicio, fin) VALUES (?, ?, '2027-01-11', 'sala', '20:00', '23:00')", args: [CM, L] });
+  const reabrir = (headers) => llamar(peticion({ method: 'POST', query: { modulo: 'gestion', accion: 'reabrir', lunes: L, centro: CM }, headers }));
+  assert.equal((await reabrir({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') })).statusCode, 403, 'solo gerencia');
+  const r = await reabrir(adm());
+  assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+  assert.match(r.body.mensaje, /reabierto/i);
+  const s = (await db.execute({ sql: 'SELECT estado FROM horario_semanas WHERE lunes = ?', args: [L] })).rows[0];
+  assert.equal(s.estado, 'abierta');
+  const quedan = (await db.execute("SELECT fecha FROM horarios WHERE empleado = 'Paola' ORDER BY fecha")).rows.map((f) => f.fecha);
+  assert.deepEqual(quedan, ['2027-01-12', '2027-01-13']);
+  assert.equal((await db.execute('SELECT COUNT(*) AS n FROM horario_huecos')).rows[0].n, 0);
+  // Con el plazo ya pasado no se puede reabrir.
+  await db.execute({ sql: "UPDATE horario_semanas SET estado = 'generada', cierra_en = ? WHERE lunes = ?", args: [T0 - MIN, L] });
+  assert.equal((await reabrir(adm())).statusCode, 409);
+});
