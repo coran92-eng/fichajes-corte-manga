@@ -112,7 +112,7 @@ async function enviar(e) {
     cargar();
 }
 
-$('btnVolver').addEventListener('click', () => { location.href = '/horario-empleado.html'; });
+$('btnVolver').addEventListener('click', () => { location.href = '/mi-semana.html'; });
 $('contenido').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;

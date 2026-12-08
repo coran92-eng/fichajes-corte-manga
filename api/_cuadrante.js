@@ -12,11 +12,21 @@
  * con el nombre de quien lo cubre si ya se ha puesto en «Turnos para extras».
  *
  * Gerencia y el encargado ven también la propuesta sin validar; el equipo, solo
- * cuando la semana está publicada (todo validado), y solo la de su local.
+ * cuando la semana está publicada (gerencia la ha validado), y solo la de su
+ * local. Si después se retoca un turno, la semana sigue a la vista y ese día
+ * sale «en revisión» (sin enseñar el cambio) hasta que gerencia lo valide.
+ *
+ * Gerencia ve además las peticiones de la semana y si se han cumplido, con las
+ * mismas fronteras que el motor: mañana = acaba como tarde a las 19:00; tarde =
+ * empieza a las 15:30 o más tarde.
  */
 const HASTA_ABIERTA = '9999-12-31';
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 const ORDEN_AREA = { sala: 0, cocina: 1 };
+const DIAS_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+const FIN_MANANA = 19 * 60;
+const INICIO_TARDE = 15 * 60 + 30;
+const ORDEN_ESTADO = { no_cumplida: 0, ausente: 1, libra: 2, cumplida: 3 };
 const norm = (s) => String(s || '').trim().toLowerCase();
 const hhmm = (x) => String(x || '').slice(0, 5);
 const minutos = (x) => { const [h, m] = hhmm(x).split(':').map(Number); return h * 60 + m; };
@@ -53,20 +63,40 @@ export async function semanaPublicada(db, { centro, lunes }) {
     args: [centro, lunes, sumarDias(lunes, 6)],
   })).rows[0];
   const validados = Number(r?.validados || 0), pendientes = Number(r?.pendientes || 0);
-  return { publicado: validados > 0 && pendientes === 0, validados, pendientes };
+  // Publicada = gerencia la ha validado (aunque luego se haya retocado algún turno).
+  return { publicado: validados > 0, validados, pendientes };
 }
 
-export async function cuadranteSemana(db, { centro, lunes, soloValidado = false }) {
+const horaTxt = (h) => `${hhmm(h.hora_entrada)}–${hhmm(h.hora_salida)}`;
+
+/** Cada petición de la semana con lo que al final le ha tocado ese día. */
+function peticionesConEstado(peticiones, turnos, ausencias) {
+  return peticiones.map((p) => {
+    const k = norm(p.empleado);
+    const fecha = String(p.fecha);
+    const tipo = String(p.tipo);
+    const i = Math.round((Date.parse(`${fecha}T00:00:00Z`) - Date.parse(`${p.lunes}T00:00:00Z`)) / 86400000);
+    const base = { empleado: String(p.empleado).trim(), fecha, dia: `${DIAS_CORTOS[i] ?? ''} ${Number(fecha.slice(8, 10))}`, tipo };
+    const a = ausencias.find((x) => x.k === k && x.desde <= fecha && fecha <= x.hasta);
+    if (a) return { ...base, estado: 'ausente', tiene: a.tipo.charAt(0).toUpperCase() + a.tipo.slice(1) };
+    const suyos = turnos.filter((h) => h.fecha === fecha && norm(h.empleado) === k);
+    if (!suyos.length) return { ...base, estado: tipo === 'libre' ? 'cumplida' : 'libra', tiene: 'Libre' };
+    const tiene = suyos.map(horaTxt).join(' y ');
+    let ok = false;
+    if (tipo === 'manana') ok = suyos.every((h) => minutos(h.hora_entrada) + duracion(h.hora_entrada, h.hora_salida) <= FIN_MANANA);
+    if (tipo === 'tarde') ok = suyos.every((h) => minutos(h.hora_entrada) >= INICIO_TARDE);
+    return { ...base, estado: ok ? 'cumplida' : 'no_cumplida', tiene };
+  }).sort((x, y) => ORDEN_ESTADO[x.estado] - ORDEN_ESTADO[y.estado] || x.fecha.localeCompare(y.fecha) || x.empleado.localeCompare(y.empleado));
+}
+
+export async function cuadranteSemana(db, { centro, lunes, soloValidado = false, conPeticiones = false }) {
   const domingo = sumarDias(lunes, 6);
   const turnos = (await db.execute({
     sql: `SELECT empleado, fecha, hora_entrada, hora_salida, estado, rol_primera, hora_cambio, rol_segunda, hora_descanso
           FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?
           ORDER BY fecha, hora_entrada`,
     args: [centro, lunes, domingo],
-  })).rows.filter((h) => {
-    const e = norm(h.estado);
-    return e !== 'rechazado' && (!soloValidado || e === 'validado');
-  });
+  })).rows.filter((h) => norm(h.estado) !== 'rechazado');
   const equipo = (await db.execute({
     sql: `SELECT empleado, alta, baja FROM horario_fichas
           WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND activo = 1 ORDER BY rowid`,
@@ -101,13 +131,16 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false 
       if (a) return { empleado: nombre, tipo: 'ausencia', ausencia: a.tipo, tramos: [], descanso: '', horas: 0, pendiente: false };
       const p = porPersona.get(k);
       if (!p) return { empleado: nombre, tipo: 'libre', tramos: [], descanso: '', horas: 0, pendiente: false };
-      const min = p.turnos.reduce((n, h) => n + duracion(h.hora_entrada, h.hora_salida), 0);
+      // El equipo solo ve lo validado; si ese día tiene un cambio sin validar, «en revisión».
+      const vistos = soloValidado ? p.turnos.filter((h) => norm(h.estado) === 'validado') : p.turnos;
+      if (!vistos.length) return { empleado: p.nombre, tipo: 'revision', tramos: [], descanso: '', horas: 0, pendiente: true };
+      const min = vistos.reduce((n, h) => n + duracion(h.hora_entrada, h.hora_salida), 0);
       return {
         empleado: p.nombre, tipo: 'turno',
-        tramos: p.turnos.flatMap(tramosDe),
-        descanso: hhmm(p.turnos.find((h) => h.hora_descanso)?.hora_descanso || ''),
+        tramos: vistos.flatMap(tramosDe),
+        descanso: hhmm(vistos.find((h) => h.hora_descanso)?.hora_descanso || ''),
         horas: Math.round((min / 60) * 100) / 100,
-        pendiente: p.turnos.some((h) => norm(h.estado) !== 'validado'),
+        pendiente: vistos.some((h) => norm(h.estado) !== 'validado'),
       };
     };
     const filas = [];
@@ -132,5 +165,14 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false 
     }
     dias.push({ fecha, nombre: DIAS[i], filas });
   }
-  return { centro, lunes, domingo, publicado, pendientes, dias };
+  const salida = { centro, lunes, domingo, publicado, pendientes, dias };
+  if (conPeticiones) {
+    const peticiones = (await db.execute({
+      sql: `SELECT empleado, fecha, tipo, lunes FROM horario_peticiones
+            WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?`,
+      args: [centro, lunes, domingo],
+    })).rows;
+    salida.peticiones = peticionesConEstado(peticiones, turnos, ausencias);
+  }
+  return salida;
 }

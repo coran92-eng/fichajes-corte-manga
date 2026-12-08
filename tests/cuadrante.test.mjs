@@ -130,3 +130,48 @@ test('los turnos para extras salen como filas: «EXTRA 1», «EXTRA 2»… o el 
   assert.equal(r.body.dias[0].filas.filter((f) => f.empleado === 'Bruno').length, 1, 'sin duplicar a quien ya tiene turno');
   assert.ok(!r.body.dias.flatMap((d) => d.filas).some((f) => f.hueco && f.tramos[0].desde === '10:00'), 'otro local no sale');
 });
+
+const ADMIN = { 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') };
+
+test('gerencia ve las peticiones de la semana: cuáles se han cumplido y cuáles no', async () => {
+  const pide = (empleado, fecha, tipo) => db.execute({
+    sql: 'INSERT INTO horario_peticiones (centro, lunes, empleado, fecha, tipo, area, creado_en) VALUES (?, ?, ?, ?, ?, ?, 1)',
+    args: [CM, LUNES, empleado, fecha, tipo, tipo === 'libre' ? 'sala' : ''],
+  });
+  await pide('Paola', '2026-12-07', 'libre');     // trabaja 17-23: no cumplida
+  await pide('Albert', '2026-12-08', 'libre');    // su turno está rechazado: libra, cumplida
+  await pide('Victor', '2026-12-07', 'tarde');    // entra a las 15:00 (la tarde es desde las 15:30): no
+  await pide('Albert', '2026-12-07', 'manana');   // 9-17: acaba antes de las 19:00, cumplida
+  await pide('Jacko', '2026-12-08', 'manana');    // de vacaciones ese día
+  await pide('Paola', '2026-12-10', 'tarde');     // ese día libra
+  const r = await llamar(ADMIN, { centro: CM, lunes: LUNES });
+  assert.equal(r.statusCode, 200);
+  const p = Object.fromEntries(r.body.peticiones.map((x) => [`${x.empleado} ${x.fecha} ${x.tipo}`, x]));
+  assert.equal(p['Paola 2026-12-07 libre'].estado, 'no_cumplida');
+  assert.equal(p['Paola 2026-12-07 libre'].tiene, '17:00–23:00');
+  assert.equal(p['Albert 2026-12-08 libre'].estado, 'cumplida');
+  assert.equal(p['Victor 2026-12-07 tarde'].estado, 'no_cumplida');
+  assert.equal(p['Victor 2026-12-07 tarde'].tiene, '15:00–22:30');
+  assert.equal(p['Albert 2026-12-07 manana'].estado, 'cumplida');
+  assert.equal(p['Jacko 2026-12-08 manana'].estado, 'ausente');
+  assert.equal(p['Paola 2026-12-10 tarde'].estado, 'libra');
+  assert.equal(r.body.peticiones[0].estado, 'no_cumplida', 'las no cumplidas, primero');
+  // Solo gerencia: el encargado y el equipo no las reciben.
+  assert.equal((await llamar(ENC, { centro: CM, lunes: LUNES })).body.peticiones, undefined);
+});
+
+test('una semana publicada sigue a la vista aunque se retoque un turno: ese día sale «en revisión»', async () => {
+  await db.execute("UPDATE horarios SET estado = 'validado' WHERE estado <> 'rechazado'");
+  await db.execute("UPDATE horarios SET estado = 'pendiente' WHERE empleado = 'Albert' AND fecha = '2026-12-07'");
+  const eq = await llamar(PAOLA, { centro: CM, lunes: LUNES });
+  assert.equal(eq.statusCode, 200, 'no desaparece la semana');
+  const lun = eq.body.dias[0];
+  const albert = lun.filas.find((f) => f.empleado === 'Albert');
+  assert.equal(albert.tipo, 'revision');
+  assert.deepEqual(albert.tramos, [], 'sin enseñar el cambio aún sin validar');
+  assert.equal(lun.filas.find((f) => f.empleado === 'Paola').tipo, 'turno');
+  const ger = await llamar(ADMIN, { centro: CM, lunes: LUNES });
+  assert.equal(ger.body.publicado, true);
+  assert.equal(ger.body.pendientes, 1, 'gerencia ve que hay un cambio por validar');
+  assert.equal(ger.body.dias[0].filas.find((f) => f.empleado === 'Albert').tipo, 'turno');
+});

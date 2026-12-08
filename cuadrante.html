@@ -60,13 +60,56 @@
         .rejilla tbody tr:first-child td.total { border-top: 2px solid #111; }
         .rejilla td.banda { text-align: center; font-weight: 800; letter-spacing: 1.5em; font-size: 10px; }
         .rejilla td.barra { text-align: center; font-weight: 800; font-size: 8.5px; color: #111; letter-spacing: .5px; overflow: hidden; white-space: nowrap; }
+        .rejilla td.revision { text-align: center; font-weight: 700; font-size: 9px; background: #fef3c7; color: #92400e; letter-spacing: 1px; }
         .rejilla td.nombre.por-cubrir { background: #fde2ef; color: #be185d; }
         .rejilla tfoot td { height: 16px; border-top: 2px solid #111; border-bottom: 2px solid #111; }
         .rejilla tfoot td:first-child { border-left: 2px solid #111; }
         .rejilla tfoot td:last-child { border-right: 2px solid #111; }
         .rejilla .pendiente td.nombre::after { content: ' ·'; color: #d97706; }
 
+        /* Vista por día (línea de tiempo por áreas) */
+        .a-mi-semana { display: inline-block; color: #203828; font-weight: 700; text-decoration: none; margin-bottom: 8px; }
+        .vistas { display: inline-flex; background: #f3f4f6; border-radius: 10px; padding: 3px; gap: 2px; margin-bottom: 10px; }
+        .vistas button { background: none; padding: 7px 12px; border-radius: 8px; color: #374151; min-height: 36px; }
+        .vistas button.activa { background: #fff; color: #111; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+        .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 6px; -webkit-overflow-scrolling: touch; }
+        .tabs button { background: #f3f4f6; color: #374151; border-radius: 999px; padding: 8px 14px; white-space: nowrap; min-height: 40px; position: relative; }
+        .tabs button.activa { background: #203828; color: #fff; }
+        .tabs button i { position: absolute; top: 4px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #db2777; }
+        .linea .cab { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
+        .linea h2 { font-size: 20px; }
+        .linea .quien { font-size: 13px; color: #374151; }
+        .marco-linea { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .pista { display: flex; flex-direction: column; gap: 10px; }
+        .zonas { position: relative; height: 42px; }
+        .zonas .z { position: absolute; top: 0; height: 18px; border-radius: 6px; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+        .zonas .horas { position: absolute; left: 0; right: 0; bottom: 0; display: flex; }
+        .zonas .horas span { flex: 1; font-size: 11px; font-weight: 700; color: #6b7280; }
+        .area h4 { display: flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: .05em; margin-bottom: 4px; }
+        .area h4 i { width: 10px; height: 10px; border-radius: 3px; }
+        .carriles { border-radius: 8px; }
+        .carril { position: relative; height: 34px; }
+        .barra-t { position: absolute; top: 4px; bottom: 4px; border-radius: 8px; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 13px; white-space: nowrap; overflow: hidden; }
+        .etiqueta-fuera { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+        .cobertura { display: flex; gap: 2px; height: 22px; margin-top: 4px; }
+        .cobertura span { flex: 1; border-radius: 4px; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+        .nota-cob { font-size: 12px; color: #6b7280; }
+        /* Peticiones (gerencia) */
+        .peticiones { margin-top: 22px; border: 1px solid #e5e7eb; border-radius: 14px; padding: 14px 16px; max-width: 900px; }
+        .peticiones h2 { font-size: 18px; }
+        .peticiones .resumen { font-size: 14px; color: #374151; margin: 2px 0 10px; }
+        .pet { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid #f0f1f3; flex-wrap: wrap; }
+        .pet b { font-weight: 700; }
+        .pet .que { font-size: 14px; }
+        .pet .res { font-size: 13px; font-weight: 700; border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+        .res.no_cumplida { background: #fee2e2; color: #991b1b; }
+        .res.cumplida { background: #dcfce7; color: #166534; }
+        .res.libra, .res.ausente { background: #f3f4f6; color: #374151; }
+        .vista-dia .dias { display: none; }
+        .vista-excel .linea, .vista-excel .tabs { display: none; }
         @media print {
+            .linea, .tabs, .vistas, .peticiones, .a-mi-semana { display: none !important; }
+            .vista-dia .dias { display: grid !important; }
             @page { size: A4 landscape; margin: 8mm; }
             body { padding: 0; }
             .nav-gerencia, .controles, .acciones, .aviso, .no-imprimir { display: none !important; }
@@ -105,10 +148,18 @@
             <span class="acciones" id="acciones"></span>
         </div>
     </div>
+    <a class="a-mi-semana" id="aMiSemana" href="/mi-semana.html" style="display:none">‹ Mi semana</a>
+    <div class="vistas" role="tablist" aria-label="Vista">
+        <button type="button" data-vista="dia" role="tab">Por día</button>
+        <button type="button" data-vista="excel" role="tab">Semana (Excel)</button>
+    </div>
+    <div class="tabs" id="tabs"></div>
     <div class="leyenda" id="leyenda"></div>
     <div class="aviso hidden" id="aviso" style="display:none"></div>
     <div class="aviso" id="huecos" style="display:none;border-color:#ec4899;background:#fdf2f8"></div>
+    <div class="linea" id="linea"></div>
     <div class="dias" id="dias"><div class="vacio">Cargando…</div></div>
+    <section class="peticiones" id="peticiones" style="display:none"></section>
 </main>
 <script src="/cuadrante.js"></script>
 </body>
