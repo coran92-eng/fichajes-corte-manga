@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fichaje-v40';
+const CACHE_NAME = 'fichaje-v41';
 const urlsToCache = [
   '/',
   '/index.html',

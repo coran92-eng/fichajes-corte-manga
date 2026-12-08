@@ -147,11 +147,12 @@ function prepararDeclarar(cont, b, alCambiar, aviso) {
     const opciones = (b.festivos_declarables || []).map((f) => `<option value="${f.fecha}">${esc(dia(f.fecha))} · ${esc(f.nombre)}</option>`).join('');
     const nueva = () => {
         const fila = document.createElement('div');
-        fila.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;background:white;border-radius:8px;padding:8px';
+        // En el móvil, «Qué» y el festivo ocupan todo el ancho: si no, el desplegable corta el nombre del festivo.
+        fila.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px;background:white;border-radius:8px;padding:8px';
         fila.innerHTML = `
-            <label>Qué<select data-c="tipo"><option value="trabajado">Trabajé un festivo</option><option value="devuelto">Me devolvieron un día</option></select></label>
-            <label data-c="festivoL">Festivo<select data-c="festivo">${opciones || '<option value="">No te queda ninguno por declarar</option>'}</select></label>
-            <label data-c="fechaL" style="display:none">Día<input type="date" data-c="fecha"></label>
+            <label style="grid-column:1/-1">Qué<select data-c="tipo"><option value="trabajado">Trabajé un festivo</option><option value="devuelto">Me devolvieron un día</option></select></label>
+            <label data-c="festivoL" style="grid-column:1/-1">Festivo<select data-c="festivo">${opciones || '<option value="">No te queda ninguno por declarar</option>'}</select></label>
+            <label data-c="fechaL" style="display:none;grid-column:1/-1">Día<input type="date" data-c="fecha"></label>
             <label>Horas<input type="number" data-c="horas" min="0.5" max="16" step="0.25" placeholder="8"></label>
             <label>Nota (opcional)<input data-c="nota" maxlength="200" placeholder="Turno de noche"></label>`;
         const tipo = fila.querySelector('[data-c="tipo"]');
