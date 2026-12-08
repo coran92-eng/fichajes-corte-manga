@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fichaje-v29';
+const CACHE_NAME = 'fichaje-v30';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -88,7 +88,8 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(titulo, {
     body: datos.cuerpo || '',
     icon: '/icono-192.png',
-    badge: '/icono-192.png',
+    // Android pinta el badge como silueta: tiene que ser blanco sobre transparente.
+    badge: '/icono-aviso.png',
     data: { url: datos.url || '/' },
   }));
 });
