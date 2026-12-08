@@ -2,7 +2,7 @@
  * Registro de jornada por persona y periodo (art. 34.9 ET).
  *
  * Es el documento que se enseña si lo pide Inspección, un juzgado o la propia
- * persona: cada día, la hora de entrada y salida, los descansos y el total, y
+ * persona (lo descarga gerencia; el empleado no se lo baja él mismo): cada día, la hora de entrada y salida, los descansos y el total, y
  * qué se corrigió después, cuándo y quién lo aprobó. El motivo de cada
  * corrección no sale: suele ser personal y no hace falta para el registro.
  *

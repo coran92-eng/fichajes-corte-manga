@@ -154,28 +154,6 @@ async function enviar(e) {
     }
 }
 
-async function bajarRegistro() {
-    if (!datos?.resumen) return;
-    const hasta = datos.hasta;
-    const b = $('btnRegistro');
-    b.disabled = true;
-    try {
-        const r = await fetch(`/api/horarios?modulo=registro&empleado=${encodeURIComponent(datos.nombre)}&desde=${datos.desde}&hasta=${hasta}`);
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo descargar.');
-        const url = URL.createObjectURL(await r.blob());
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Registro de jornada ${datos.nombre} ${datos.desde} a ${hasta}.pdf`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-    } catch (err) {
-        toast(err.message);
-    } finally {
-        b.disabled = false;
-    }
-}
 
 $('btnAntes').addEventListener('click', () => moverMes(-1));
 $('btnDespues').addEventListener('click', () => moverMes(1));
@@ -184,7 +162,6 @@ $('opciones').addEventListener('change', actualizarCampos);
 $('btnCancelar').addEventListener('click', cerrar);
 $('velo').addEventListener('click', (e) => { if (e.target === $('velo')) cerrar(); });
 $('hoja').addEventListener('submit', enviar);
-$('btnRegistro').addEventListener('click', bajarRegistro);
 
 if (!sesion?.sesion) {
     $('contenido').innerHTML = '<div class="card"><div class="vacio">Entra con tu PIN en la pantalla de fichar, en tu móvil, para ver tus horas.</div></div>';
