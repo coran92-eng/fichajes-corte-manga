@@ -71,6 +71,13 @@ function pintar() {
     $('resumen').innerHTML = tarjetas.map(([t, v]) => `<div class="dato"><span>${t}</span><b>${v}</b></div>`).join('');
     const v = datos.saldo?.vacaciones;
     const saldo = v ? ` Vacaciones de ${datos.mes.slice(0, 4)}: te quedan ${v.quedan} días${v.planificadas ? ` (y ${v.planificadas} ya planificados)` : ''}.` : '';
+    const props = datos.propinas || [];
+    $('propCard').classList.toggle('hidden', !props.length);
+    const eur = (x) => `${Number(x || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+    $('props').innerHTML = props.map((p) => `<div class="dia">
+        <div class="fila"><span class="fecha">${esc(p.nombre)}</span><span class="horas">${eur(p.importe)}</span></div>
+        <div class="linea">Tus ${num(p.horas)} h de horario: el ${num(p.porcentaje)} % de ${eur(p.total)} de propina.</div>
+    </div>`).join('');
     $('bolsaCard').classList.toggle('hidden', !datos.bolsa);
     if (datos.bolsa) pintarBolsa($('bolsa'), datos.bolsa, { gerencia: false, empleado: true, alCambiar: cargar, aviso: toast });
     $('nota').textContent = (s.hasta
