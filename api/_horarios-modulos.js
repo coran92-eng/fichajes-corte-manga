@@ -24,6 +24,7 @@ import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
 import { cuadranteSemana, lunesValido } from './_cuadrante.js';
 import { pdfCuadrante } from './_cuadrante-pdf.js';
+import { umbralesAvisos, guardarUmbrales } from './_puntualidad.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
@@ -569,6 +570,16 @@ export async function atenderModulo(db, req, res, deps = {}) {
       return responder([200, { ok: true }]);
     }
     return responder([405, { error: 'Method not allowed' }]);
+  }
+
+  if (q.modulo === 'ajustes-avisos') {
+    // Cuándo avisar de llegar tarde, no fichar y no cerrar el turno: lo ve el encargado, lo cambia gerencia.
+    if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
+    if (req.method === 'GET') return responder([200, await umbralesAvisos(db)]);
+    if (req.method !== 'PUT') return responder([405, { error: 'Method not allowed' }]);
+    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia cambia los avisos.' }]);
+    try { return responder([200, await guardarUmbrales(db, req.body || {})]); }
+    catch (e) { return responder([400, { error: e.message }]); }
   }
 
   if (q.modulo === 'cuadrante') {
