@@ -1,0 +1,190 @@
+/* «Mis horas»: el mes de cada persona, con su PIN. Ver api/_mis-horas.js. */
+const $ = (id) => document.getElementById(id);
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const TIPO = { entrada: 'Entrada', salida: 'Salida', inicio_descanso: 'Inicio de descanso', fin_descanso: 'Fin de descanso' };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (x) => (Math.round(x * 10) / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+const hm = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, '0')}`;
+const fechaBonita = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+
+const sesion = (() => { try { return JSON.parse(localStorage.getItem('sesionEmpleado') || 'null'); } catch { return null; } })();
+const hoy = new Date();
+const mesActual = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+let mes = mesActual;
+let datos = null;
+let diaAbierto = null;
+
+function toast(t) {
+    const el = $('toast');
+    el.textContent = t;
+    el.classList.add('visible');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => el.classList.remove('visible'), 3500);
+}
+
+$('btnVolver').addEventListener('click', () => { location.href = '/'; });
+
+function moverMes(n) {
+    const [y, m] = mes.split('-').map(Number);
+    const d = new Date(y, m - 1 + n, 1);
+    mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    cargar();
+}
+
+async function cargar() {
+    const [y, m] = mes.split('-').map(Number);
+    $('mesTexto').textContent = `${MESES[m - 1]} ${y}`;
+    $('btnDespues').disabled = mes >= mesActual;
+    $('dias').innerHTML = '<div class="vacio">Cargando…</div>';
+    let r;
+    try { r = await fetch(`/api/horarios?modulo=mis-horas&mes=${mes}`); }
+    catch { $('dias').innerHTML = '<div class="vacio">Sin conexión. Prueba otra vez.</div>'; return; }
+    const b = await r.json().catch(() => ({}));
+    if (r.status === 401 || r.status === 403) {
+        $('quien').textContent = '';
+        $('contenido').innerHTML = '<div class="card"><div class="vacio">Entra con tu PIN en la pantalla de fichar, en tu móvil, para ver tus horas.</div></div>';
+        return;
+    }
+    if (!r.ok) { $('dias').innerHTML = `<div class="vacio">${esc(b.error || 'No se pudo cargar.')}</div>`; return; }
+    datos = b;
+    pintar();
+}
+
+function pintar() {
+    const { resumen: s } = datos;
+    $('quien').textContent = datos.nombre + (datos.centro ? ` · ${datos.centro}` : '');
+    const tarjetas = [['Trabajadas', `${num(s.trabajado_h)} h`], ['Según tu horario', `${num(s.horario_h)} h`]];
+    if (s.contrato_semanal_h) {
+        tarjetas.push(['Por contrato', `${num(s.esperado_h)} h`]);
+        const c = s.diferencia_h >= 1 ? 'mas' : s.diferencia_h <= -1 ? 'menos' : '';
+        tarjetas.push(['Diferencia', `<span class="${c}">${s.diferencia_h > 0 ? '+' : ''}${num(s.diferencia_h)} h</span>`]);
+    }
+    $('resumen').innerHTML = tarjetas.map(([t, v]) => `<div class="dato"><span>${t}</span><b>${v}</b></div>`).join('');
+    $('nota').textContent = s.hasta
+        ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias} días de ausencia, que no cuentan` : ''}.`
+        : 'Este mes aún no tiene días cerrados.';
+
+    const dias = [...datos.dias].reverse();
+    $('dias').innerHTML = dias.length ? dias.map((d) => {
+        const fichado = d.tramos.map((t) => `${t.entrada || '¿?'} – ${t.salida || '¿?'}${t.descanso_min ? ` (descanso ${t.descanso_min} min)` : ''}`).join(', ');
+        const chips = [
+            d.sin_fichar ? '<span class="chip c-rojo">No hay fichajes</span>' : '',
+            d.sin_cerrar ? '<span class="chip c-ambar">Falta un fichaje</span>' : '',
+            d.corregido ? '<span class="chip c-gris">Corregido</span>' : '',
+            d.pendiente ? '<span class="chip c-azul">Corrección pedida</span>' : '',
+        ].join('');
+        const puede = !d.pendiente && datos.mes >= mesAnterior();
+        return `<div class="dia">
+            <div class="fila"><span class="fecha">${esc(fechaBonita(d.fecha))}</span><span class="horas">${d.minutos ? hm(d.minutos) + ' h' : ''}</span></div>
+            ${d.horario ? `<div class="linea">Horario: ${esc(d.horario)}</div>` : ''}
+            ${fichado ? `<div class="linea">Fichado: ${esc(fichado)}</div>` : ''}
+            <div class="chips">${chips}${puede ? `<button class="enlace" type="button" data-dia="${d.fecha}">Algo no cuadra</button>` : ''}</div>
+        </div>`;
+    }).join('') : '<div class="vacio">No hay nada este mes todavía.</div>';
+
+    const ESTADO = { pendiente: ['Pendiente', 'c-azul'], aprobada: ['Aprobada', 'c-verde'], rechazada: ['Rechazada', 'c-rojo'] };
+    $('solCard').classList.toggle('hidden', !datos.solicitudes.length);
+    $('sols').innerHTML = datos.solicitudes.map((s) => {
+        const [txt, cls] = ESTADO[s.estado] || [s.estado, 'c-gris'];
+        const que = s.tipo_solicitud === 'crear' ? `Añadir ${TIPO[s.tipo_fichaje]?.toLowerCase()} a las ${String(s.hora_propuesta).slice(0, 5)}`
+            : s.tipo_solicitud === 'eliminar' ? `Quitar ${TIPO[s.tipo_fichaje]?.toLowerCase()}${s.hora_original ? ` de las ${String(s.hora_original).slice(0, 5)}` : ''}`
+                : `${TIPO[s.tipo_fichaje]}: de ${String(s.hora_original || '¿?').slice(0, 5)} a ${String(s.hora_propuesta).slice(0, 5)}`;
+        return `<div class="dia"><div class="fila"><span class="fecha">${esc(fechaBonita(s.fecha))}</span><span class="chip ${cls}">${txt}</span></div>
+            <div class="linea">${esc(que)}${s.nota_admin ? ` · ${esc(s.nota_admin)}` : ''}</div></div>`;
+    }).join('');
+}
+
+/** Solo se piden correcciones del mes actual y del anterior: lo más viejo ya está en la nómina. */
+function mesAnterior() {
+    const d = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+// ── Pedir corrección ─────────────────────────────────────────
+function abrir(fecha) {
+    diaAbierto = fecha;
+    $('hoja').reset();
+    $('hojaSub').textContent = fechaBonita(fecha);
+    $('inFecha').value = fecha;
+    const delDia = datos.fichajes.filter((f) => f.fecha === fecha);
+    $('selFichaje').innerHTML = delDia.map((f) => `<option value="${f.id}">${TIPO[f.tipo] || f.tipo} · ${f.hora}</option>`).join('');
+    // Sin fichajes ese día no hay nada que cambiar ni que quitar.
+    for (const v of ['hora-mal', 'sobra']) document.querySelector(`input[value="${v}"]`).closest('label').classList.toggle('hidden', !delDia.length);
+    actualizarCampos();
+    $('velo').classList.remove('hidden');
+}
+function cerrar() { $('velo').classList.add('hidden'); }
+
+function actualizarCampos() {
+    const que = document.querySelector('input[name="que"]:checked')?.value;
+    $('campoFichaje').classList.toggle('hidden', !(que === 'hora-mal' || que === 'sobra'));
+    $('campoFecha').classList.toggle('hidden', !que?.startsWith('falta'));
+    $('campoHora').classList.toggle('hidden', !que || que === 'sobra');
+}
+
+async function enviar(e) {
+    e.preventDefault();
+    const que = document.querySelector('input[name="que"]:checked')?.value;
+    const motivo = $('inMotivo').value.trim();
+    if (!que) return toast('Elige qué no cuadra.');
+    if (que !== 'sobra' && !$('inHora').value) return toast('Pon la hora correcta.');
+    if (!motivo) return toast('Cuenta en una línea qué pasó.');
+    const f = datos.fichajes.find((x) => String(x.id) === $('selFichaje').value);
+    const cuerpo = { empleado: datos.nombre, centro: datos.centro, motivo };
+    if (que.startsWith('falta')) Object.assign(cuerpo, { tipo_solicitud: 'crear', tipo_fichaje: que === 'falta-entrada' ? 'entrada' : 'salida', fecha: $('inFecha').value || diaAbierto, hora_propuesta: `${$('inHora').value}:00` });
+    else if (que === 'hora-mal') Object.assign(cuerpo, { tipo_solicitud: 'modificar', fichaje_id: f?.id, tipo_fichaje: f?.tipo, fecha: f?.fecha, hora_original: f?.hora, hora_propuesta: `${$('inHora').value}:00` });
+    else Object.assign(cuerpo, { tipo_solicitud: 'eliminar', fichaje_id: f?.id, tipo_fichaje: f?.tipo, fecha: f?.fecha, hora_original: f?.hora });
+    if (!cuerpo.tipo_fichaje) return toast('Elige el fichaje.');
+    $('btnEnviar').disabled = true;
+    try {
+        const r = await fetch('/api/solicitudes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(b.error || 'No se pudo enviar.');
+        cerrar();
+        toast('Enviada. Te avisamos cuando la revisen.');
+        cargar();
+    } catch (err) {
+        toast(err.message || 'Sin conexión. Prueba otra vez.');
+    } finally {
+        $('btnEnviar').disabled = false;
+    }
+}
+
+async function bajarRegistro() {
+    if (!datos?.resumen) return;
+    const hasta = datos.hasta;
+    const b = $('btnRegistro');
+    b.disabled = true;
+    try {
+        const r = await fetch(`/api/horarios?modulo=registro&empleado=${encodeURIComponent(datos.nombre)}&desde=${datos.desde}&hasta=${hasta}`);
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo descargar.');
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Registro de jornada ${datos.nombre} ${datos.desde} a ${hasta}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+        toast(err.message);
+    } finally {
+        b.disabled = false;
+    }
+}
+
+$('btnAntes').addEventListener('click', () => moverMes(-1));
+$('btnDespues').addEventListener('click', () => moverMes(1));
+$('dias').addEventListener('click', (e) => { const b = e.target.closest('[data-dia]'); if (b) abrir(b.dataset.dia); });
+$('opciones').addEventListener('change', actualizarCampos);
+$('btnCancelar').addEventListener('click', cerrar);
+$('velo').addEventListener('click', (e) => { if (e.target === $('velo')) cerrar(); });
+$('hoja').addEventListener('submit', enviar);
+$('btnRegistro').addEventListener('click', bajarRegistro);
+
+if (!sesion?.sesion) {
+    $('contenido').innerHTML = '<div class="card"><div class="vacio">Entra con tu PIN en la pantalla de fichar, en tu móvil, para ver tus horas.</div></div>';
+    $('quien').textContent = '';
+} else {
+    cargar();
+}

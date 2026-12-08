@@ -33,6 +33,13 @@ function sesionEmpleado() {
 
 function guardarSesionEmpleado(datos) {
     try { localStorage.setItem('sesionEmpleado', JSON.stringify(datos)); } catch {}
+    mostrarMisHoras();
+}
+
+/** «Mis horas» solo en el móvil de cada uno, con su sesión: en el iPad del bar no hay de quién. */
+function mostrarMisHoras() {
+    const b = document.getElementById('btnMisHoras');
+    if (b) b.style.display = sesionEmpleado() ? '' : 'none';
 }
 
 function cerrarSesionEmpleado() {
@@ -494,6 +501,11 @@ function configurarBotones() {
             : '/horario-empleado.html';
         window.location.href = url;
     });
+
+    document.getElementById('btnMisHoras')?.addEventListener('click', () => {
+        window.location.href = '/mis-horas.html';
+    });
+    mostrarMisHoras();
 
     document.getElementById('btnPedirDias')?.addEventListener('click', () => {
         window.location.href = '/pedir-dias.html';

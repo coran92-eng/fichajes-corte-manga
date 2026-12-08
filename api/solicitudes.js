@@ -206,6 +206,14 @@ export default async function handler(req, res) {
       if (!empleado || !tipo_solicitud || !tipo_fichaje || !fecha || !motivo) {
         return res.status(400).json({ error: "Faltan campos requeridos" });
       }
+      // Antes cualquiera, sin sesión, podía pedir correcciones en nombre de
+      // cualquiera. Ahora: la persona con su PIN (solo en su nombre), el
+      // aparato del bar o un responsable.
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, quien);
+      if (quien.rol === 'empleado' && quien.nombre.trim().toLowerCase() !== String(empleado).trim().toLowerCase()) {
+        return res.status(403).json({ error: "Solo puedes pedir correcciones de tus propios fichajes." });
+      }
       if (!TIPOS_SOLICITUD.includes(tipo_solicitud)) {
         return res.status(400).json({ error: "tipo_solicitud no válido" });
       }
