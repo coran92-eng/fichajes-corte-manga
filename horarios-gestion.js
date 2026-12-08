@@ -34,18 +34,56 @@ function toast(texto) {
     t.textContent = texto;
     t.classList.add('visible');
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => t.classList.remove('visible'), 3500);
+    toast.t = setTimeout(() => t.classList.remove('visible'), texto.length > 60 ? 7000 : 3500);
 }
 
 // ── Semanas ────────────────────────────────────────────────────────────────────────────────
+// Lo pedido («Generar ahora», «Abrir plazo ya») queda en cola hasta que el motor lo recoge: mientras
+// tanto la lista se refresca sola y, al acabar, se avisa y se abre el resultado.
+let colaAntes = null;
+let refresco = null;
+const ESPERA_MAX_MS = 8 * 60_000;
+
+function avisoCola(cola, inmediato) {
+    const partes = [];
+    if (!inmediato) partes.push(`<div class="aviso warn"><b>«Generar» todavía no es al momento.</b> Falta conectar la llave de GitHub
+        (GITHUB_DISPATCH_TOKEN en Vercel). Mientras, lo pedido se hace cuando pasa el motor, que no tiene hora fija.</div>`);
+    for (const c of cola) {
+        const min = Math.max(0, Math.round((Date.now() - c.creado_en) / 60_000));
+        const que = c.accion === 'abrir' ? 'Abriendo el plazo de la semana' : 'Generando el horario de la semana';
+        const lento = Date.now() - c.creado_en > ESPERA_MAX_MS ? ' GitHub va lento: te llegará el aviso cuando esté.' : '';
+        partes.push(`<div class="aviso info" data-cola="${esc(c.lunes)}">⏳ ${que} del ${ddmm(c.lunes)}… (pedido hace ${min} min).${lento}</div>`);
+    }
+    return partes.join('');
+}
+
+function vigilarCola(cola, semanas) {
+    if (colaAntes) {
+        for (const c of colaAntes) {
+            if (cola.some((x) => x.lunes === c.lunes && x.accion === c.accion)) continue;
+            const s = semanas.find((x) => x.lunes === c.lunes);
+            if (s?.resumen?.error) toast(`No se pudo generar la semana del ${ddmm(c.lunes)}: mira el aviso en la semana.`);
+            else if (c.accion === 'generar') { toast(`Listo: horario de la semana del ${ddmm(c.lunes)} generado.`); verSemana(c.lunes); }
+            else toast(`Plazo de la semana del ${ddmm(c.lunes)} abierto.`);
+        }
+    }
+    colaAntes = cola;
+    clearTimeout(refresco);
+    const esperando = cola.some((c) => Date.now() - c.creado_en < ESPERA_MAX_MS);
+    if (esperando) refresco = setTimeout(() => (document.visibilityState === 'visible' ? cargarSemanas() : vigilarCola(cola, semanas)), 10_000);
+}
+
 async function cargarSemanas() {
     const r = await api('GET', { que: 'semanas' });
     const cont = document.getElementById('semanas');
     const semanas = (r.datos.semanas || []).slice().sort((a, b) => a.lunes.localeCompare(b.lunes));
+    const cola = r.datos.cola || [];
+    const enCola = (lunes) => cola.find((c) => c.lunes === lunes);
+    const cabecera = r.ok ? avisoCola(cola, r.datos.inmediato !== false) : '';
     if (!semanas.length) {
-        cont.innerHTML = '<div class="aviso info">Aún no hay semanas. El motor las programa solo cada hora, 4 semanas antes de cada lunes. También puedes abrir el plazo de una semana a mano.</div>';
+        cont.innerHTML = cabecera + '<div class="aviso info">Aún no hay semanas. El motor las programa solo, 4 semanas antes de cada lunes. También puedes abrir el plazo de una semana a mano.</div>';
     } else {
-        cont.innerHTML = semanas.map((s) => {
+        cont.innerHTML = cabecera + semanas.map((s) => {
             const plazo = s.estado === 'programada' ? `abre ${cuando(s.abre_en)}` : s.estado === 'abierta' ? `cierra ${cuando(s.cierra_en)}` : '';
             const error = s.resumen?.error ? `<div class="aviso error" style="width:100%">No se pudo generar: ${esc(s.resumen.error)}</div>` : '';
             return `<div class="fila">
@@ -53,8 +91,9 @@ async function cargarSemanas() {
                     <div class="sub">${esc(plazo)}${plazo ? ' · ' : ''}${s.peticiones} ${s.peticiones === 1 ? 'petición' : 'peticiones'}</div></div>
                 <div class="botones">
                     <button class="gris" data-ver="${s.lunes}" type="button">Ver</button>
+                    ${enCola(s.lunes) ? `<button class="verde" type="button" disabled>${enCola(s.lunes).accion === 'abrir' ? 'Abriendo…' : 'Generando…'}</button>` : `
                     ${s.estado === 'programada' ? `<button class="azul" data-abrir="${s.lunes}" type="button">Abrir plazo ya</button>` : ''}
-                    ${s.estado !== 'publicada' ? `<button class="verde" data-generar="${s.lunes}" type="button">${s.estado === 'generada' ? 'Volver a generar' : 'Generar ahora'}</button>` : ''}
+                    ${s.estado !== 'publicada' ? `<button class="verde" data-generar="${s.lunes}" type="button">${s.estado === 'generada' ? 'Volver a generar' : 'Generar ahora'}</button>` : ''}`}
                 </div>${error}</div>`;
         }).join('');
     }
@@ -74,6 +113,7 @@ async function cargarSemanas() {
     };
     document.getElementById('btnAbrirOtra').addEventListener('click', (e) => { const v = otra(); if (v) lanzar('abrir', v, e.target); });
     document.getElementById('btnGenerarOtra').addEventListener('click', (e) => { const v = otra(); if (v) lanzar('generar', v, e.target); });
+    if (r.ok) vigilarCola(cola, semanas);
 }
 
 async function lanzar(accion, lunes, boton) {
@@ -85,7 +125,7 @@ async function lanzar(accion, lunes, boton) {
     const r = await api('POST', { accion, lunes }, null, { salirSiNoAutorizado: false });
     toast(r.datos.mensaje || r.datos.error || (r.ok ? 'Hecho' : 'No se ha podido'));
     boton.disabled = false;
-    setTimeout(cargarSemanas, 1500);
+    cargarSemanas();
 }
 
 function tablaHoras(res) {
