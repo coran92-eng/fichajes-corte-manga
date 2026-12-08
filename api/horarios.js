@@ -1,5 +1,6 @@
 import { getDbClient } from "./_db.js";
 import { centroDeEmpleado, centroCanonico, telegramChatDeEmpleado, esEncargadoOSuperior } from "./_tareas-lib.js";
+import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { escTelegram } from "./_telegram.js";
 import { atenderModulo, alValidarSemana } from "./_horarios-modulos.js";
@@ -58,6 +59,7 @@ export default async function handler(req, res) {
     // Modo diagnóstico: dice cuánto ocupa la tabla y en qué se va el tiempo.
     // Sirve para no volver a suponer cuando una pantalla no carga.
     if (req.method === "GET" && req.query.diagnostico === '1') {
+      if (!esEncargadoOSuperior(req)) return sinAcceso(res, await quienPide(db, req));
       const t1 = Date.now();
       const total = await db.execute("SELECT COUNT(*) AS n FROM horarios");
       const porEstado = await db.execute(
@@ -80,6 +82,17 @@ export default async function handler(req, res) {
         empleado, centro, semana, estado, fecha, fecha_desde, fecha_hasta,
         orden, limite, resumen,
       } = req.query;
+
+      // Sin sesión no se ve ningún horario. Un empleado ve el suyo y el de su
+      // centro; el iPad del bar, el cuadrante del día de su centro.
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, null);
+      if (quien.rol !== 'responsable') {
+        const suyo = quien.rol === 'empleado' && empleado && mismoNombre(empleado, quien.nombre);
+        const deSuCentro = !empleado && centro && mismoNombre(centro, quien.centro) && !resumen
+          && (quien.rol === 'empleado' || !!fecha);
+        if (!suyo && !deSuCentro) return sinAcceso(res, quien);
+      }
 
       // Lista de semanas con cuántos turnos tiene cada una. Es lo que ve la
       // pantalla de validación al abrirse: se valida semana a semana, así que

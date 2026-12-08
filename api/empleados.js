@@ -3,6 +3,7 @@ import {
   hashPin, esEncargadoOSuperior, pinYaEnUso, auditar, PIN_DIGITOS,
   guardarPinAdmin, hayPinAdmin, esPinAdmin, nivelDesdeReq, centroCanonico,
 } from "./_tareas-lib.js";
+import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import crypto from "node:crypto";
 
 const DEFAULTS = ['Albert','Maikel','Carlos','Jecko','Pol','Sonia','Nacho','Claudia'];
@@ -100,6 +101,21 @@ export default async function handler(req, res) {
 
     if (req.method === "GET") {
       res.setHeader('Cache-Control', 'no-store');
+      // La lista entera (con PIN, Telegram y horario habitual) es para
+      // responsables. Un empleado o el iPad del bar ven nombre, centro y rol de
+      // su centro, que es lo que necesitan sus pantallas.
+      const quien = await quienPide(db, req, req.query.centro);
+      if (!quien) return sinAcceso(res, null);
+      if (quien.rol !== 'responsable') {
+        const suCentro = req.query.centro || quien.centro;
+        if (!suCentro || !mismoNombre(suCentro, quien.centro)) return sinAcceso(res, quien);
+        const r = await db.execute({
+          sql: `SELECT nombre, centro, rol FROM empleados WHERE LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
+                OR TRIM(COALESCE(centro,'')) = '' ORDER BY nombre ASC`,
+          args: [suCentro],
+        });
+        return res.status(200).json(r.rows.map(e => ({ nombre: e.nombre, centro: e.centro, rol: e.rol || '' })));
+      }
       const { centro } = req.query;
       let result;
       // Nunca se devuelve el hash del PIN ni el chat_id de Telegram: solo si

@@ -1,9 +1,11 @@
-const CACHE_NAME = 'fichaje-v31';
+const CACHE_NAME = 'fichaje-v32';
 const urlsToCache = [
   '/',
   '/index.html',
   '/admin.html',
   '/manifest.json',
+  // Identifica cada llamada a la API: sin él, las pantallas no ven datos.
+  '/api-cliente.js',
   // La pantalla del código vive encendida en el bar: se guarda junto con su
   // generador para que una caída de red no deje al equipo sin poder fichar.
   '/qr.html',

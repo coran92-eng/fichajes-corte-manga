@@ -1008,10 +1008,6 @@ function configurarBotones() {
         window.location.href = 'index.html';
     });
 
-    document.getElementById('btnHorasSemana').addEventListener('click', () => {
-        window.location.href = 'horas-semana.html';
-    });
-
     document.getElementById('btnHorasMes')?.addEventListener('click', () => {
         window.location.href = 'horas-mes.html';
     });
@@ -1073,13 +1069,6 @@ function configurarBotones() {
         );
     });
 
-    document.getElementById('btnLimpiar').addEventListener('click', () => {
-        mostrarModal(
-            '🗑️ Eliminar datos',
-            '⚠️ ADVERTENCIA: Esto eliminará TODOS los registros de Firebase de forma permanente. Esta acción NO se puede deshacer. ¿Continuar?',
-            limpiarDatosFirebase
-        );
-    });
 
     document.getElementById('btnLogout').addEventListener('click', () => {
         mostrarModal(
@@ -1157,23 +1146,6 @@ function exportarExcel() {
     XLSX.writeFile(workbook, `Fichaje_${fecha}.xlsx`);
 
     mostrarMensaje('✓ Archivo exportado correctamente', 'success');
-}
-
-async function limpiarDatosFirebase() {
-    mostrarMensaje('⏳ Eliminando datos...', 'info');
-    
-    try {
-        const response = await fetch('/api/fichajes', { method: 'DELETE', headers: { 'X-Auth-Token': tokenAdmin() } });
-        if (siNoAutorizado(response, 'login.html')) return;
-        if (!response.ok) throw new Error('No se pudieron eliminar');
-        
-        mostrarMensaje('✓ Todos los registros fueron eliminados', 'success');
-        // Recargar datos (vacíos)
-        cargarDatosEnTiempoReal();
-    } catch (error) {
-        console.error("Error al limpiar datos:", error);
-        mostrarMensaje('✗ Error al eliminar datos', 'error');
-    }
 }
 
 function mostrarMensaje(texto, tipo) {

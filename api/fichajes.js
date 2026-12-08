@@ -7,6 +7,10 @@ import {
   claveAdmin, claveEncargado, claveCoincide, hayUbicacionConfigurada,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
+import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
+
+// «Deshacer» del móvil: el propio empleado puede borrar su fichaje solo justo después de hacerlo.
+const DESHACER_MS = 2 * 60_000;
 
 const listaCsv = txt => String(txt || '').split(',').map(x => x.trim()).filter(Boolean);
 
@@ -579,6 +583,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "GET" && req.query.resumen === "panel") {
+      const quienPanel = await quienPide(db, req);
+      if (quienPanel?.rol !== 'responsable') return sinAcceso(res, quienPanel);
       const centro = req.query.centro || "";
       const desde = parseInt(req.query.desde, 10) || 0;
       const hasta = parseInt(req.query.hasta, 10) || Date.now();
@@ -591,6 +597,16 @@ export default async function handler(req, res) {
 
     if (req.method === "GET") {
       const { empleado, limit, centro, desde, hasta } = req.query;
+
+      // Sin sesión no se ve nada. Un empleado ve su historial, y de su centro
+      // solo el «equipo de hoy»; el iPad del bar, solo eso último.
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, null);
+      if (quien.rol !== 'responsable') {
+        const suyo = quien.rol === 'empleado' && empleado && mismoNombre(empleado, quien.nombre);
+        const equipo = !empleado && centro && mismoNombre(centro, quien.centro) && ventanaDeEquipo(desde, hasta);
+        if (!suyo && !equipo) return sinAcceso(res, quien);
+      }
 
       let conditions = [];
       let args = [];
@@ -625,7 +641,7 @@ export default async function handler(req, res) {
       const result = await db.execute({ sql: query, args });
       res.setHeader('X-Ms-Esquema', String(msEsquema));
       res.setHeader('X-Ms-Total', String(Date.now() - t0));
-      return res.status(200).json(result.rows);
+      return res.status(200).json(quien.rol === 'responsable' ? result.rows : sinSensibles(result.rows, quien.nombre));
     }
     else if (req.method === "POST") {
       const {
@@ -812,21 +828,31 @@ export default async function handler(req, res) {
       });
     } 
     else if (req.method === "DELETE") {
-      // Sin esto, cualquiera con la URL podía borrar un fichaje ajeno o —sin
-      // pasar ni un parámetro— la tabla de fichajes entera.
-      if (!esEncargadoOSuperior(req)) {
-        return res.status(403).json({ error: "No autorizado" });
-      }
+      // El registro de jornada se guarda cuatro años (art. 34.9 ET): no hay
+      // borrado total, y cada borrado suelto queda en la auditoría con la fila
+      // entera. Borra gerencia; el empleado, solo su «Deshacer» de justo después.
       const { id, empleado } = req.query;
-      if (id && empleado) {
-        await db.execute({
-          sql: "DELETE FROM fichajes WHERE timestamp = ? AND empleado = ?",
-          args: [parseInt(id, 10), empleado],
-        });
-        return res.status(200).json({ success: true, message: "Registro eliminado" });
+      if (!id || !empleado) {
+        return res.status(400).json({ error: "Indica qué fichaje borrar: el registro de jornada no se borra entero." });
       }
-      await db.execute("DELETE FROM fichajes");
-      return res.status(200).json({ success: true, message: "Todos los registros eliminados" });
+      const quien = await quienPide(db, req);
+      if (!quien) return sinAcceso(res, null);
+      const ts = parseInt(id, 10);
+      const fila = (await db.execute({
+        sql: "SELECT * FROM fichajes WHERE timestamp = ? AND empleado = ?", args: [ts, empleado],
+      })).rows[0];
+      if (!fila) return res.status(404).json({ error: "Ese fichaje no existe" });
+      const esGerencia = quien.rol === 'responsable' && quien.nivel === 'ADMIN';
+      const deshace = quien.rol === 'empleado' && mismoNombre(quien.nombre, empleado)
+        && Date.now() - Number(fila.timestamp) <= DESHACER_MS;
+      if (!esGerencia && !deshace) return sinAcceso(res, quien);
+      await db.execute({ sql: "DELETE FROM fichajes WHERE timestamp = ? AND empleado = ?", args: [ts, empleado] });
+      await auditar(db, req, {
+        tipo_evento: 'FICHAJE_BORRADO', entidad: 'fichajes', entidad_id: String(fila.id ?? ts),
+        empleado: esGerencia ? 'GERENCIA' : quien.nombre, centro: fila.centro || '',
+        payload: { fila: { ...fila }, por: esGerencia ? 'gerencia' : 'deshacer' },
+      });
+      return res.status(200).json({ success: true, message: "Registro eliminado" });
     } 
     else {
       return res.status(405).json({ error: "Method not allowed" });
