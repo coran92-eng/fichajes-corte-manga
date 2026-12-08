@@ -6,6 +6,7 @@ import { avisarTelegram, escTelegram, hayTelegramConfigurado, conEnlacePanel, TE
 import { avisarEmpleado, hayBotEmpleadosConfigurado } from "./_telegram-empleados.js";
 import { GERENCIA, pendientesDeResumen, marcarResumidos } from "./_avisos.js";
 import { enviarPush } from "./_push.js";
+import { lineasSemana } from "./_nominas.js";
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const norm = s => String(s || '').trim().toLowerCase();
@@ -251,6 +252,12 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
   if (puntuales + tardePuntualidad > 0) {
     lineas.push(`🎯 ${puntuales} entradas puntuales, ${tardePuntualidad} tarde`);
   }
+
+  // Horas de cada uno frente a su contrato: lo que luego va a la nómina.
+  try {
+    const porPersona = await lineasSemana(db, { desde: inicioSemanaTs, hasta: finSemanaTs, centro });
+    if (porPersona.length) lineas.push('', '👥 <b>Horas por persona</b>', ...porPersona.map(escTelegram));
+  } catch (e) { console.error('Horas por persona en el resumen semanal:', e); }
 
   await avisarTelegram(conEnlacePanel(lineas.join('\n'), centro), { reply_markup: TECLADO_DUENO });
 }

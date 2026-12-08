@@ -20,6 +20,7 @@ import { GERENCIA, avisarGerencia } from './_avisos.js';
 import { revisarReloj } from './_reloj.js';
 import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
+import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
 const RELOJ_CADA_MS = 4 * 60_000;
@@ -445,6 +446,24 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder([405, { error: 'Method not allowed' }]);
   }
 
+  if (q.modulo === 'nominas') {
+    // Horas para nóminas: contrato, horario y trabajado por persona. Solo gerencia.
+    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
+    let informe;
+    try { informe = await horasDelMes(db, { mes: q.mes, centro: q.centro, ahora: d.ahora() }); }
+    catch (e) { return responder([400, { error: e.message }]); }
+    if (q.formato === 'csv') {
+      const nombre = `horas-${informe.mes}-${String(q.centro).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).send(aCsv(informe));
+    }
+    return responder([200, informe]);
+  }
+
   if (q.modulo === 'push-gerencia') {
     // Los avisos urgentes de gerencia llegan al móvil de quien tenga la sesión de gerencia.
     if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
@@ -482,7 +501,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
       sql: "INSERT INTO horario_config (clave, valor) VALUES ('reloj_ultima', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
       args: [String(ahora)],
     });
-    return responder([200, { ok: true, ...(await revisarReloj(db, ahora, d)) }]);
+    const reloj = await revisarReloj(db, ahora, d);
+    let nominas = { avisado: false };
+    try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
+    return responder([200, { ok: true, ...reloj, nominas: nominas.avisado }]);
   }
 
   if (q.modulo === 'gestion') {

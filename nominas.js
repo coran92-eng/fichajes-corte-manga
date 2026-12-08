@@ -1,0 +1,146 @@
+/* Horas para nóminas: contrato, horario y trabajado por persona y mes. Solo gerencia. */
+const $ = (id) => document.getElementById(id);
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
+    'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (x) => (Math.round(x * 10) / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
+const conSigno = (x) => `${x > 0 ? '+' : ''}${num(x)}`;
+
+let mes = (() => {
+    const hoy = new Date();
+    // Los primeros días del mes lo normal es cerrar el anterior.
+    if (hoy.getDate() <= 5) hoy.setMonth(hoy.getMonth() - 1);
+    return `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}`;
+})();
+let ultimo = null;
+
+function toast(texto) {
+    const t = $('toast');
+    t.textContent = texto;
+    t.classList.add('visible');
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => t.classList.remove('visible'), 3200);
+}
+
+function moverMes(n) {
+    const [y, m] = mes.split('-').map(Number);
+    const d = new Date(y, m - 1 + n, 1);
+    mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    cargar();
+}
+
+const fechaCorta = (f) => { const [, m, d] = f.split('-').map(Number); return `${d} de ${MESES[m - 1]}`; };
+
+async function cargarCentros() {
+    let centros = [];
+    try { centros = (await (await fetch('/config.json')).json()).centros || []; } catch { /* sin config */ }
+    const guardado = localStorage.getItem('nominasCentro');
+    $('selCentro').innerHTML = centros.map((c) => `<option ${c === guardado ? 'selected' : ''}>${esc(c)}</option>`).join('');
+}
+
+async function cargar() {
+    const [y, m] = mes.split('-').map(Number);
+    $('mesTexto').textContent = `${MESES[m - 1]} ${y}`;
+    const centro = $('selCentro').value;
+    $('btnDescargar').disabled = true;
+    if (!centro) { $('tabla').innerHTML = '<div class="vacio">No hay centros configurados.</div>'; return; }
+    $('tabla').innerHTML = '<div class="vacio">Cargando…</div>';
+    let r;
+    try {
+        r = await fetch(`/api/horarios?modulo=nominas&mes=${mes}&centro=${encodeURIComponent(centro)}`);
+    } catch {
+        $('tabla').innerHTML = '<div class="vacio">Sin conexión.</div>';
+        return;
+    }
+    if (typeof siNoAutorizado === 'function' && siNoAutorizado(r, 'login.html')) return;
+    const datos = await r.json().catch(() => ({}));
+    if (!r.ok) { $('tabla').innerHTML = `<div class="vacio">${esc(datos.error || 'No se pudo cargar.')}</div>`; return; }
+    ultimo = datos;
+    pintar(datos);
+}
+
+function pintar(inf) {
+    if (!inf.dias_contados) {
+        $('periodo').textContent = 'Este mes aún no tiene días cerrados.';
+    } else {
+        $('periodo').textContent = `Del ${fechaCorta(inf.desde)} al ${fechaCorta(inf.hasta)}` +
+            (inf.cerrado ? ' · mes cerrado' : ' · mes en curso, contado hasta ayer');
+    }
+    const filas = inf.filas.filter((f) => f.contrato_semanal_h || f.trabajado_h || f.horario_h || f.ausencias_dias);
+    const abiertos = filas.reduce((n, f) => n + f.turnos_abiertos, 0);
+    $('abiertosCard').classList.toggle('hidden', !abiertos);
+    $('abiertosTexto').textContent = `${abiertos} ${abiertos === 1 ? 'turno sin cerrar' : 'turnos sin cerrar'} este mes`;
+
+    const suma = (k, lista = filas) => lista.reduce((n, f) => n + f[k], 0);
+    const total = { esperado: suma('esperado_h'), horario: suma('horario_h'), trabajado: suma('trabajado_h') };
+    // La diferencia solo tiene sentido con contrato: quien no tiene ficha no suma ni resta.
+    const dif = suma('diferencia_h', filas.filter((f) => f.contrato_semanal_h));
+    const fuera = filas.filter((f) => f.contrato_semanal_h && Math.abs(f.diferencia_h) >= 1).length;
+    $('resumen').innerHTML = [
+        ['Trabajadas', `${num(total.trabajado)} h`],
+        ['Esperadas', `${num(total.esperado)} h`],
+        ['Diferencia con contrato', `<span class="${dif >= 0 ? 'mas' : 'menos'}">${conSigno(dif)} h</span>`],
+        ['Fuera de contrato', `${fuera} ${fuera === 1 ? 'persona' : 'personas'}`],
+    ].map(([t, v]) => `<div class="dato"><span>${t}</span><b>${v}</b></div>`).join('');
+
+    if (!filas.length) {
+        $('tabla').innerHTML = '<div class="vacio">No hay horas en este mes.</div>';
+        return;
+    }
+    const celdaDif = (f) => {
+        if (!f.contrato_semanal_h) return '—';
+        const c = f.diferencia_h >= 1 ? 'mas' : f.diferencia_h <= -1 ? 'menos' : '';
+        return `<span class="${c}">${conSigno(f.diferencia_h)}</span>`;
+    };
+    const etiquetas = (f) => [
+        f.sin_ficha ? '<span class="etiqueta e-gris">sin ficha</span>' : '',
+        f.turnos_abiertos ? `<span class="etiqueta e-ambar">${f.turnos_abiertos} sin cerrar</span>` : '',
+    ].join('');
+    const ausencias = (f) => f.ausencias_dias
+        ? `<span title="${esc(f.ausencias.map((a) => `${a.tipo}: ${a.desde} a ${a.hasta}`).join('\n'))}">${f.ausencias_dias} d</span>`
+        : '—';
+    $('tabla').innerHTML = `<table>
+        <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th><th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
+        <tbody>${filas.map((f) => `<tr>
+            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}</td>
+            <td><b>${num(f.trabajado_h)}</b></td>
+            <td>${num(f.esperado_h)}</td>
+            <td>${celdaDif(f)}</td>
+            <td>${num(f.horario_h)}</td>
+            <td>${f.contrato_semanal_h ? num(f.contrato_semanal_h) : '—'}</td>
+            <td>${ausencias(f)}</td>
+        </tr>`).join('')}</tbody>
+        <tfoot><tr><td>Total</td><td>${num(total.trabajado)}</td><td>${num(total.esperado)}</td>
+            <td><span class="${dif >= 0 ? 'mas' : 'menos'}">${conSigno(dif)}</span></td><td>${num(total.horario)}</td><td></td><td></td></tr></tfoot>
+    </table>`;
+    $('btnDescargar').disabled = false;
+}
+
+async function descargar() {
+    const centro = $('selCentro').value;
+    const b = $('btnDescargar');
+    b.disabled = true;
+    try {
+        const r = await fetch(`/api/horarios?modulo=nominas&mes=${mes}&centro=${encodeURIComponent(centro)}&formato=csv`);
+        if (!r.ok) throw new Error();
+        const url = URL.createObjectURL(await r.blob());
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Horas ${MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)} - ${centro}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        if (ultimo && !ultimo.cerrado) toast('Ojo: el mes aún no ha terminado. Las horas llegan hasta ayer.');
+    } catch {
+        toast('No se pudo descargar. Prueba otra vez.');
+    } finally {
+        b.disabled = false;
+    }
+}
+
+$('btnAntes').addEventListener('click', () => moverMes(-1));
+$('btnDespues').addEventListener('click', () => moverMes(1));
+$('selCentro').addEventListener('change', () => { localStorage.setItem('nominasCentro', $('selCentro').value); cargar(); });
+$('btnDescargar').addEventListener('click', descargar);
+cargarCentros().then(cargar);
