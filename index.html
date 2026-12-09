@@ -1154,6 +1154,48 @@
             .estado-badge.fuera { background: #374151; color: #9ca3af; }
             .nfc-icon { color: #60a5fa; }
         }
+
+        /* ── Inicio del equipo en su móvil (con PIN): mismo estilo que «Mi semana» ── */
+        .accesos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 16px 0 6px; }
+        .accesos > button { margin: 0 !important; width: 100% !important; min-height: 78px; padding: 10px 6px !important;
+            display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+            background: #fff !important; color: #1f2937 !important; border: 1px solid #e5e7eb !important; border-radius: 14px !important;
+            box-shadow: none !important; text-transform: none !important; letter-spacing: 0 !important; font-size: 13px !important;
+            font-weight: 700 !important; line-height: 1.2; position: relative; }
+        .accesos > button svg, .accesos > button i { width: 22px !important; height: 22px !important; }
+        .accesos > #btnVerHorario svg { color: #203828; }
+        .accesos > #btnMisHoras svg { color: #7c3aed; }
+        .accesos > #btnPedirDias svg { color: #059669; }
+        .accesos > #btnVerTareas svg { color: #0891b2; }
+        .accesos > #btnVerCaja svg { color: #b45309; }
+        .accesos > #btnSolicitarCorreccion svg { color: #d97706; }
+        .accesos .tareas-badge { position: absolute; top: 6px; right: 8px; }
+        .mi-dia { background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; padding: 14px 16px; margin-bottom: 14px; }
+        .mi-dia-cab { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 800;
+            letter-spacing: .06em; text-transform: uppercase; color: #6b7280; margin-bottom: 6px; }
+        .mi-dia-cab a { color: #203828; text-transform: none; letter-spacing: 0; font-size: 14px; text-decoration: none; }
+        .mi-dia-hora { font-size: 24px; font-weight: 800; color: #111827; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .mi-dia-hora .chip { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+        .mi-dia-det { font-size: 14px; color: #4b5563; margin-top: 4px; line-height: 1.4; }
+        .mi-dia-sig { font-size: 13px; color: #6b7280; margin-top: 8px; padding-top: 8px; border-top: 1px solid #f0f1f3; }
+        .mi-dia-sig:empty { display: none; }
+        body.modo-movil { background: #f6f7f5; padding: 0; align-items: flex-start; }
+        body.modo-movil .container { background: transparent; box-shadow: none; border-radius: 0; padding: 0 16px 32px; max-width: 520px; }
+        body.modo-movil .header { background: #203828; color: #fff; margin: 0 -16px 14px; padding: calc(22px + env(safe-area-inset-top)) 20px 18px;
+            border-radius: 0 0 22px 22px; text-align: left; }
+        body.modo-movil .header h1 { color: #fff; font-size: 26px; }
+        body.modo-movil .header p { color: #d7e6db; }
+        body.modo-movil .nfc-icon { display: none; }
+        body.modo-movil .centro-badge { background: rgba(255,255,255,.14); color: #fff; }
+        body.modo-movil #etiquetaNombre, body.modo-movil #empleadosBotones { display: none; }
+        body.modo-movil .form-group { margin: -6px 0 8px; text-align: right; }
+        body.modo-movil .btn-nosoyyo { font-size: 13px; }
+        body.modo-movil .time-display { font-size: 34px; margin: 4px 0 10px; text-align: center; }
+        body.modo-movil .btn-entrada, body.modo-movil .btn-salida { border-radius: 14px; min-height: 64px; font-size: 18px; }
+        body.modo-movil .button-group-descanso { margin: 10px 0 4px; }
+        body.modo-movil .turno-panel { background: #fff; border: 1px solid #e5e7eb; border-radius: 16px; }
+        body.modo-movil .zona-admin button { min-height: 40px; font-size: 12px; border-style: dashed; background: transparent; }
+        body.modo-movil .admin-sep { margin: 14px 0 10px; }
     </style>
 </head>
 <body>
@@ -1173,6 +1215,14 @@
             <div class="horario-badge" id="horarioBadge" style="display:none"></div>
             <p id="subtituloHeader">Selecciona tu nombre y registra tu entrada/salida</p>
         </div>
+
+        <!-- «Tu día»: el turno de hoy, con quién, y el siguiente (solo en el móvil de cada uno) -->
+        <section class="mi-dia" id="miDia" hidden aria-live="polite">
+            <div class="mi-dia-cab"><span>Tu día</span><a href="/mi-semana.html">Mi semana ›</a></div>
+            <div class="mi-dia-hora" id="miDiaHora">Cargando…</div>
+            <div class="mi-dia-det" id="miDiaDet"></div>
+            <div class="mi-dia-sig" id="miDiaSig"></div>
+        </section>
 
         <div id="nfcStatus" class="nfc-status"></div>
         <div id="message" class="message"></div>
@@ -1197,7 +1247,40 @@
             <button class="btn-entrada" id="btnEntrada">Entrada</button>
             <button class="btn-salida" id="btnSalida">Salida</button>
         </div>
+        <div class="button-group-descanso">
+            <button class="btn-descanso-ini" id="btnDescansoIni">Inicio Descanso</button>
+            <button class="btn-descanso-fin" id="btnDescansoFin">Fin Descanso</button>
+        </div>
         <div class="estado-nota" id="estadoNota" style="display:none"></div>
+
+        <nav class="accesos" aria-label="Accesos">
+            <button class="btn-horario" id="btnVerHorario" type="button">
+                <i data-lucide="calendar-days" aria-hidden="true" style="width:16px;height:16px"></i>
+                Horario
+            </button>
+            <button class="btn-horario" id="btnMisHoras" type="button" style="background:#7c3aed;display:none">
+                <i data-lucide="clock" aria-hidden="true" style="width:16px;height:16px"></i>
+                Mis horas
+            </button>
+            <button class="btn-horario" id="btnPedirDias" type="button" style="background:#059669">
+                <i data-lucide="calendar-check" aria-hidden="true" style="width:16px;height:16px"></i>
+                Pedir días
+            </button>
+            <button class="btn-tareas" id="btnVerTareas" type="button">
+                <i data-lucide="clipboard-check" aria-hidden="true" style="width:16px;height:16px"></i>
+                Tareas
+                <span class="tareas-badge" id="tareasBadge" style="display:none"></span>
+            </button>
+            <button class="btn-caja" id="btnVerCaja" type="button">
+                <i data-lucide="banknote" aria-hidden="true" style="width:16px;height:16px"></i>
+                Caja
+            </button>
+            <button class="btn-correccion" id="btnSolicitarCorreccion" type="button">
+                <i data-lucide="alarm-clock" aria-hidden="true" style="width:16px;height:16px"></i>
+                Corregir fichaje
+            </button>
+        </nav>
+
 
         <!-- Panel turno activo (solo visible si hay centro seleccionado) -->
         <div class="turno-panel" id="turnoPanel" style="display:none">
@@ -1262,44 +1345,8 @@
             </div>
         </div>
 
-        <div class="button-group-descanso">
-            <button class="btn-descanso-ini" id="btnDescansoIni">Inicio Descanso</button>
-            <button class="btn-descanso-fin" id="btnDescansoFin">Fin Descanso</button>
-        </div>
-
-        <button class="btn-correccion" id="btnSolicitarCorreccion" type="button">
-            <i data-lucide="alarm-clock" aria-hidden="true" style="width:16px;height:16px"></i>
-            Solicitar corrección de fichaje
-        </button>
-
-        <button class="btn-horario" id="btnVerHorario" type="button">
-            <i data-lucide="calendar-days" aria-hidden="true" style="width:16px;height:16px"></i>
-            Horario
-        </button>
-
-        <button class="btn-horario" id="btnMisHoras" type="button" style="background:#7c3aed;display:none">
-            <i data-lucide="clock" aria-hidden="true" style="width:16px;height:16px"></i>
-            Mis horas
-        </button>
-
-        <button class="btn-horario" id="btnPedirDias" type="button" style="background:#059669">
-            <i data-lucide="calendar-check" aria-hidden="true" style="width:16px;height:16px"></i>
-            Pedir días y preferencias
-        </button>
-
-        <button class="btn-tareas" id="btnVerTareas" type="button">
-            <i data-lucide="clipboard-check" aria-hidden="true" style="width:16px;height:16px"></i>
-            Tareas
-            <span class="tareas-badge" id="tareasBadge" style="display:none"></span>
-        </button>
-
-        <button class="btn-caja" id="btnVerCaja" type="button">
-            <i data-lucide="banknote" aria-hidden="true" style="width:16px;height:16px"></i>
-            Caja
-        </button>
-
         <div class="admin-sep"></div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div class="zona-admin" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
             <button class="btn-admin" id="btnAdmin">
                 <i data-lucide="bar-chart-2" aria-hidden="true" style="width:16px;height:16px"></i>
                 Ver Reportes
@@ -1472,6 +1519,7 @@
     </div>
 
     <script type="module" src="app.js?v=30"></script>
+    <script src="/inicio-equipo.js" defer></script>
     <script src="sw-update.js"></script>
     <script>
         document.addEventListener('DOMContentLoaded', () => {

@@ -368,6 +368,7 @@ function personalizarCabecera() {
     const titulo = document.getElementById('tituloHeader');
     const subtitulo = document.getElementById('subtituloHeader');
     const etiqueta = document.getElementById('etiquetaNombre');
+    document.body.classList.add('modo-movil');
     if (titulo) titulo.textContent = `Hola, ${sesion.nombre}`;
     if (subtitulo) subtitulo.textContent = 'Registra tu entrada y tu salida';
     if (etiqueta) etiqueta.textContent = 'Fichando como';
