@@ -14,6 +14,7 @@
 import { prepararBolsa } from './_festivos.js';
 import { avisarPersona } from './_avisos.js';
 import { auditar } from './_tareas-lib.js';
+import { esCompensacion, horasDeCompensacion } from './_horas-ausencia.js';
 
 const DIA = 86400_000;
 const DIAS = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
@@ -46,16 +47,21 @@ async function descuentoDe(db, { centro, lunes, domingo, nombre, suyas }) {
   const contrato = Number(ficha?.horas_contrato || 0);
   if (!contrato) return null;
   const ausencias = (await db.execute({
-    sql: "SELECT desde, hasta FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND desde <= ? AND (hasta = '' OR hasta >= ?)",
+    sql: "SELECT * FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND desde <= ? AND (hasta = '' OR hasta >= ?)",
     args: [nombre, domingo, lunes],
   })).rows;
+  // Como en el motor (horas_objetivo): vacaciones y bajas por días naturales; compensación, su jornada.
   let ausentes = 0;
+  let compensadas = 0;
   for (let i = 0; i < 7; i++) {
     const f = sumar(lunes, i);
     const fuera = (ficha?.alta && f < ficha.alta) || (ficha?.baja && f > ficha.baja);
-    if (fuera || ausencias.some((a) => a.desde <= f && f <= (a.hasta || '9999-12-31'))) ausentes++;
+    const deEseDia = ausencias.filter((a) => a.desde <= f && f <= (a.hasta || '9999-12-31'));
+    const comp = !fuera && deEseDia.find(esCompensacion);
+    if (comp) compensadas += horasDeCompensacion(comp, contrato);
+    else if (fuera || deEseDia.length) ausentes++;
   }
-  const objetivo = Math.floor(contrato * ((7 - ausentes) / 7) * 2 + 0.5) / 2;
+  const objetivo = Math.max(0, Math.floor((contrato * ((7 - ausentes) / 7) - compensadas) * 2 + 0.5) / 2);
   const hechas = r2(turnos.reduce((n, h) => n + duracion(h.hora_entrada, h.hora_salida), 0) / 60);
   const falta = r2(objetivo - hechas);
   if (falta <= 0) return null;

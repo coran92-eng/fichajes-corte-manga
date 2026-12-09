@@ -57,6 +57,9 @@ class Ausencia:
     desde: date
     hasta: date | None
     tipo: Literal["vacaciones", "baja", "compensacion"]
+    # Compensación de festivo: horas que gasta cada día de la bolsa, si se pusieron a mano
+    # (si no, su jornada: contrato ÷ 5, como en api/_festivos.js).
+    horas_dia: float | None = None
 
     def cubre(self, fecha: date) -> bool:
         return self.desde <= fecha and (self.hasta is None or fecha <= self.hasta)

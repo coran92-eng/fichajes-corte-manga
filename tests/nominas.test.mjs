@@ -140,3 +140,15 @@ test('solo gerencia ve las horas para nóminas, y puede bajarlas para el gestor'
   assert.match(csv.headers['Content-Type'], /text\/csv/);
   assert.match(csv.headers['Content-Disposition'], /horas-2026-12/);
 });
+
+test('los días de compensación restan su jornada (contrato ÷ 5); las vacaciones, días naturales', async () => {
+  // Coran, 9 dic 2026: Jacko (40 h) con dos días de compensación salía por debajo de sus horas.
+  const albert = async () => (await horasDelMes(db, { mes: '2026-12', centro: CM, ahora: ENERO })).filas.find((f) => f.nombre === 'Albert');
+  const antes = (await albert()).esperado_h;
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Albert', '2026-12-25', '2026-12-25', 'compensacion'), ('Albert', '2026-12-27', '2026-12-27', 'compensacion')");
+  assert.equal(Math.round((antes - (await albert()).esperado_h) * 10) / 10, 16, 'dos jornadas de 8 h');
+  await db.execute("DELETE FROM horario_ausencias WHERE empleado = 'Albert' AND tipo = 'compensacion'");
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Albert', '2026-12-26', '2026-12-27', 'vacaciones')");
+  assert.equal(Math.round((antes - (await albert()).esperado_h) * 10) / 10, 11.4, '40 × 2 / 7');
+  await db.execute("DELETE FROM horario_ausencias WHERE empleado = 'Albert' AND desde = '2026-12-26'");
+});

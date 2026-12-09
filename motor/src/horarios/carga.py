@@ -72,7 +72,7 @@ def cargar_datos(carpeta: Path, lunes: date) -> DatosSemana:
     festivos = frozenset(date.fromisoformat(f["fecha"]) for f in _leer(carpeta / "festivos.json")
                          if f.get("modo", "fuerte") != "normal")
     ausencias = tuple(
-        Ausencia(a["trabajador_id"], date.fromisoformat(a["desde"]), _fecha(a.get("hasta")), a["tipo"])
+        Ausencia(a["trabajador_id"], date.fromisoformat(a["desde"]), _fecha(a.get("hasta")), a["tipo"], a.get("horas_dia"))
         for a in _leer(carpeta / "ausencias.json", [])
     )
     especiales = tuple(

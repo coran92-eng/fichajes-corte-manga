@@ -14,6 +14,7 @@
  */
 import { msDeMadrid, fechaMadrid } from './_reloj.js';
 import { avisarGerencia, prepararAvisos } from './_avisos.js';
+import { horasQueTocan } from './_horas-ausencia.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
@@ -128,7 +129,8 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   }
   const ausencias = new Map();
   for (const a of (await db.execute({
-    sql: "SELECT empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
+    // SELECT *: horas_dia (compensación con horas a mano) la añade la bolsa de festivos; puede no estar.
+    sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
     args: [ultimo, primero],
   })).rows) {
     const k = norm(a.empleado);
@@ -150,11 +152,11 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
     const suyas = ausencias.get(k) || [];
     // Días de ausencia del mes entero (para el gestor) y los ya contados (para lo esperado).
     const ausencias_dias = suyas.reduce((n, a) => n + diasSolapados(a.desde, a.hasta, primero, ultimo), 0);
-    const ausentesContados = dias_contados
-      ? suyas.reduce((n, a) => n + diasSolapados(a.desde, a.hasta, primero, hasta), 0) : 0;
+    const contadas = dias_contados ? suyas.map((a) => ({ ...a, dias: diasSolapados(a.desde, a.hasta, primero, hasta) })) : [];
     const t = trabajado.get(k);
     const trabajado_h = r1((t?.trabajadoMin || 0) / 60);
-    const esperado_h = r1(semanal * Math.max(0, activos - ausentesContados) / 7);
+    // Vacaciones y bajas por días naturales; un día de compensación, su jornada (api/_horas-ausencia.js).
+    const esperado_h = r1(horasQueTocan(semanal, activos, contadas));
     filas.push({
       nombre, rol, centro,
       contrato_semanal_h: semanal,
@@ -250,8 +252,12 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
   })).rows;
   const ausentes = new Map();
   for (const a of (await db.execute({
-    sql: "SELECT empleado, desde, hasta FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [ultimo, primero],
-  })).rows) ausentes.set(norm(a.empleado), (ausentes.get(norm(a.empleado)) || 0) + diasSolapados(a.desde, a.hasta || HASTA_ABIERTA, primero, ultimo));
+    sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [ultimo, primero],
+  })).rows) {
+    const k = norm(a.empleado);
+    if (!ausentes.has(k)) ausentes.set(k, []);
+    ausentes.get(k).push({ ...a, dias: diasSolapados(a.desde, a.hasta || HASTA_ABIERTA, primero, ultimo) });
+  }
 
   const gente = new Map(fichas.map((f) => [norm(f.empleado), { nombre: f.empleado, semanal: Number(f.horas_contrato || 0) }]));
   for (const [k, t] of trabajado) if (!gente.has(k)) gente.set(k, { nombre: t.nombre, semanal: 0 });
@@ -259,7 +265,7 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
   for (const [k, { nombre, semanal }] of [...gente].sort((a, b) => a[1].nombre.localeCompare(b[1].nombre, 'es'))) {
     const t = trabajado.get(k);
     const hechas = r1((t?.trabajadoMin || 0) / 60);
-    const toca = r1(semanal * Math.max(0, dias - (ausentes.get(k) || 0)) / 7);
+    const toca = r1(horasQueTocan(semanal, dias, ausentes.get(k) || []));
     if (!hechas && !toca) continue;
     const dif = r1(hechas - toca);
     let l = `${nombre}: ${coma(hechas)} h de ${coma(toca)}`;
