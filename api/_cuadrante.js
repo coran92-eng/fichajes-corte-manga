@@ -109,7 +109,8 @@ function restriccionesConEstado(restricciones, turnos, ausencias, lunes) {
     const fecha = String(r.fecha);
     const i = Math.round((Date.parse(`${fecha}T00:00:00Z`) - Date.parse(`${lunes}T00:00:00Z`)) / 86400000);
     const base = { empleado: String(r.empleado).trim(), fecha, dia: `${DIAS_CORTOS[i] ?? ''} ${Number(fecha.slice(8, 10))}`,
-      tipo: `no_${r.tipo}`, hora: r.tipo === 'dia' ? '' : hhmm(r.hora), obligatoria: true, nota: String(r.nota || '') };
+      tipo: `no_${r.tipo}`, hora: r.tipo === 'dia' ? '' : hhmm(r.hora), obligatoria: true, nota: String(r.nota || ''),
+      de_su_parte: Number(r.de_su_parte || 0) === 1 };
     const a = ausencias.find((x) => x.k === k && x.desde <= fecha && fecha <= x.hasta);
     if (a) return { ...base, estado: 'ausente', tiene: a.tipo.charAt(0).toUpperCase() + a.tipo.slice(1) };
     const suyos = turnos.filter((h) => h.fecha === fecha && norm(h.empleado) === k);
@@ -203,7 +204,7 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false,
       args: [centro, lunes, domingo],
     })).rows;
     const restricciones = (await db.execute({
-      sql: `SELECT empleado, fecha, tipo, hora, nota FROM horario_restricciones
+      sql: `SELECT empleado, fecha, tipo, hora, nota, de_su_parte FROM horario_restricciones
             WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?`,
       args: [centro, lunes, domingo],
     })).rows;
