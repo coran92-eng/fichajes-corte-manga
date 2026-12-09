@@ -1,7 +1,7 @@
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, epochDesdeLocal, auditar, nivelDesdeReq,
-  centroCanonico,
+  centroCanonico, prepararSesion,
 } from "./_tareas-lib.js";
 
 /** La traza no debe tumbar un arreglo que ya se ha aplicado. */
@@ -267,6 +267,7 @@ export async function dispositivosCompartidos(db, centro) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
     await initSchema(db);
     // La columna la crea normalmente /api/fichajes; aquí se asegura por si
     // este endpoint es el primero en tocar la base tras un despliegue.

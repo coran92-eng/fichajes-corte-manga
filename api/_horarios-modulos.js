@@ -9,7 +9,11 @@
  *   gestion       (encargado o gerencia; contratos y ausencias, solo gerencia)
  *   avisos        (el motor, con su clave)  avisar al equipo o a gerencia
  */
-import { validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado } from './_tareas-lib.js';
+import {
+  validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado,
+  prepararSesion, cuentaDesdeReq, pinNuevoParaCuenta, auditar,
+} from './_tareas-lib.js';
+import { prepararTablaCuentas, filaACuenta } from './_cuentas.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
 import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana } from './_horarios-reglas.js';
 import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, llavesVapid } from './_push.js';
@@ -539,6 +543,57 @@ async function motorAlDia(db, d) {
   return lanzados;
 }
 
+/** Alta, cambios y PIN de las cuentas de gerencia propias (api/_cuentas.js). */
+async function gestionarCuentas(db, req, d) {
+  await prepararTablaCuentas(db);
+  const b = req.body || {};
+  const texto = (x, max) => String(x ?? '').trim().slice(0, max);
+  const listaDe = (x, max) => (Array.isArray(x) ? [...new Set(x.map((v) => texto(v, 60)).filter(Boolean))].slice(0, max) : null);
+  const ver = (f) => { const c = filaACuenta(f); delete c.pin_hash; return c; };
+  if (req.method === 'GET') {
+    return [200, { cuentas: (await db.execute('SELECT * FROM cuentas_gerencia ORDER BY nombre')).rows.map(ver) }];
+  }
+  if (req.method === 'POST') {
+    const nombre = texto(b.nombre, 40);
+    if (!nombre) return [400, { error: 'Pon el nombre de la persona.' }];
+    const ya = (await db.execute({ sql: 'SELECT 1 FROM cuentas_gerencia WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))', args: [nombre] })).rows[0];
+    if (ya) return [409, { error: 'Ya hay una cuenta con ese nombre.' }];
+    const nuevo = await pinNuevoParaCuenta(db);
+    if (!nuevo) return [503, { error: 'No se ha podido generar un PIN. Prueba otra vez.' }];
+    const r = await db.execute({
+      sql: 'INSERT INTO cuentas_gerencia (nombre, pin_hash, activa, locales, personas, creado_en) VALUES (?, ?, 1, ?, ?, ?)',
+      args: [nombre, nuevo.pin_hash, JSON.stringify(listaDe(b.locales, 10) || []), JSON.stringify(listaDe(b.personas, 30) || []), d.ahora()],
+    });
+    const id = Number(r.lastInsertRowid);
+    await auditar(db, req, { tipo_evento: 'CUENTA_GERENCIA_CREADA', entidad: 'cuentas_gerencia', entidad_id: String(id), payload: { nombre } }).catch(() => {});
+    return [200, { ok: true, id, pin: nuevo.pin }];
+  }
+  if (req.method === 'PUT') {
+    const id = Number(b.id) || 0;
+    const f = (await db.execute({ sql: 'SELECT * FROM cuentas_gerencia WHERE id = ?', args: [id] })).rows[0];
+    if (!f) return [404, { error: 'Esa cuenta no existe.' }];
+    const cambios = [], args = [];
+    const locales = listaDe(b.locales, 10), personas = listaDe(b.personas, 30);
+    if (locales) { cambios.push('locales = ?'); args.push(JSON.stringify(locales)); }
+    if (personas) { cambios.push('personas = ?'); args.push(JSON.stringify(personas)); }
+    if (typeof b.activa === 'boolean') { cambios.push('activa = ?'); args.push(b.activa ? 1 : 0); }
+    let pin = null;
+    if (b.nuevo_pin) {
+      const nuevo = await pinNuevoParaCuenta(db);
+      if (!nuevo) return [503, { error: 'No se ha podido generar un PIN. Prueba otra vez.' }];
+      cambios.push('pin_hash = ?'); args.push(nuevo.pin_hash); pin = nuevo.pin;
+    }
+    if (!cambios.length) return [400, { error: 'Nada que cambiar.' }];
+    await db.execute({ sql: `UPDATE cuentas_gerencia SET ${cambios.join(', ')} WHERE id = ?`, args: [...args, id] });
+    await auditar(db, req, {
+      tipo_evento: 'CUENTA_GERENCIA_CAMBIADA', entidad: 'cuentas_gerencia', entidad_id: String(id),
+      payload: { nombre: f.nombre, locales, personas, activa: b.activa, nuevo_pin: !!pin },
+    }).catch(() => {});
+    return [200, pin ? { ok: true, pin } : { ok: true }];
+  }
+  return [405, { error: 'Method not allowed' }];
+}
+
 /**
  * Reabrir el plazo de una semana ya generada (y sin publicar) mientras no haya vencido: se descarta
  * la propuesta del motor (turnos 'auto' pendientes y huecos); lo puesto a mano y lo validado se
@@ -694,11 +749,18 @@ export async function alValidarTurnos(db, ids, deps = {}) {
 export async function atenderModulo(db, req, res, deps = {}) {
   const d = dependencias(deps);
   await prepararEsquemaHorarios(db);
+  await prepararSesion(db, req);
   const q = req.query || {};
   const responder = ([status, cuerpo]) => {
     res.setHeader?.('Cache-Control', 'no-store');
     return res.status(status).json(cuerpo);
   };
+
+  if (q.modulo === 'cuentas') {
+    // Cuentas de gerencia propias: solo las gestiona la gerencia principal (no otra cuenta).
+    if (nivelDesdeReq(req) !== 'ADMIN' || cuentaDesdeReq(req)) return responder([403, { error: 'Solo la gerencia principal gestiona las cuentas.' }]);
+    return responder(await gestionarCuentas(db, req, d));
+  }
 
   if (q.modulo === 'motor-clave') {
     // Llave pública de la app: con ella se cifran los datos de la plantilla que van en el repositorio.
@@ -925,23 +987,26 @@ export async function atenderModulo(db, req, res, deps = {}) {
   if (q.modulo === 'push-gerencia') {
     // Los avisos urgentes de gerencia llegan al móvil de quien tenga la sesión de gerencia.
     if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    // Con una cuenta propia, el móvil se apunta a sus avisos (los de sus locales y personas).
+    const cuentaPush = cuentaDesdeReq(req);
+    const destinoPush = cuentaPush ? `${GERENCIA}:${cuentaPush.id}` : GERENCIA;
     if (req.method === 'GET') {
-      const n = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', args: [GERENCIA] });
+      const n = await db.execute({ sql: 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', args: [destinoPush] });
       return responder([200, { clave: (await llavesVapid(db)).publica, activos: Number(n.rows[0]?.n || 0) }]);
     }
     if (req.method === 'POST' && q.accion === 'prueba') {
-      const r = await d.enviarPush(db, [GERENCIA], {
+      const r = await d.enviarPush(db, [destinoPush], {
         titulo: 'Aviso de prueba', cuerpo: 'Así te llegarán los avisos urgentes de gerencia.', url: '/hoy.html',
       });
       if (!r.enviados) return responder([404, { error: 'Este móvil no tiene los avisos de gerencia activados.' }]);
       return responder([200, { enviados: r.enviados }]);
     }
     if (req.method === 'POST') {
-      try { await guardarSuscripcion(db, GERENCIA, req.body?.suscripcion); } catch (e) { return responder([400, { error: e.message }]); }
+      try { await guardarSuscripcion(db, destinoPush, req.body?.suscripcion); } catch (e) { return responder([400, { error: e.message }]); }
       return responder([200, { ok: true }]);
     }
     if (req.method === 'DELETE') {
-      await db.execute({ sql: 'DELETE FROM push_suscripciones WHERE endpoint = ? AND empleado = ?', args: [String(req.body?.endpoint || ''), GERENCIA] });
+      await db.execute({ sql: 'DELETE FROM push_suscripciones WHERE endpoint = ? AND empleado = ?', args: [String(req.body?.endpoint || ''), destinoPush] });
       return responder([200, { ok: true }]);
     }
     return responder([405, { error: 'Method not allowed' }]);

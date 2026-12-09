@@ -1,7 +1,7 @@
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, fechaOperativaDe, auditar, hashArchivo,
-  esEncargadoOSuperior, centroDeEmpleado, centroCanonico,
+  esEncargadoOSuperior, centroDeEmpleado, centroCanonico, prepararSesion,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { avisarGerencia } from "./_avisos.js";
@@ -69,6 +69,7 @@ async function initNotas(db) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
     await initSchema(db);
     await initNotas(db);
 

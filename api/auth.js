@@ -18,6 +18,7 @@ import {
   initSchema, identificarPorPin, emitirSesionEmpleado, emitirSesionResponsable,
   fallosDePinRecientes, auditar, huellaRed, ipDeReq, idDispositivo,
   esPinAdmin, claveAdmin, claveEncargado, usuarioEncargado, claveCoincide,
+  cuentaPorPin, emitirSesionCuenta,
 } from "./_tareas-lib.js";
 
 export default async function handler(req, res) {
@@ -58,6 +59,23 @@ export default async function handler(req, res) {
       }).catch(() => {});
       return res.status(200).json({
         success: true, nivel: "admin", token: sesion, destino: "hoy.html",
+      });
+    }
+
+    // Cuentas de gerencia propias (api/_cuentas.js): su PIN, su sesión, sus avisos.
+    const cuenta = await cuentaPorPin(db, pin);
+    if (cuenta) {
+      const sesion = emitirSesionCuenta(cuenta);
+      if (!sesion) {
+        return res.status(503).json({ error: "Falta configurar el servidor (AUTH_SECRET)", motivo: "sin_secreto" });
+      }
+      await db.execute({ sql: 'UPDATE cuentas_gerencia SET ultimo_acceso = ? WHERE id = ?', args: [Date.now(), cuenta.id] });
+      await auditar(db, req, {
+        tipo_evento: 'CUENTA_GERENCIA_ENTRO', entidad: 'cuentas_gerencia', entidad_id: String(cuenta.id),
+        device_id: idDispositivo(req), payload: { hecho_por: cuenta.nombre },
+      }).catch(() => {});
+      return res.status(200).json({
+        success: true, nivel: "admin", token: sesion, destino: "hoy.html", nombre: cuenta.nombre,
       });
     }
 

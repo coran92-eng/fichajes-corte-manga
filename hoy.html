@@ -98,6 +98,22 @@
             <div class="acciones"><button class="azul" type="submit">Guardar</button></div>
         </form>
     </details>
+
+    <details class="card hidden" id="cuentasCard">
+        <summary><b>Cuentas de gerencia</b></summary>
+        <p class="sub" style="margin:8px 0 10px">Para quien lleve un local contigo. Entra con su PIN en el mismo teclado que el equipo y ve lo mismo que tú. Lo que hace queda a su nombre. Solo le llegan los avisos de sus locales y de las personas que siga (también sus entradas y salidas). A ti te siguen llegando todos.</p>
+        <div id="cuentasLista"></div>
+        <div id="cuentaPin" class="hidden" style="margin:10px 0;padding:10px 12px;border-radius:10px;background:#ecfdf5;color:#065f46;font-size:14px"></div>
+        <form id="formCuenta" style="display:grid;gap:10px;margin-top:10px">
+            <b id="cuentaTitulo">Nueva cuenta</b>
+            <input type="hidden" id="cuentaId">
+            <label>Nombre <input type="text" id="cuentaNombre" maxlength="40" placeholder="Dani"></label>
+            <div><span class="sub">Avisos de los locales</span><div id="cuentaLocales" style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px"></div></div>
+            <div><span class="sub">Sigue a (sus avisos, entradas y salidas)</span><div id="cuentaPersonas" style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:4px;max-height:180px;overflow:auto"></div></div>
+            <div class="acciones"><button class="azul" type="submit" id="cuentaGuardar">Crear cuenta</button>
+                <button class="gris hidden" type="button" id="cuentaCancelar">Cancelar</button></div>
+        </form>
+    </details>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="hoy.js"></script>

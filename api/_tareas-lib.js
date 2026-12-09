@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { CUENTAS, FRESCURA_CUENTA_MS, cargarCuenta, prepararTablaCuentas, filaACuenta } from './_cuentas.js';
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 
 // ── Constantes de dominio ─────────────────────────────────────
@@ -804,6 +805,9 @@ export async function identificarPorPin(db, pin) {
 
 /** ¿Hay algún empleado (distinto de `salvo`) con este PIN? */
 export async function pinYaEnUso(db, pin, salvo = '') {
+  // Tampoco puede ser el de gerencia ni el de una cuenta propia: el mismo teclado sirve para todos.
+  try { if (await esPinAdmin(db, pin)) return true; } catch { /* sin tabla todavía */ }
+  try { if (await cuentaPorPin(db, pin, { inactivas: true })) return true; } catch { /* sin tabla todavía */ }
   const e = await identificarPorPin(db, pin);
   if (!e) return false;
   return String(e.nombre).trim().toLowerCase() !== String(salvo).trim().toLowerCase();
@@ -1150,6 +1154,9 @@ export async function auditar(db, req, datos) {
   // Normalmente se guarda la IP tal cual. Quien necesite agrupar por red —el
   // tope de intentos de PIN— pasa ya la huella, para poder contarla luego.
   const ip = datos.ip ?? (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim();
+  // Lo que hace una cuenta de gerencia propia queda a su nombre.
+  const cuenta = cuentaDesdeReq(req);
+  if (cuenta) datos = { ...datos, payload: { ...(datos.payload || {}), hecho_por: cuenta.nombre } };
   await db.execute({
     sql: `INSERT INTO evento_auditoria
           (tipo_evento, entidad, entidad_id, empleado, centro, ts_servidor, ip, device_id, payload)
@@ -1229,7 +1236,9 @@ export function emitirSesionResponsable(nivel, clave) {
 export function nivelDesdeReq(req) {
   if (!hayAuthConfigurado()) return 'EMPLEADO';
   const testigo = (req.headers['x-auth-token'] || req.body?.token || '').toString();
-  const [nivel, emitidoStr, firma] = testigo.split('.');
+  const partes = testigo.split('.');
+  if (partes.length === 4) return cuentaDeTestigo(partes) ? 'ADMIN' : 'EMPLEADO';
+  const [nivel, emitidoStr, firma] = partes;
   if (nivel !== 'ADMIN' && nivel !== 'ENCARGADO') return 'EMPLEADO';
 
   const emitido = Number(emitidoStr);
@@ -1239,6 +1248,63 @@ export function nivelDesdeReq(req) {
   if (!clave) return 'EMPLEADO'; // ese nivel ni siquiera está configurado hoy
   if (!igualSeguro(firma || '', firmaResponsable(nivel, hashClave(clave), emitido))) return 'EMPLEADO';
   return nivel;
+}
+
+// ── Cuentas de gerencia propias (api/_cuentas.js) ─────────────
+// Sesión «ADMIN.emitido.firma.id»: la firma lleva el hash del PIN de la cuenta, así que darle otro
+// PIN invalida sus sesiones; y la cuenta tiene que estar activa en la caché que `prepararSesion`
+// recarga al empezar cada petición (si no se ha cargado en el último minuto, no vale).
+
+const hashPinCuenta = (pin) => hashPin('\u0000cuenta', pin);
+
+function cuentaDeTestigo([nivel, emitidoStr, firma, id]) {
+  if (nivel !== 'ADMIN' || !/^\d+$/.test(id || '')) return null;
+  const emitido = Number(emitidoStr);
+  if (!Number.isFinite(emitido) || Date.now() - emitido > SESSION_MAX_EDAD_MS) return null;
+  const c = CUENTAS.get(id);
+  if (!c || c.activa !== 1 || !c.pin_hash || Date.now() - c.cargada > FRESCURA_CUENTA_MS) return null;
+  if (!igualSeguro(firma || '', firmaResponsable('ADMIN', `cuenta:${id}:${c.pin_hash}`, emitido))) return null;
+  return c;
+}
+
+/** La cuenta propia de esta petición (si entra con una), o null. */
+export function cuentaDesdeReq(req) {
+  if (!hayAuthConfigurado()) return null;
+  const partes = (req?.headers?.['x-auth-token'] || req?.body?.token || '').toString().split('.');
+  return partes.length === 4 ? cuentaDeTestigo(partes) : null;
+}
+
+/** Al empezar cada petición: carga la cuenta de su sesión, si es de una cuenta propia. */
+export async function prepararSesion(db, req) {
+  const partes = (req?.headers?.['x-auth-token'] || req?.body?.token || '').toString().split('.');
+  if (partes.length === 4 && /^\d+$/.test(partes[3])) await cargarCuenta(db, partes[3]);
+}
+
+export function emitirSesionCuenta(cuenta) {
+  if (!hayAuthConfigurado()) return '';
+  const emitido = Date.now();
+  return `ADMIN.${emitido}.${firmaResponsable('ADMIN', `cuenta:${cuenta.id}:${cuenta.pin_hash}`, emitido)}.${cuenta.id}`;
+}
+
+/** La cuenta activa de ese PIN, o null. */
+export async function cuentaPorPin(db, pin, { inactivas = false } = {}) {
+  const limpio = String(pin || '').trim();
+  if (!/^\d{4,8}$/.test(limpio)) return null;
+  await prepararTablaCuentas(db);
+  const f = (await db.execute({
+    sql: `SELECT * FROM cuentas_gerencia WHERE pin_hash = ?${inactivas ? '' : ' AND activa = 1'} LIMIT 1`,
+    args: [hashPinCuenta(limpio)],
+  })).rows[0];
+  return f ? filaACuenta(f) : null;
+}
+
+/** Un PIN de seis dígitos que no sea de nadie (equipo, gerencia ni otra cuenta). */
+export async function pinNuevoParaCuenta(db) {
+  for (let intento = 0; intento < 20; intento++) {
+    const pin = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    if (!(await pinYaEnUso(db, pin))) return { pin, pin_hash: hashPinCuenta(pin) };
+  }
+  return null;
 }
 
 export function esEncargadoOSuperior(req) {

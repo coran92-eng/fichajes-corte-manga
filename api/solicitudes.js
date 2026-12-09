@@ -1,6 +1,6 @@
 import { getDbClient } from "./_db.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
-import { centroDeEmpleado, telegramChatDeEmpleado, esEncargadoOSuperior } from "./_tareas-lib.js";
+import { centroDeEmpleado, telegramChatDeEmpleado, esEncargadoOSuperior, prepararSesion } from "./_tareas-lib.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarGerencia } from "./_avisos.js";
@@ -135,6 +135,7 @@ export async function resolverSolicitud(db, id, estado, notaAdmin = '', por = ''
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
 
     await db.execute(`
       CREATE TABLE IF NOT EXISTS solicitudes (

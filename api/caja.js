@@ -24,7 +24,7 @@ import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, centroDeEmpleado, verificarPin, turnoAbierto,
   esEncargadoOSuperior, nivelDesdeReq, auditar, sumarDias, partesEnZona,
-  totalDesglose, semaforoCaja,
+  totalDesglose, semaforoCaja, prepararSesion,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { avisarGerencia } from "./_avisos.js";
@@ -327,6 +327,7 @@ export async function detalleTurno(db, id) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
     await initSchema(db);
     const accion = req.query?.accion || '';
 

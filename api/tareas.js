@@ -6,7 +6,7 @@ import {
   hashArchivo, purgarFotosCaducadas, RAFAGA_N, RAFAGA_MIN, HASH_LOOKBACK,
   validarTokenQr, esDispositivoConfianza, hayQrConfigurado,
   quienEstaDentro, esDelRol, generarInstancias, marcarVencidas,
-  nivelDesdeReq, centroCanonico, BLOQUES, ROLES, TIPOS_EVIDENCIA, CRITICIDADES,
+  nivelDesdeReq, centroCanonico, BLOQUES, ROLES, TIPOS_EVIDENCIA, CRITICIDADES, prepararSesion,
 } from "./_tareas-lib.js";
 import { avisarTelegram, avisarTelegramConFoto, escTelegram, conEnlacePanel } from "./_telegram.js";
 
@@ -299,6 +299,7 @@ function validarEvidencia(tipo, cfgRaw, body) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
     await initSchema(db);
 
     if (req.query.modulo === 'plantillas') {
