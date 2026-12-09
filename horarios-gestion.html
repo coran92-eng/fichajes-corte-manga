@@ -81,6 +81,7 @@
         <button class="tab" data-tab="plantilla" type="button">Plantilla</button>
         <button class="tab" data-tab="calendario" type="button">Festivos y días especiales</button>
         <button class="tab" data-tab="ausencias" type="button">Vacaciones y bajas</button>
+        <button class="tab hidden" data-tab="restricciones" type="button" id="tabRestricciones">🔒 Restricciones</button>
     </div>
 
     <section id="tab-semanas">
@@ -127,6 +128,23 @@
         </div>
         <p class="sub" style="margin-bottom:8px">Una baja sin fecha de vuelta: deja «Hasta» vacío.</p>
         <div class="tabla-scroll"><table id="tablaAusencias"></table></div>
+    </section>
+
+    <section id="tab-restricciones" class="hidden">
+        <p class="sub" style="margin-bottom:8px">Lo que marques aquí el generador lo cumple <b>siempre</b>: no es una petición más. Si por eso queda un hueco, sale como EXTRA. Solo gerencia.</p>
+        <div class="form">
+            <label>Persona<select id="rEmpleado"></select></label>
+            <label>Día<input type="date" id="rFecha"></label>
+            <label>No puede<select id="rTipo"><option value="desde">a partir de las…</option><option value="antes">antes de las…</option><option value="dia">en todo el día</option></select></label>
+            <label id="rHoraCampo">Hora<input type="time" id="rHora" value="15:00"></label>
+            <label>Nota<input type="text" id="rNota" placeholder="Lo hablado con él" maxlength="200"></label>
+            <label style="display:flex;align-items:center;gap:6px;color:#111827;font-weight:600"><input type="checkbox" id="rSuya" style="width:18px;height:18px"> La ha pedido él: lo que le falte de contrato, de su bolsa</label>
+            <button class="azul" type="button" id="btnRestriccion">Añadir</button>
+        </div>
+        <div id="rAvisos" class="aviso warn hidden" style="margin-bottom:8px"></div>
+        <p class="sub" style="margin-bottom:8px">Si esa semana ya está generada, no cambia sola: cambia su turno a mano o reabre el plazo. En el cuadrante verás si se ha cumplido.<br>
+            Con «La ha pedido él»: al publicar la semana, si hace menos horas que su contrato, la diferencia sale de su bolsa de horas con la nota de por qué, y le llega un aviso. Si luego llega a su contrato o quitas la restricción, el descuento se quita solo.</p>
+        <div class="tabla-scroll"><table id="tablaRestricciones"></table></div>
     </section>
 </div>
 <div class="toast" id="toast"></div>

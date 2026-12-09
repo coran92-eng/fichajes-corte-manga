@@ -23,7 +23,7 @@ from .carga import dotacion_de_json
 from .informe import informe_jornadas
 from .modelo import (
     N_FRANJAS, Ausencia, Cuadrante, DatosSemana, DiaEspecial, Historial, Hueco, Peticion, Refuerzo,
-    Trabajador, Turno, franja_a_hora,
+    Restriccion, Trabajador, Turno, franja_a_hora,
 )
 from .validador import validar
 
@@ -329,6 +329,23 @@ def _festivo_del_centro(centros: str | None, centro: str) -> bool:
     return not lista or _norm(centro) in lista
 
 
+def _restricciones(bd: Bd, centro: str, lunes: date, domingo: date, ids: dict[str, str]) -> tuple[Restriccion, ...]:
+    """Restricciones de gerencia de la semana (obligatorias para el generador)."""
+    try:
+        filas = bd.ejecutar("SELECT * FROM horario_restricciones WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
+                            " AND fecha BETWEEN ? AND ?", (centro, lunes.isoformat(), domingo.isoformat()))
+    except (RuntimeError, sqlite3.OperationalError) as e:
+        # Solo justo después de publicar: el motor ya es nuevo y la app aún no ha creado la tabla.
+        if "no such table" not in str(e):
+            raise
+        filas = []
+    return tuple(
+        Restriccion(ids[_norm(r["empleado"])], date.fromisoformat(r["fecha"]), r["tipo"],
+                    None if r["tipo"] == "dia" else time.fromisoformat(r["hora"]))
+        for r in filas
+        if _norm(r["empleado"]) in ids and (r["tipo"] == "dia" or (r["tipo"] in ("desde", "antes") and r["hora"])))
+
+
 def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> DatosSemana:
     domingo = lunes + timedelta(6)
     fichas = bd.ejecutar("SELECT * FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))",
@@ -358,11 +375,12 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
         for p in bd.ejecutar("SELECT * FROM horario_peticiones WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
                              " AND fecha BETWEEN ? AND ? ORDER BY creado_en", (centro, lunes.isoformat(), domingo.isoformat()))
         if _norm(p["empleado"]) in ids and p["tipo"] in tipos)
+    restricciones = _restricciones(bd, centro, lunes, domingo, ids)
     return DatosSemana(
         lunes=lunes, local=centro, trabajadores=trabajadores,
         dotacion=dotacion_de_json(json.loads(Path(dotacion_json).read_text(encoding="utf-8"))),
         festivos=festivos, especiales=especiales, ausencias=ausencias, peticiones=peticiones,
-        historial=_historial(bd, centro, lunes, ids),
+        historial=_historial(bd, centro, lunes, ids), restricciones=restricciones,
     )
 
 
