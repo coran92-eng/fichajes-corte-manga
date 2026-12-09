@@ -36,7 +36,8 @@
         .nav-gerencia a { flex: none; color: #d1d5db; text-decoration: none; font: 600 13px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             padding: 7px 12px; border-radius: 999px; white-space: nowrap; }
         .nav-gerencia a.activa { background: #fff; color: #111827; }
-        .nav-gerencia a:not(.activa):hover { background: #1f2937; }`;
+        .nav-gerencia a:not(.activa):hover { background: #1f2937; }
+        .nav-gerencia a.salir { margin-left: auto; color: #fca5a5; }`;
     document.head.appendChild(estilo);
 
     const pintar = () => {
@@ -51,6 +52,17 @@
             if (activa(url)) { a.className = 'activa'; a.setAttribute('aria-current', 'page'); }
             nav.appendChild(a);
         }
+        // La sesión ya no se cierra al cerrar la app (api-cliente.js): para salir, aquí.
+        const salir = document.createElement('a');
+        salir.href = '/';
+        salir.className = 'salir';
+        salir.textContent = 'Salir';
+        salir.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (window.SesionGestion) window.SesionGestion.cerrar();
+            window.location.href = '/';
+        });
+        nav.appendChild(salir);
         document.body.prepend(nav);
         nav.querySelector('.activa')?.scrollIntoView({ inline: 'center', block: 'nearest' });
     };

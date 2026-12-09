@@ -55,8 +55,8 @@ async function intentarLogin() {
             throw new Error(data.error || 'Credenciales incorrectas');
         }
 
-        // Guardar token en sesión
-        sessionStorage.setItem('adminToken', data.token);
+        // Guardar la sesión (también para cuando se vuelva a abrir la app)
+        window.SesionGestion.guardar({ adminToken: data.token });
 
         mostrarMensaje('✓ Acceso correcto. Redirigiendo...', 'success');
         setTimeout(() => {

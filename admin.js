@@ -8,7 +8,7 @@ let fichajesGlobales = []; // Caché en memoria para filtros y exportación
 document.addEventListener('DOMContentLoaded', () => {
     // Proteger ruta con token de sessionStorage
     if (!sessionStorage.getItem('adminToken')) {
-        window.location.href = 'login.html';
+        window.location.href = destinoSinSesion('login.html');
     } else {
         inicializarAdmin();
     }
@@ -1107,8 +1107,8 @@ function configurarBotones() {
 }
 
 function logout() {
-    sessionStorage.removeItem('adminToken');
-    window.location.href = 'login.html';
+    window.SesionGestion.cerrar();
+    window.location.href = '/';
 }
 
 function exportarExcel() {

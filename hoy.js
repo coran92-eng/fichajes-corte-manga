@@ -341,7 +341,7 @@ async function prepararAvisos() {
         boton.classList.add('hidden');
         return;
     }
-    const reg = await navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready);
+    const reg = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(() => navigator.serviceWorker.ready);
     const sub = await reg.pushManager.getSubscription();
     if (sub && Notification.permission === 'granted') {
         texto.textContent = 'Avisos activados en este móvil ✓ Lo urgente te llega aquí al momento.';
