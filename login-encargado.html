@@ -260,8 +260,7 @@
                         return;
                     }
 
-                    sessionStorage.setItem('encargadoToken', data.token);
-                    sessionStorage.setItem('encargadoNombre', data.nombre);
+                    window.SesionGestion.guardar({ encargadoToken: data.token, encargadoNombre: data.nombre });
                     mostrarMensaje('✓ Acceso correcto. Redirigiendo...', 'success');
                     setTimeout(() => { window.location.href = 'horario-encargado.html'; }, 600);
 

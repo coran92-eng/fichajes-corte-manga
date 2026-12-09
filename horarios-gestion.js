@@ -174,13 +174,18 @@ function informe(res) {
 
 async function verSemana(lunes) {
     const r = await api('GET', { que: 'semana', lunes });
-    const { semana, peticiones = [], huecos = [] } = r.datos;
+    const { semana, peticiones = [], huecos = [], dias = [] } = r.datos;
+    const especiales = dias.filter((d) => d.clase);
     const div = document.getElementById('detalleSemana');
     div.classList.remove('hidden');
     div.innerHTML = `
         <div class="bloque"><h3>Semana del ${ddmm(lunes)} — ${ESTADOS[semana?.estado] || 'sin programar'}</h3>
             <p style="margin:6px 0 8px"><a class="boton azul" style="display:inline-block;padding:8px 12px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600" href="/cuadrante.html?centro=${encodeURIComponent(CENTRO)}&lunes=${lunes}">Ver cuadrante</a></p>
             ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente: el encargado puede retocarlo ahí y gerencia lo valida en Administración → Horarios, como siempre. Al validar, a cada uno le llega el aviso.</div>' : ''}</div>
+        <div class="bloque"><h3>Festivos y días especiales</h3>${especiales.length
+            ? `<table>${especiales.map((d) => `<tr><td>${diaSemana(d.fecha)}</td><td><b>${esc(d.texto)}</b></td><td>${esc(d.detalle || 'como su día')}</td></tr>`).join('')}</table>
+               <p class="sub" style="margin-top:6px">Así lo cubre el generador. Si quieres más gente un día, ponle un refuerzo en Festivos → Días especiales y vuelve a generar.</p>`
+            : '<div class="sub">Ninguno esta semana: cada día con su gente de siempre.</div>'}</div>
         <div class="bloque"><h3>Informe de horas</h3>${informe(semana?.resumen)}</div>
         <div class="bloque"><h3>Turnos para extras</h3>${huecos.length ? `<table><tr><th>Día</th><th>Área</th><th>Horario</th><th>Quién lo cubre</th></tr>
             ${huecos.map((h) => `<tr><td>${diaSemana(h.fecha)}</td><td>${esc(h.area)}</td><td>${esc(h.inicio)}–${esc(h.fin)}</td>

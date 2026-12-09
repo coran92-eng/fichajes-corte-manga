@@ -303,7 +303,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     // nombres, sin PIN. En un móvil personal, la primera pantalla es el teclado.
     if (!esIpadDelLocal()) {
         const sesion = sesionEmpleado();
-        if (!sesion) { mostrarTecladoPin(); return; }
+        if (!sesion) {
+            // Gerencia o encargado con la sesión guardada (api-cliente.js): a su pantalla, sin volver a poner el PIN.
+            const gestion = window.SesionGestion ? window.SesionGestion.hay() : '';
+            if (gestion) { window.location.replace(gestion === 'admin' ? 'hoy.html' : 'horario-encargado.html'); return; }
+            mostrarTecladoPin(); return;
+        }
         centroActual = sesion.centro || centroActual;
         refrescarMiLocal(sesion);
     }
@@ -454,7 +459,7 @@ function mostrarTecladoPin() {
             // El PIN de gerencia lleva al panel; el de un empleado, a su pantalla
             // de fichaje. Mismo teclado, dos destinos.
             if (r.ok && d.nivel === 'admin' && d.token) {
-                try { sessionStorage.setItem('adminToken', d.token); } catch {}
+                window.SesionGestion.guardar({ adminToken: d.token });
                 window.location.href = d.destino || 'hoy.html';
                 return;
             }

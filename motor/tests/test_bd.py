@@ -151,3 +151,24 @@ def test_los_refuerzos_que_pone_la_app_suman_en_el_dia(bd):
     domingo = minimos_dia(LUNES + timedelta(6), datos)
     dia = minimos_dia(date(2027, 1, 13), datos)
     assert [dia.sala[s] - domingo.sala[s] for s in (18, 19, 30, 31)] == [0, 1, 1, 0]
+
+
+def test_semana_de_navidad_como_la_escribe_la_app(bd):
+    # Coran, 9 dic 2026: el 24 es víspera y tiene que ir muy bien cubierto; el 25 y el 26 (Sant Esteve,
+    # solo Barcelona) son festivos. La app los guarda así (api/_festivos.js, cargarFestivosOficiales).
+    try:
+        bd.ejecutar("ALTER TABLE horario_festivos ADD COLUMN centros TEXT NOT NULL DEFAULT ''")
+    except Exception:
+        pass
+    bd.ejecutar("DELETE FROM horario_festivos WHERE fecha IN ('2026-12-25', '2026-12-26')")
+    bd.ejecutar("INSERT INTO horario_festivos (fecha, nombre, modo, centros) VALUES ('2026-12-25', 'Navidad', 'fuerte', '')")
+    bd.ejecutar("INSERT INTO horario_festivos (fecha, nombre, modo, centros) VALUES ('2026-12-26', 'Sant Esteve', 'fuerte', 'Corte de Manga,La Sastreria BCN')")
+    lunes = date(2026, 12, 21)
+    datos = cargar_datos_bd(bd, CENTRO, lunes, DATOS / "dotacion.json")
+    from horarios.calendario import plantilla_del_dia
+    letras = [plantilla_del_dia(lunes + timedelta(i), datos.festivos) for i in range(7)]
+    assert letras == ["L", "M", "X", "V", "S", "S", "D"]
+    # El 24 lleva la gente de un viernes (no la de un jueves); el 25, la de un sábado.
+    viernes, jueves = minimos_dia(date(2027, 1, 15), datos), minimos_dia(date(2027, 1, 14), datos)
+    assert minimos_dia(date(2026, 12, 24), datos).sala == viernes.sala != jueves.sala
+    assert minimos_dia(date(2026, 12, 25), datos).sala == minimos_dia(date(2027, 1, 16), datos).sala

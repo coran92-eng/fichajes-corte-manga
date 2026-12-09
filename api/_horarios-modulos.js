@@ -26,7 +26,7 @@ import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
-import { cuadranteSemana, lunesValido, incumpleRestriccion, horaTxt } from './_cuadrante.js';
+import { cuadranteSemana, lunesValido, incumpleRestriccion, horaTxt, tiposDeDia } from './_cuadrante.js';
 import { bolsaPorRestricciones } from './_restricciones-bolsa.js';
 import { pdfCuadrante } from './_cuadrante-pdf.js';
 import { umbralesAvisos, guardarUmbrales } from './_puntualidad.js';
@@ -250,7 +250,9 @@ async function verGestion(db, q) {
       db.execute({ sql: `SELECT * FROM horario_huecos WHERE ${where} ORDER BY fecha, inicio`, args }),
     ]);
     const semana = s.rows[0] ? { ...s.rows[0], resumen: jsonSeguro(s.rows[0].resumen) } : null;
-    return [200, { semana, peticiones: p.rows, huecos: h.rows }];
+    // Cómo va a cubrir el generador cada día (festivos, vísperas, días especiales).
+    const dias = lunesValido(q.lunes) ? await tiposDeDia(db, centro, q.lunes) : [];
+    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias }];
   }
   if (q.que === 'fichas') {
     const f = await db.execute({ sql: 'SELECT * FROM horario_fichas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY activo DESC, empleado', args: [centro] });

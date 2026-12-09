@@ -10,6 +10,84 @@
  * Si una pantalla ya pone alguna de estas cabeceras, se respeta la suya.
  * Se carga en el <head> de todas las páginas, antes que sus propios scripts.
  */
+
+/**
+ * Sesión de gerencia y de encargado que no se pierde al cerrar la app (Coran, 9 dic 2026).
+ *
+ * El servidor ya da la sesión por buena 30 días (api/_tareas-lib.js), pero el navegador la
+ * guardaba solo en sessionStorage, que se borra al cerrar la app: había que volver a poner el
+ * PIN cada vez, y al abrir un aviso con la app cerrada salía la pantalla de correo y contraseña.
+ * Ahora se guarda también en localStorage y se recupera aquí, antes que cualquier otro script,
+ * así que el resto de pantallas siguen leyendo sessionStorage como siempre.
+ *
+ * En el iPad del local no se guarda: es una pantalla de todos.
+ * Para quitarla a distancia: «Desactivar» o «Nuevo PIN» en la cuenta (Hoy → Cuentas de gerencia);
+ * la de gerencia principal, cambiando ADMIN_PASSWORD en Vercel.
+ */
+(function () {
+    if (window.SesionGestion) return;
+    const CLAVES = ['adminToken', 'encargadoToken', 'encargadoNombre'];
+    const GUARDADA = 'sesionGestion';
+    const VIGENCIA_MS = 30 * 24 * 60 * 60 * 1000;   // la misma que SESSION_MAX_EDAD_MS del servidor
+
+    const esIpadDelLocal = () => { try { return localStorage.getItem('dispositivoDeConfianza') === '1'; } catch { return false; } };
+    const emitida = (testigo) => Number(String(testigo || '').split('.')[1]) || 0;
+
+    function copiarALocal() {
+        if (esIpadDelLocal()) { localStorage.removeItem(GUARDADA); return; }
+        const copia = {};
+        for (const k of CLAVES) { const v = sessionStorage.getItem(k); if (v) copia[k] = v; }
+        if (copia.adminToken || copia.encargadoToken) localStorage.setItem(GUARDADA, JSON.stringify(copia));
+        else localStorage.removeItem(GUARDADA);
+    }
+
+    /** Al entrar: guarda lo que se pase ({ adminToken, encargadoToken, encargadoNombre }). */
+    function guardar(datos) {
+        try {
+            for (const k of CLAVES) {
+                if (!(k in (datos || {}))) continue;
+                if (datos[k]) sessionStorage.setItem(k, datos[k]); else sessionStorage.removeItem(k);
+            }
+            copiarALocal();
+        } catch { /* sin almacenamiento: vale mientras la app esté abierta */ }
+    }
+
+    /** Salir, o sesión que el servidor ya no acepta: fuera de los dos sitios. */
+    function cerrar() {
+        try { for (const k of CLAVES) sessionStorage.removeItem(k); } catch { /* nada */ }
+        try { localStorage.removeItem(GUARDADA); } catch { /* nada */ }
+    }
+
+    /** 'admin', 'encargado' o '' según la sesión que haya ahora. */
+    function hay() {
+        try {
+            if (sessionStorage.getItem('adminToken')) return 'admin';
+            if (sessionStorage.getItem('encargadoToken')) return 'encargado';
+        } catch { /* nada */ }
+        return '';
+    }
+
+    // Al abrir: si la app se cerró, sessionStorage viene vacío; se recupera la guardada.
+    try {
+        if (esIpadDelLocal()) localStorage.removeItem(GUARDADA);
+        else if (!hay()) {
+            const crudo = localStorage.getItem(GUARDADA);
+            if (crudo) {
+                let d = null;
+                try { d = JSON.parse(crudo); } catch { d = null; }
+                const testigo = d && (d.adminToken || d.encargadoToken);
+                if (!testigo || Date.now() - emitida(testigo) > VIGENCIA_MS) {
+                    localStorage.removeItem(GUARDADA);
+                } else {
+                    for (const k of CLAVES) if (d[k]) sessionStorage.setItem(k, d[k]);
+                }
+            }
+        }
+    } catch { /* sin almacenamiento: se entra como siempre */ }
+
+    window.SesionGestion = { guardar, cerrar, hay };
+})();
+
 (function () {
     if (window.__apiClienteListo || typeof window.fetch !== 'function') return;
     window.__apiClienteListo = true;

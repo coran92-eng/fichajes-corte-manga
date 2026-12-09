@@ -83,7 +83,8 @@ export async function pdfCuadrante(c, { gerencia = false } = {}) {
     const y0 = arriba + Math.floor(i / 2) * (altoB + 8);
     const filas = dia.filas;
     const [, mm, dd] = dia.fecha.split('-').map(Number);
-    texto(dia.nombre, x0, y0, 7.5, { font: negrita, ancho: anchoB, centro: true });
+    const marca = dia.marca ? `  ·  ${dia.marca.texto}${dia.marca.detalle ? ` (${dia.marca.detalle})` : ''}` : '';
+    texto(`${dia.nombre}${marca}`, x0, y0, 7.5, { font: negrita, ancho: anchoB, centro: true, color: dia.marca?.clase === 'festivo' ? 'b91c1c' : dia.marca ? '92400e' : '111111' });
     // Fila de horas, con la fecha en rojo a la izquierda (como en el Excel)
     const yH = y0 + 10;
     caja(x0, yH, anchoB, 8, COLOR.cabecera);

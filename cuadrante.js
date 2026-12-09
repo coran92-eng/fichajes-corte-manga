@@ -106,12 +106,18 @@ function filaHueco(f, nombre) {
     return `<tr class="hueco">${celdaNombre}${'<td></td>'.repeat(a)}<td class="barra" colspan="${b - a + 1}" style="background:${COLOR.extra}">${esc((f.area || '').toUpperCase())}</td>${'<td></td>'.repeat(MEDIAS - b - 1)}<td class="total">${horas(f.horas)}</td></tr>`;
 }
 
+/** Festivo, víspera o día especial, con cómo lo cubre el generador («como un viernes», refuerzos). */
+function marcaHtml(m) {
+    if (!m) return '';
+    return `<span class="marca ${esc(m.clase)}">${esc(m.texto)}${m.detalle ? ` <small>· ${esc(m.detalle)}</small>` : ''}</span>`;
+}
+
 function diaHtml(d) {
     const arriba = Array.from({ length: 21 }, (_, i) => `<th colspan="2">${(7 + i) % 24}</th>`).join('');
     const abajo = Array.from({ length: 21 }, (_, i) => `<th colspan="2">${(8 + i) % 24}</th>`).join('');
     const cols = `<col class="nombre">${'<col class="media">'.repeat(MEDIAS)}<col class="total">`;
     return `<section class="dia">
-        <h3>${esc(d.nombre)}</h3>
+        <h3>${esc(d.nombre)}${marcaHtml(d.marca)}</h3>
         <div class="marco"><table class="rejilla"><colgroup>${cols}</colgroup>
             <thead><tr><th class="fecha" rowspan="2">${fechaCorta(d.fecha)}</th>${arriba}<th rowspan="2"></th></tr><tr>${abajo}</tr></thead>
             <tbody>${d.filas.map(filaHtml).join('')}</tbody>
@@ -207,7 +213,7 @@ function lineaHtml(dia) {
         ${tintes ? coberturaHtml(filas.concat(titulo === 'SALA' ? por.extra : []), tintes, ini, fin) : ''}</div>` : '');
     const horas = Array.from({ length: nh }, (_, i) => `<span>${cadaDos && i % 2 ? '' : `${(7 + ini / 60 + i) % 24}h`}</span>`).join('');
     const [y, m, d] = dia.fecha.split('-').map(Number);
-    return `<div class="cab"><h2>${esc(dia.nombre)} ${d} de ${MESES[m - 1]}</h2><span class="quien">${quien}</span></div>
+    return `<div class="cab"><h2>${esc(dia.nombre)} ${d} de ${MESES[m - 1]}${marcaHtml(dia.marca)}</h2><span class="quien">${quien}</span></div>
         ${conTurno.length ? `<div class="marco-linea"><div class="pista" style="min-width:${Math.round(nh * 21)}px">
             <div class="zonas">${zonasHtml}<div class="horas">${horas}</div></div>
             ${area('SALA', por.sala, '#F59E0B', '#78350F', ['#FDE68A', '#FBBF24', '#B45309'])}
@@ -222,7 +228,8 @@ function pintarDia() {
     $('tabs').innerHTML = datos.dias.map((dd, i) => {
         const [, , d] = dd.fecha.split('-').map(Number);
         const falta = dd.filas.some((f) => f.por_cubrir);
-        return `<button type="button" data-dia="${i}" class="${i === diaSel ? 'activa' : ''}">${esc(dd.nombre.slice(0, 3))} ${d}${falta ? '<i title="Turnos sin cubrir"></i>' : ''}</button>`;
+        const marca = dd.marca ? `<b class="m ${esc(dd.marca.clase)}" title="${esc(dd.marca.texto)}"></b>` : '';
+        return `<button type="button" data-dia="${i}" class="${i === diaSel ? 'activa' : ''}">${esc(dd.nombre.slice(0, 3))} ${d}${falta ? '<i title="Turnos sin cubrir"></i>' : ''}${marca}</button>`;
     }).join('');
     $('linea').innerHTML = lineaHtml(datos.dias[diaSel]);
 }

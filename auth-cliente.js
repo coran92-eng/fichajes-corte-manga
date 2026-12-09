@@ -14,9 +14,20 @@
  *    o nunca hubo sesión de verdad), saca de la pantalla.
  */
 
+/**
+ * Adónde mandar a quien no tiene sesión. En vez de la pantalla de correo y contraseña, al
+ * teclado del PIN (Dani y los demás entran con PIN; ahí sigue «Coran» para entrar con correo).
+ * En el iPad del local, «/» es el código del bar: ahí se mantiene la pantalla de siempre.
+ */
+function destinoSinSesion(destino) {
+    let ipad = false;
+    try { ipad = localStorage.getItem('dispositivoDeConfianza') === '1'; } catch {}
+    return destino === 'login.html' && !ipad ? '/' : destino;
+}
+
 function exigirSesion(destino) {
     const hay = sessionStorage.getItem('adminToken') || sessionStorage.getItem('encargadoToken');
-    if (!hay) window.location.href = destino;
+    if (!hay) window.location.href = destinoSinSesion(destino);
 }
 
 /**
@@ -25,14 +36,18 @@ function exigirSesion(destino) {
  * devolvería 403 en silencio. Mejor mandarlo a login directamente.
  */
 function exigirSesionAdmin(destino) {
-    if (!sessionStorage.getItem('adminToken')) window.location.href = destino;
+    if (!sessionStorage.getItem('adminToken')) window.location.href = destinoSinSesion(destino);
 }
 
 function siNoAutorizado(response, destino) {
     if (response && (response.status === 401 || response.status === 403)) {
-        sessionStorage.removeItem('adminToken');
-        sessionStorage.removeItem('encargadoToken');
-        window.location.href = destino;
+        // Fuera también la guardada para cuando se vuelva a abrir la app (api-cliente.js).
+        const habia = window.SesionGestion ? window.SesionGestion.hay() : '';
+        if (window.SesionGestion) window.SesionGestion.cerrar();
+        if (habia) {
+            try { sessionStorage.setItem('avisoPin', 'Tu sesión ya no vale (ha caducado o te han cambiado el PIN). Entra otra vez.'); } catch {}
+        }
+        window.location.href = destinoSinSesion(destino);
         return true;
     }
     return false;

@@ -241,9 +241,7 @@ function configurarEventos() {
         }
     });
     document.getElementById('btnLogout').addEventListener('click', () => {
-        sessionStorage.removeItem('encargadoToken');
-        sessionStorage.removeItem('encargadoNombre');
-        sessionStorage.removeItem('adminToken');
+        window.SesionGestion.cerrar();
         window.location.href = 'login-encargado.html';
     });
     document.getElementById('btnEnviar').addEventListener('click', enviarHorario);
