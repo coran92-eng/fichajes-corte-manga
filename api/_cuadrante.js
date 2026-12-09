@@ -67,7 +67,20 @@ export async function semanaPublicada(db, { centro, lunes }) {
   return { publicado: validados > 0, validados, pendientes };
 }
 
-const horaTxt = (h) => `${hhmm(h.hora_entrada)}–${hhmm(h.hora_salida)}`;
+export const horaTxt = (h) => `${hhmm(h.hora_entrada)}–${hhmm(h.hora_salida)}`;
+
+/**
+ * ¿Este turno rompe la restricción de gerencia? Como el motor, cuenta desde las 7:30 (la madrugada
+ * es del día anterior). «desde»: no puede trabajar a partir de esa hora; «antes»: antes de esa hora.
+ */
+export function incumpleRestriccion(r, h) {
+  if (r.tipo === 'dia') return true;
+  const rel = (x) => (minutos(x) - (7 * 60 + 30) + 24 * 60) % (24 * 60);
+  const ini = rel(h.hora_entrada), lim = rel(r.hora);
+  return r.tipo === 'desde' ? ini + duracion(h.hora_entrada, h.hora_salida) > lim : ini < lim;
+}
+
+const porEstado = (x, y) => ORDEN_ESTADO[x.estado] - ORDEN_ESTADO[y.estado] || x.fecha.localeCompare(y.fecha) || x.empleado.localeCompare(y.empleado);
 
 /** Cada petición de la semana con lo que al final le ha tocado ese día. */
 function peticionesConEstado(peticiones, turnos, ausencias) {
@@ -86,7 +99,24 @@ function peticionesConEstado(peticiones, turnos, ausencias) {
     if (tipo === 'manana') ok = suyos.every((h) => minutos(h.hora_entrada) + duracion(h.hora_entrada, h.hora_salida) <= FIN_MANANA);
     if (tipo === 'tarde') ok = suyos.every((h) => minutos(h.hora_entrada) >= INICIO_TARDE);
     return { ...base, estado: ok ? 'cumplida' : 'no_cumplida', tiene };
-  }).sort((x, y) => ORDEN_ESTADO[x.estado] - ORDEN_ESTADO[y.estado] || x.fecha.localeCompare(y.fecha) || x.empleado.localeCompare(y.empleado));
+  });
+}
+
+/** Las restricciones de gerencia de la semana (obligatorias), con lo que le ha tocado ese día. */
+function restriccionesConEstado(restricciones, turnos, ausencias, lunes) {
+  return restricciones.map((r) => {
+    const k = norm(r.empleado);
+    const fecha = String(r.fecha);
+    const i = Math.round((Date.parse(`${fecha}T00:00:00Z`) - Date.parse(`${lunes}T00:00:00Z`)) / 86400000);
+    const base = { empleado: String(r.empleado).trim(), fecha, dia: `${DIAS_CORTOS[i] ?? ''} ${Number(fecha.slice(8, 10))}`,
+      tipo: `no_${r.tipo}`, hora: r.tipo === 'dia' ? '' : hhmm(r.hora), obligatoria: true, nota: String(r.nota || '') };
+    const a = ausencias.find((x) => x.k === k && x.desde <= fecha && fecha <= x.hasta);
+    if (a) return { ...base, estado: 'ausente', tiene: a.tipo.charAt(0).toUpperCase() + a.tipo.slice(1) };
+    const suyos = turnos.filter((h) => h.fecha === fecha && norm(h.empleado) === k);
+    if (!suyos.length) return { ...base, estado: 'cumplida', tiene: 'Libre' };
+    const rompe = suyos.some((h) => incumpleRestriccion({ tipo: String(r.tipo), hora: r.hora }, h));
+    return { ...base, estado: rompe ? 'no_cumplida' : 'cumplida', tiene: suyos.map(horaTxt).join(' y ') };
+  });
 }
 
 export async function cuadranteSemana(db, { centro, lunes, soloValidado = false, conPeticiones = false }) {
@@ -172,7 +202,13 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false,
             WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?`,
       args: [centro, lunes, domingo],
     })).rows;
-    salida.peticiones = peticionesConEstado(peticiones, turnos, ausencias);
+    const restricciones = (await db.execute({
+      sql: `SELECT empleado, fecha, tipo, hora, nota FROM horario_restricciones
+            WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?`,
+      args: [centro, lunes, domingo],
+    })).rows;
+    salida.peticiones = [...peticionesConEstado(peticiones, turnos, ausencias),
+      ...restriccionesConEstado(restricciones, turnos, ausencias, lunes)].sort(porEstado);
   }
   return salida;
 }

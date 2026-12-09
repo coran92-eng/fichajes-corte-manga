@@ -67,6 +67,19 @@ export const ESQUEMA_HORARIOS = [
     plazas INTEGER NOT NULL,
     PRIMARY KEY (centro, fecha, area)
   )`,
+  // Restricciones de gerencia: obligatorias para el motor. tipo: 'dia' (no puede en todo el día),
+  // 'desde' (no puede a partir de «hora») o 'antes' (no puede antes de «hora»).
+  `CREATE TABLE IF NOT EXISTS horario_restricciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    centro TEXT NOT NULL,
+    empleado TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    tipo TEXT NOT NULL,
+    hora TEXT NOT NULL DEFAULT '',
+    nota TEXT NOT NULL DEFAULT '',
+    creado_por TEXT NOT NULL DEFAULT '',
+    creado_en INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS horario_peticiones (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     centro TEXT NOT NULL,

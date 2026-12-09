@@ -107,6 +107,33 @@ class Peticion:
 
 
 @dataclass(frozen=True)
+class Restriccion:
+    """Lo que gerencia marca como obligatorio (Coran, 9 dic 2026): ese día la persona no puede en
+    todo el día, a partir de una hora o antes de una hora. El motor no la rompe nunca."""
+    trabajador_id: str
+    fecha: date
+    tipo: Literal["dia", "desde", "antes"]
+    hora: time | None = None
+
+    def prohibe(self, s: int) -> bool:
+        """¿La franja s choca con la restricción? Una hora que no cae en media hora se redondea a
+        favor de la persona: «desde las 15:15» quita la franja de 15:00; «antes de las 17:10», la de 17:00."""
+        if self.tipo == "dia" or self.hora is None:
+            return True
+        m = self.hora.hour * 60 + self.hora.minute - (7 * 60 + 30)
+        if m < 0:
+            m += 24 * 60
+        return 30 * s + 30 > m if self.tipo == "desde" else 30 * s < m
+
+    def texto(self) -> str:
+        if self.tipo == "dia" or self.hora is None:
+            return "gerencia ha marcado que ese día no puede"
+        h = self.hora.strftime("%H:%M")
+        return f"gerencia ha marcado que no puede a partir de las {h}" if self.tipo == "desde" \
+            else f"gerencia ha marcado que no puede antes de las {h}"
+
+
+@dataclass(frozen=True)
 class Turno:
     trabajador_id: str
     fecha: date
@@ -144,6 +171,7 @@ class DatosSemana:
     ausencias: tuple[Ausencia, ...]
     peticiones: tuple[Peticion, ...]
     historial: Historial
+    restricciones: tuple[Restriccion, ...] = ()
 
     @property
     def dias(self) -> tuple[date, ...]:
@@ -155,6 +183,9 @@ class DatosSemana:
             t for t in self.trabajadores
             if t.alta <= domingo and (t.baja is None or t.baja >= self.lunes)
         )
+
+    def restricciones_de(self, trabajador_id: str, fecha: date) -> tuple[Restriccion, ...]:
+        return tuple(r for r in self.restricciones if r.trabajador_id == trabajador_id and r.fecha == fecha)
 
     def ausente(self, trabajador_id: str, fecha: date) -> bool:
         """Ausente por vacaciones, baja o compensación, o porque ese día aún no estaba de alta
