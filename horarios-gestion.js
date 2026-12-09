@@ -251,6 +251,10 @@ async function guardarFicha(i, boton) {
 }
 
 // ── Calendario y ausencias ─────────────────────────────────────────────────────────────────
+// Refuerzos de un día especial: el motor los guarda en franjas de media hora desde las 7:30.
+let especiales = [];
+const franjaAHora = (s) => { const m = 7 * 60 + 30 + 30 * s; return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+const refuerzosDe = (e) => { try { return JSON.parse(e.refuerzos || '[]'); } catch { return []; } };
 async function cargarCalendario() {
     const r = await api('GET', { que: 'calendario' });
     const hoy = new Date().toISOString().slice(0, 10);
@@ -271,9 +275,18 @@ async function cargarCalendario() {
         cargarCalendario();
     }));
     const nombres = { L: 'lunes', M: 'martes', X: 'miércoles', J: 'jueves', V: 'viernes', S: 'sábado', D: 'domingo' };
-    document.getElementById('tablaEspeciales').innerHTML = '<tr><th>Fecha</th><th>Va como un</th><th>Nota</th><th></th></tr>' +
-        (r.datos.especiales || []).filter((e) => e.fecha >= hoy).map((e) => `<tr><td>${esc(e.fecha)}</td><td>${nombres[e.plantilla] || 'su día'}</td>
+    especiales = (r.datos.especiales || []).filter((e) => e.fecha >= hoy);
+    const refuerzoTxt = (x) => `+${x.personas} en ${x.area} de ${franjaAHora(x.desde)} a ${franjaAHora(x.hasta)}`;
+    document.getElementById('tablaEspeciales').innerHTML = '<tr><th>Fecha</th><th>Va como un</th><th>Refuerzo</th><th>Nota</th><th></th></tr>' +
+        especiales.map((e) => `<tr><td>${esc(e.fecha)}</td><td>${nombres[e.plantilla] || 'su día'}</td>
+        <td>${refuerzosDe(e).map(refuerzoTxt).map(esc).join('<br>') || '—'}${refuerzosDe(e).length ? `<br><button class="gris" type="button" data-sin-refuerzo="${e.fecha}" style="margin-top:4px">Quitar refuerzo</button>` : ''}</td>
         <td>${esc(e.notas)}</td><td><button class="rojo" type="button" data-borrar-especial="${e.fecha}">Quitar</button></td></tr>`).join('');
+    document.querySelectorAll('[data-sin-refuerzo]').forEach((b) => b.addEventListener('click', async () => {
+        const e = especiales.find((x) => x.fecha === b.dataset.sinRefuerzo);
+        const r2 = await api('PUT', { que: 'especial' }, { fecha: e.fecha, plantilla: e.plantilla, notas: e.notas, refuerzos: [] }, { salirSiNoAutorizado: false });
+        toast(r2.ok ? 'Refuerzo quitado' : (r2.datos.error || 'No se ha podido'));
+        cargarCalendario();
+    }));
     document.querySelectorAll('[data-borrar-especial]').forEach((b) => b.addEventListener('click', async () => {
         await api('DELETE', { que: 'especial', fecha: b.dataset.borrarEspecial }, null, { salirSiNoAutorizado: false });
         cargarCalendario();
@@ -355,7 +368,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     enviarFormulario('btnEspecial', 'especial', () => {
         const fecha = document.getElementById('eFecha').value;
         if (!fecha) { toast('Pon la fecha'); return null; }
-        return { fecha, plantilla: document.getElementById('ePlantilla').value, notas: document.getElementById('eNotas').value };
+        const cuerpo = { fecha, plantilla: document.getElementById('ePlantilla').value, notas: document.getElementById('eNotas').value };
+        const personas = document.getElementById('ePersonas').value;
+        if (personas) {
+            // Se suma a los refuerzos que ya tuviera ese día.
+            const antes = refuerzosDe(especiales.find((e) => e.fecha === fecha) || {})
+                .map((x) => ({ ...x, desde: franjaAHora(x.desde), hasta: franjaAHora(x.hasta) }));
+            cuerpo.refuerzos = [...antes, { personas: Number(personas), area: document.getElementById('eArea').value,
+                desde: document.getElementById('eDesde').value, hasta: document.getElementById('eHasta').value }];
+        }
+        return cuerpo;
     }, cargarCalendario);
     enviarFormulario('btnAusencia', 'ausencia', () => {
         const desde = document.getElementById('aDesde').value;

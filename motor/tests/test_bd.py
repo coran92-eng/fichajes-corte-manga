@@ -141,3 +141,13 @@ def test_los_festivos_de_otro_local_no_cuentan(bd):
     datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
     assert date(2027, 1, 13) not in datos.festivos
     assert date(2027, 1, 14) in datos.festivos
+
+
+def test_los_refuerzos_que_pone_la_app_suman_en_el_dia(bd):
+    # La app guarda los refuerzos en franjas (17:00 → 19, 23:00 → 31): un día especial con +1 en sala.
+    bd.ejecutar("INSERT INTO horario_especiales (fecha, plantilla, refuerzos, notas) VALUES ('2027-01-13', 'D', ?, 'Reyes')",
+                ('[{"desde": 19, "hasta": 31, "area": "sala", "personas": 1}]',))
+    datos = cargar_datos_bd(bd, CENTRO, LUNES, DATOS / "dotacion.json")
+    domingo = minimos_dia(LUNES + timedelta(6), datos)
+    dia = minimos_dia(date(2027, 1, 13), datos)
+    assert [dia.sala[s] - domingo.sala[s] for s in (18, 19, 30, 31)] == [0, 1, 1, 0]
