@@ -1,7 +1,7 @@
 import { getDbClient } from "./_db.js";
 import {
   hashPin, esEncargadoOSuperior, pinYaEnUso, auditar, PIN_DIGITOS,
-  guardarPinAdmin, hayPinAdmin, esPinAdmin, nivelDesdeReq, centroCanonico, prepararSesion,
+  guardarPinAdmin, hayPinAdmin, esPinAdmin, nivelDesdeReq, centroCanonico, prepararSesion, cuentaDesdeReq,
 } from "./_tareas-lib.js";
 import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import crypto from "node:crypto";
@@ -74,6 +74,10 @@ export default async function handler(req, res) {
       if (req.method === "GET") {
         res.setHeader('Cache-Control', 'no-store');
         return res.status(200).json({ configurado: await hayPinAdmin(db) });
+      }
+      // El PIN de la gerencia principal solo lo cambia ella, no una cuenta propia (api/_cuentas.js).
+      if (cuentaDesdeReq(req)) {
+        return res.status(403).json({ error: "El PIN de gerencia solo lo cambia la gerencia principal" });
       }
 
       if (req.method === "POST") {

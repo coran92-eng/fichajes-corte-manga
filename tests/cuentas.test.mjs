@@ -138,3 +138,14 @@ test('cada pantalla del servidor que mira la sesión de gerencia prepara antes l
     .filter((f) => !/prepararSesion\(/.test(readFileSync(join(api, f), 'utf8')));
   assert.deepEqual(sinPreparar, []);
 });
+
+test('una cuenta propia no puede cambiar ni quitar el PIN de gerencia principal', async () => {
+  const empleados = (await import('../api/empleados.js')).default;
+  const nuevo = await cuentas('PUT', ADM, { id: dani.id, nuevo_pin: true });
+  const sesion = (await entrar(nuevo.body.pin)).body.token;
+  for (const method of ['POST', 'DELETE']) {
+    const res = respuesta();
+    await empleados(peticion({ method, query: { recurso: 'pin-admin' }, headers: { 'x-auth-token': sesion } }), res);
+    assert.equal(res.statusCode, 403, method);
+  }
+});
