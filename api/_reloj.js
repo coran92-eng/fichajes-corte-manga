@@ -9,7 +9,7 @@
  *  - Sin salida: turno abierto (último fichaje de las últimas 20 h es entrada o
  *    descanso). 30 min después de su hora de salida, push a la persona; pasados
  *    `sin_salida_min` (60 por defecto), a gerencia. Sin horario ese día, a
- *    gerencia cuando lleva 14 h.
+ *    gerencia a 1,5 veces su jornada media (contrato / 5), entre 4 y 14 h; sin ficha, 14 h.
  *  - Recordatorio: `recordatorio_min` (30) antes de su turno publicado, push a
  *    la persona si aún no ha fichado.
  *  Los umbrales se ajustan en «Hoy» (api/_puntualidad.js).
@@ -151,14 +151,22 @@ export async function revisarReloj(db, ahora = Date.now(), deps = {}) {
         }, deps);
         if (!r.repetido) salida.sinSalidaGerencia++;
       }
-    } else if (ahora >= E + 14 * HORA) {
-      const r = await avisarGerencia(db, {
-        nivel: 'momento', tipo: 'sin_salida', centro: f.centro,
-        titulo: `${f.empleado} no ha cerrado el turno`,
-        texto: 'Lleva más de 14 h desde su entrada y no tiene horario ese día.', url: '/hoy.html',
-        clave: `sinsalida|${f.empleado}|${E}`,
-      }, deps);
-      if (!r.repetido) salida.sinSalidaGerencia++;
+    } else {
+      // Sin horario ese día: a 1,5 veces su jornada media (contrato / 5 días), entre 4 y 14 h.
+      // Sin ficha, 14 h. Paola R. (limpieza, 20 h): 6 h.
+      const contrato = Number((await db.execute({
+        sql: 'SELECT MAX(horas_contrato) AS h FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [f.empleado],
+      }).catch(() => ({ rows: [] }))).rows[0]?.h || 0);
+      const limite = contrato > 0 ? Math.min(14, Math.max(4, Math.round((contrato / 5) * 1.5 * 2) / 2)) : 14;
+      if (ahora >= E + limite * HORA) {
+        const r = await avisarGerencia(db, {
+          nivel: 'momento', tipo: 'sin_salida', centro: f.centro, empleado: f.empleado,
+          titulo: `${f.empleado} no ha cerrado el turno`,
+          texto: `Lleva más de ${String(limite).replace('.', ',')} h desde su entrada y no tiene horario ese día.`, url: '/hoy.html',
+          clave: `sinsalida|${f.empleado}|${E}`,
+        }, deps);
+        if (!r.repetido) salida.sinSalidaGerencia++;
+      }
     }
   }
   return salida;

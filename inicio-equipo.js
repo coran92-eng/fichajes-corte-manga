@@ -68,6 +68,9 @@
         const { status, datos } = await semana(lunesDe(hoy));
         if (status === 401) { caja.hidden = true; return; }
         if (!datos) {
+            // Sin horario publicado ni esta semana ni la siguiente (un local sin horarios, o alguien
+            // sin horario fijo, como la limpieza de La Sastrería): la tarjeta no aporta nada.
+            if (status === 404 && !(await semana(lunesDe(masDias(hoy, 7)))).datos) { caja.hidden = true; return; }
             $('miDiaHora').textContent = status === 404 ? 'Tu horario aún no está publicado' : 'No se ha podido cargar tu horario';
             $('miDiaDet').textContent = status === 404 ? 'Te llegará un aviso cuando lo esté.' : '';
             return;
