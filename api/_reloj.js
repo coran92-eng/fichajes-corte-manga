@@ -2,16 +2,20 @@
  * El reloj de los avisos: cada pocos minutos compara el horario (quién debería
  * estar) con los fichajes (quién está).
  *
- *  - No ha fichado: 15 min después de la hora de entrada de su turno, sin
- *    entrada desde 90 min antes. Aviso al momento a gerencia y push a la persona.
- *    Pasadas 3 h ya no se avisa (el resumen de la mañana lo recoge).
+ *  - No ha fichado: pasados `sin_entrada_min` (15 por defecto) de la hora de
+ *    entrada de su turno, sin entrada desde 90 min antes. Aviso al momento a
+ *    gerencia y push a la persona. Pasadas 3 h ya no se avisa (el resumen de la
+ *    mañana lo recoge).
  *  - Sin salida: turno abierto (último fichaje de las últimas 20 h es entrada o
- *    descanso). 30 min después de su hora de salida, push a la persona; 3 h
- *    después, a gerencia. Sin horario ese día, a gerencia cuando lleva 14 h.
+ *    descanso). 30 min después de su hora de salida, push a la persona; pasados
+ *    `sin_salida_min` (60 por defecto), a gerencia. Sin horario ese día, a
+ *    gerencia cuando lleva 14 h.
+ *  Los umbrales se ajustan en «Hoy» (api/_puntualidad.js).
  *
  * Cada aviso lleva clave: el reloj puede pasar cada 5 min sin repetir nada.
  */
 import { avisarGerencia, avisarPersona } from './_avisos.js';
+import { umbralesAvisos } from './_puntualidad.js';
 
 const MIN = 60_000;
 const HORA = 60 * MIN;
@@ -60,11 +64,12 @@ export async function revisarReloj(db, ahora = Date.now(), deps = {}) {
   })).rows.filter((h) => horaValida(h.hora_entrada) && horaValida(h.hora_salida));
 
   const salida = { noFichados: 0, sinSalidaPersona: 0, sinSalidaGerencia: 0 };
+  const umbral = await umbralesAvisos(db);
 
   // ── No ha fichado ─────────────────────────────────────────────────────────
   for (const h of turnos) {
     const { ini } = tramo(h);
-    if (ahora < ini + 15 * MIN || ahora > ini + 3 * HORA) continue;
+    if (ahora < ini + umbral.sin_entrada_min * MIN || ahora > ini + 3 * HORA) continue;
     const entrada = await db.execute({
       sql: `SELECT 1 FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = 'entrada'
             AND timestamp BETWEEN ? AND ? LIMIT 1`,
@@ -112,11 +117,12 @@ export async function revisarReloj(db, ahora = Date.now(), deps = {}) {
         }, `sinsalida-p|${f.empleado}|${E}`, deps);
         if (!r.repetido) salida.sinSalidaPersona++;
       }
-      if (ahora >= suyo.fin + 3 * HORA) {
+      if (ahora >= suyo.fin + umbral.sin_salida_min * MIN) {
+        const pasado = umbral.sin_salida_min % 60 ? `${umbral.sin_salida_min} min` : `${umbral.sin_salida_min / 60} h`;
         const r = await avisarGerencia(db, {
           nivel: 'momento', tipo: 'sin_salida', centro: f.centro,
           titulo: `${f.empleado} no ha cerrado el turno`,
-          texto: 'Lleva 3 h pasada su hora de salida sin fichar la salida.', url: '/hoy.html',
+          texto: `Lleva ${pasado} pasada su hora de salida sin fichar la salida.`, url: '/hoy.html',
           clave: `sinsalida|${f.empleado}|${E}`,
         }, deps);
         if (!r.repetido) salida.sinSalidaGerencia++;

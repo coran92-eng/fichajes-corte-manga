@@ -15,6 +15,27 @@ function toast(texto) {
     toast.t = setTimeout(() => t.classList.remove('visible'), 3200);
 }
 
+// Cuándo avisar de llegar tarde, no fichar y no cerrar el turno (solo gerencia).
+async function prepararAjustesAvisos() {
+    if (!sessionStorage.getItem('adminToken')) return;
+    const caja = document.getElementById('ajustesAvisos');
+    const { ok, datos } = await api('GET', '/api/horarios?modulo=ajustes-avisos');
+    if (!ok) return;
+    document.getElementById('aTarde').value = datos.tarde_min;
+    document.getElementById('aEntrada').value = datos.sin_entrada_min;
+    document.getElementById('aSalida').value = datos.sin_salida_min;
+    caja.classList.remove('hidden');
+    document.getElementById('formAvisos').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const r = await api('PUT', '/api/horarios?modulo=ajustes-avisos', {
+            tarde_min: Number(document.getElementById('aTarde').value),
+            sin_entrada_min: Number(document.getElementById('aEntrada').value),
+            sin_salida_min: Number(document.getElementById('aSalida').value),
+        });
+        toast(r.ok ? 'Guardado' : (r.datos.error || 'No se ha podido guardar'));
+    });
+}
+
 async function api(metodo, url, cuerpo) {
     try {
         const r = await fetch(url, {
@@ -263,6 +284,7 @@ const latir = () => { if (document.visibilityState === 'visible') fetch('/api/ho
 
 cargar();
 prepararAvisos().catch(() => {});
+prepararAjustesAvisos().catch(() => {});
 latir();
 setInterval(latir, 5 * 60 * 1000);
 setInterval(cargar, 2 * 60 * 1000);
