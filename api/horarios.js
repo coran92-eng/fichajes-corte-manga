@@ -1,5 +1,5 @@
 import { getDbClient } from "./_db.js";
-import { centroDeEmpleado, centroCanonico, telegramChatDeEmpleado, esEncargadoOSuperior } from "./_tareas-lib.js";
+import { centroDeEmpleado, centroCanonico, telegramChatDeEmpleado, esEncargadoOSuperior, prepararSesion } from "./_tareas-lib.js";
 import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { escTelegram } from "./_telegram.js";
@@ -46,6 +46,7 @@ async function prepararEsquema(db) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
     const t0 = Date.now();
     await prepararEsquema(db);
     const msEsquema = Date.now() - t0;

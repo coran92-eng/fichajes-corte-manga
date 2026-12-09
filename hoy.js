@@ -38,6 +38,91 @@ async function prepararAjustesAvisos() {
     });
 }
 
+// Cuentas de gerencia propias (Dani): solo con la sesión de gerencia principal, no con otra cuenta.
+async function prepararCuentas() {
+    const testigo = sessionStorage.getItem('adminToken') || '';
+    if (!testigo || testigo.split('.').length === 4) return;
+    const caja = document.getElementById('cuentasCard');
+    const [cuentas, config, equipo] = await Promise.all([
+        api('GET', '/api/horarios?modulo=cuentas'),
+        fetch('/config.json').then((r) => r.json()).catch(() => ({ centros: [] })),
+        fetch('/api/empleados').then((r) => r.json()).catch(() => []),
+    ]);
+    if (!cuentas.ok) return;
+    caja.classList.remove('hidden');
+    const $ = (id) => document.getElementById(id);
+    const marcas = (dentro, nombres, nombreCampo) => {
+        dentro.innerHTML = nombres.map((n) => `<label style="display:flex;gap:5px;align-items:center;font-size:14px">
+            <input type="checkbox" name="${nombreCampo}" value="${esc(n)}"> ${esc(n)}</label>`).join('') || '<span class="sub">—</span>';
+    };
+    marcas($('cuentaLocales'), config.centros || [], 'local');
+    marcas($('cuentaPersonas'), (Array.isArray(equipo) ? equipo : []).map((e) => e.nombre).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es')), 'persona');
+    const elegidos = (campo) => [...document.querySelectorAll(`input[name="${campo}"]:checked`)].map((c) => c.value);
+    const marcar = (campo, valores) => document.querySelectorAll(`input[name="${campo}"]`).forEach((c) => { c.checked = valores.includes(c.value); });
+    const verPin = (nombre, pin) => {
+        $('cuentaPin').innerHTML = `PIN de <b>${esc(nombre)}</b>: <b style="font-size:20px;letter-spacing:2px">${esc(pin)}</b><br>Dáselo tú. No se vuelve a mostrar. Con él entra en la app, en el mismo teclado que el equipo.`;
+        $('cuentaPin').classList.remove('hidden');
+    };
+    const limpiar = () => {
+        $('cuentaId').value = ''; $('cuentaNombre').value = ''; $('cuentaNombre').disabled = false;
+        marcar('local', []); marcar('persona', []);
+        $('cuentaTitulo').textContent = 'Nueva cuenta'; $('cuentaGuardar').textContent = 'Crear cuenta';
+        $('cuentaCancelar').classList.add('hidden');
+    };
+    let lista = cuentas.datos.cuentas || [];
+    const pintar = () => {
+        $('cuentasLista').innerHTML = lista.map((c) => `<div style="border:1px solid #e5e7eb;border-radius:10px;padding:10px 12px;margin-bottom:8px">
+            <b>${esc(c.nombre)}</b> ${c.activa ? '' : '<span class="sub">· desactivada</span>'}
+            <div class="sub">Avisos de: ${esc(c.locales.join(', ') || '—')} · Sigue a: ${esc(c.personas.join(', ') || '—')}</div>
+            <div class="sub">Último acceso: ${c.ultimo_acceso ? new Date(c.ultimo_acceso).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' }) : 'aún no ha entrado'}</div>
+            <div class="acciones" style="margin-top:6px">
+                <button class="gris" type="button" data-editar="${c.id}">Cambiar avisos</button>
+                <button class="gris" type="button" data-pin="${c.id}">Nuevo PIN</button>
+                <button class="${c.activa ? 'rojo' : 'azul'}" type="button" data-activa="${c.id}">${c.activa ? 'Desactivar' : 'Activar'}</button>
+            </div></div>`).join('') || '<p class="sub">Aún no hay ninguna.</p>';
+        document.querySelectorAll('[data-editar]').forEach((b) => b.addEventListener('click', () => {
+            const c = lista.find((x) => String(x.id) === b.dataset.editar);
+            $('cuentaId').value = c.id; $('cuentaNombre').value = c.nombre; $('cuentaNombre').disabled = true;
+            marcar('local', c.locales); marcar('persona', c.personas);
+            $('cuentaTitulo').textContent = `Avisos de ${c.nombre}`; $('cuentaGuardar').textContent = 'Guardar';
+            $('cuentaCancelar').classList.remove('hidden');
+            $('formCuenta').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }));
+        document.querySelectorAll('[data-pin]').forEach((b) => b.addEventListener('click', async () => {
+            const c = lista.find((x) => String(x.id) === b.dataset.pin);
+            if (!confirm(`¿Dar un PIN nuevo a ${c.nombre}? El de ahora deja de valer y tendrá que volver a entrar.`)) return;
+            const r = await api('PUT', '/api/horarios?modulo=cuentas', { id: c.id, nuevo_pin: true });
+            if (r.ok) verPin(c.nombre, r.datos.pin); else toast(r.datos.error || 'No se ha podido');
+        }));
+        document.querySelectorAll('[data-activa]').forEach((b) => b.addEventListener('click', async () => {
+            const c = lista.find((x) => String(x.id) === b.dataset.activa);
+            if (c.activa && !confirm(`¿Desactivar la cuenta de ${c.nombre}? Se queda fuera de la app al momento y deja de recibir avisos.`)) return;
+            const r = await api('PUT', '/api/horarios?modulo=cuentas', { id: c.id, activa: !c.activa });
+            toast(r.ok ? (c.activa ? 'Desactivada' : 'Activada') : (r.datos.error || 'No se ha podido'));
+            recargar();
+        }));
+    };
+    const recargar = async () => { const r = await api('GET', '/api/horarios?modulo=cuentas'); if (r.ok) { lista = r.datos.cuentas || []; pintar(); } };
+    $('cuentaCancelar').addEventListener('click', limpiar);
+    $('formCuenta').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = $('cuentaId').value;
+        const cuerpo = { locales: elegidos('local'), personas: elegidos('persona') };
+        let r;
+        if (id) {
+            r = await api('PUT', '/api/horarios?modulo=cuentas', { id: Number(id), ...cuerpo });
+        } else {
+            const nombre = $('cuentaNombre').value.trim();
+            if (!nombre) { toast('Pon el nombre'); return; }
+            r = await api('POST', '/api/horarios?modulo=cuentas', { nombre, ...cuerpo });
+            if (r.ok) verPin(nombre, r.datos.pin);
+        }
+        toast(r.ok ? 'Guardado' : (r.datos.error || 'No se ha podido'));
+        if (r.ok) { limpiar(); recargar(); }
+    });
+    pintar();
+}
+
 async function api(metodo, url, cuerpo) {
     try {
         const r = await fetch(url, {
@@ -287,6 +372,7 @@ const latir = () => { if (document.visibilityState === 'visible') fetch('/api/ho
 cargar();
 prepararAvisos().catch(() => {});
 prepararAjustesAvisos().catch(() => {});
+prepararCuentas().catch(() => {});
 latir();
 setInterval(latir, 5 * 60 * 1000);
 setInterval(cargar, 2 * 60 * 1000);

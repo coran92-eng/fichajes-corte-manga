@@ -4,11 +4,11 @@ import {
   emitirTokenQr, validarTokenQr, hayQrConfigurado, exigirQr,
   idDispositivo, esEncargadoOSuperior, verificarPin,
   esDispositivoConfianza, hayDispositivosDeConfianza, centroDeEmpleado,
-  claveAdmin, claveEncargado, claveCoincide, hayUbicacionConfigurada,
+  claveAdmin, claveEncargado, claveCoincide, hayUbicacionConfigurada, prepararSesion,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
-import { avisarGerencia } from "./_avisos.js";
+import { avisarGerencia, avisarSeguidores } from "./_avisos.js";
 import { avisarLlegadaTarde } from "./_puntualidad.js";
 
 // «Deshacer» del móvil: el propio empleado puede borrar su fichaje solo justo después de hacerlo.
@@ -599,6 +599,7 @@ async function resumenPanel(db, { centro, desde, hasta }) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
 
     // Redes y dispositivos de confianza (antes api/red-local.js): llega por
     // el rewrite de vercel.json, no comparte esquema con lo de abajo.
@@ -746,6 +747,7 @@ export default async function handler(req, res) {
 
       let fueraDeRed = false;
       let porUbicacion = null;             // metros al local, si se ha fichado por ubicación
+      let comoFichado = '';                // para el parte de entradas y salidas («con la wifi del local»…)
       let presenciaSinComprobar = false;   // sin conexión: ni wifi ni ubicación que lo confirme
       let qrSinConexionDudoso = false;
       let ventanaQrUsada = null;
@@ -875,6 +877,11 @@ export default async function handler(req, res) {
           if (presencia.ok) porUbicacion = presencia.distancia;
           else presenciaSinComprobar = true;
         }
+        comoFichado = [sinConexion ? 'sin conexión' : '',
+          fueraDeRed ? 'autorizado por un responsable'
+            : porUbicacion !== null ? `por ubicación, a ${porUbicacion} m`
+              : presenciaSinComprobar ? 'sin poder comprobar que estuviera en el local'
+                : red.permitido && !red.sinConfigurar ? 'con la wifi del local' : ''].filter(Boolean).join(', ');
       }
 
       // Fecha y hora salen de la hora guardada, en la zona del local: el móvil
@@ -935,6 +942,9 @@ export default async function handler(req, res) {
           texto: `Su ${tipo === 'entrada' ? 'entrada' : 'salida'}, autorizada con contraseña de responsable.`, url: '/panel.html',
         }).catch(() => {});
       }
+
+      // Parte de entradas y salidas a las cuentas de gerencia que siguen a esta persona (Dani → Paola R.).
+      await avisarSeguidores(db, { empleado, centro, tipo, hora: horaGuardada, detalle: comoFichado }).catch(() => {});
 
       if (porUbicacion !== null) {
         await auditar(db, req, {

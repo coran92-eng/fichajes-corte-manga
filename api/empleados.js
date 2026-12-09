@@ -1,7 +1,7 @@
 import { getDbClient } from "./_db.js";
 import {
   hashPin, esEncargadoOSuperior, pinYaEnUso, auditar, PIN_DIGITOS,
-  guardarPinAdmin, hayPinAdmin, esPinAdmin, nivelDesdeReq, centroCanonico,
+  guardarPinAdmin, hayPinAdmin, esPinAdmin, nivelDesdeReq, centroCanonico, prepararSesion,
 } from "./_tareas-lib.js";
 import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import crypto from "node:crypto";
@@ -61,6 +61,7 @@ async function generarPin(db, paraQuien) {
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
+    await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
     await prepararEsquema(db);
 
     // ── PIN de gerencia ──
