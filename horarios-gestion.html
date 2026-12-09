@@ -27,7 +27,8 @@
         .ambar { background: #f59e0b; color: white; }
         .rojo { background: #fee2e2; color: #991b1b; }
         button:disabled { opacity: .5; cursor: default; }
-        .tabs { display: flex; gap: 4px; border-bottom: 1px solid #e5e7eb; margin-bottom: 14px; overflow-x: auto; }
+        /* En dos filas si no caben: en el móvil, las de la derecha quedaban fuera de la pantalla. */
+        .tabs { display: flex; flex-wrap: wrap; gap: 0 4px; border-bottom: 1px solid #e5e7eb; margin-bottom: 14px; }
         .tab { background: none; color: #6b7280; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px; font-size: 14px; white-space: nowrap; }
         .tab.active { color: #2563eb; border-bottom-color: #2563eb; }
         .hidden { display: none !important; }
@@ -79,8 +80,8 @@
     <div class="tabs" role="tablist">
         <button class="tab active" data-tab="semanas" type="button">Semanas</button>
         <button class="tab" data-tab="plantilla" type="button">Plantilla</button>
-        <button class="tab" data-tab="calendario" type="button">Festivos y días especiales</button>
-        <button class="tab" data-tab="ausencias" type="button">Vacaciones y bajas</button>
+        <button class="tab" data-tab="calendario" type="button">Festivos</button>
+        <button class="tab" data-tab="ausencias" type="button">Vacaciones</button>
         <button class="tab hidden" data-tab="restricciones" type="button" id="tabRestricciones">🔒 Restricciones</button>
     </div>
 
