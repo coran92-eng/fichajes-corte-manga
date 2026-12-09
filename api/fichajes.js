@@ -1,6 +1,6 @@
 import { getDbClient } from "./_db.js";
 import {
-  initSchema, getCentroCfg, esRedAutorizada, ipDeReq, huellaRed, auditar,
+  initSchema, getCentroCfg, esRedAutorizada, ipDeReq, huellaRed, auditar, distanciaMetros,
   emitirTokenQr, validarTokenQr, hayQrConfigurado, exigirQr,
   idDispositivo, esEncargadoOSuperior, verificarPin,
   esDispositivoConfianza, hayDispositivosDeConfianza, centroDeEmpleado,
@@ -51,6 +51,8 @@ async function handlerRed(req, res, db) {
       es_de_confianza: esDispositivoConfianza(req, cfg),
       qr_en_uso: hayQrConfigurado() && hayDispositivosDeConfianza(cfg),
       qr_exigible: exigirQr(req, cfg),
+      // Con wifi autorizada y la ubicación del local puesta, fuera de la wifi se ficha por ubicación.
+      fichar_por_ubicacion: !red.sinConfigurar && hayUbicacionConfigurada(cfg),
       ubicacion_configurada: hayUbicacionConfigurada(cfg),
       ubicacion_lat: cfg.ubicacion_lat || '',
       ubicacion_lng: cfg.ubicacion_lng || '',
@@ -207,6 +209,34 @@ async function handlerRed(req, res, db) {
   }
 
   return res.status(405).json({ error: "Method not allowed" });
+}
+
+/**
+ * ¿La ubicación que manda el móvil le pone dentro del local? Solo cuenta si el local tiene sus
+ * coordenadas puestas. Una ubicación más imprecisa que el radio (o de 100 m, si es mayor) no vale:
+ * con ±500 m cualquiera «estaría» dentro.
+ * → { ok, distancia?, precision?, pedir?, error?, mensaje?, donde }
+ */
+function presenciaPorUbicacion(cfg, u) {
+  if (!hayUbicacionConfigurada(cfg)) return { ok: false, donde: 'fuera de la wifi del local' };
+  if (!u || typeof u !== 'object') return { ok: false, pedir: true, donde: 'fuera de la wifi del local' };
+  const lat = Number(u.lat), lng = Number(u.lng);
+  if (u.error || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return { ok: false, error: 'sin_ubicacion', donde: 'fuera de la wifi y sin dar la ubicación',
+      mensaje: 'Para fichar fuera de la wifi del local hace falta la ubicación del móvil. Conéctate a la wifi del local o permite la ubicación.' };
+  }
+  const radio = Number(cfg.radio_fichaje_m) || 150;
+  const precision = Math.round(Number(u.precision));
+  const distancia = Math.round(distanciaMetros(lat, lng, Number(cfg.ubicacion_lat), Number(cfg.ubicacion_lng)));
+  if (!(precision > 0) || precision > Math.max(100, radio)) {
+    return { ok: false, error: 'imprecisa', distancia, precision, donde: `fuera de la wifi y con una ubicación poco precisa (±${precision || '?'} m)`,
+      mensaje: 'La ubicación del móvil no es lo bastante precisa. Conéctate a la wifi del local o activa la ubicación precisa y vuelve a probar.' };
+  }
+  if (distancia > radio) {
+    return { ok: false, error: 'lejos', distancia, precision, donde: `a ${distancia} m del local y fuera de su wifi`,
+      mensaje: `Estás a ${distancia} m del local: solo puedes fichar conectado a su wifi o estando dentro.` };
+  }
+  return { ok: true, distancia, precision };
 }
 
 /** Contraseña de gerencia o de encargado, para autorizar excepciones. */
@@ -715,6 +745,8 @@ export default async function handler(req, res) {
       }
 
       let fueraDeRed = false;
+      let porUbicacion = null;             // metros al local, si se ha fichado por ubicación
+      let presenciaSinComprobar = false;   // sin conexión: ni wifi ni ubicación que lo confirme
       let qrSinConexionDudoso = false;
       let ventanaQrUsada = null;
       let cfg = null;
@@ -800,17 +832,48 @@ export default async function handler(req, res) {
 
         // Lo fichado sin conexión llega cuando vuelve la red, a menudo ya
         // desde fuera del local: no se rechaza por eso, queda marcado.
+        // Fuera de la wifi, si el local tiene su ubicación puesta, vale estar dentro del radio
+        // (Coran, 9 dic 2026: «con la wifi o estando en el propio local, por localización»).
+        const presencia = red.permitido ? { ok: true } : presenciaPorUbicacion(cfg, req.body.ubicacion);
         if (!red.permitido && !sinConexion) {
-          // Excepción con contraseña de responsable: si alguien tiene que
-          // fichar desde fuera por un motivo real, ese tiempo debe quedar
-          // registrado igualmente.
-          if (!claveResponsableValida(password_responsable)) {
-            return res.status(403).json({
-              error: "Solo puedes fichar desde el local",
-              motivo: "red",
-            });
+          if (presencia.ok) {
+            porUbicacion = presencia.distancia;
+          } else if (!claveResponsableValida(password_responsable)) {
+            // Excepción con contraseña de responsable: si alguien tiene que
+            // fichar desde fuera por un motivo real, ese tiempo debe quedar
+            // registrado igualmente.
+            if (presencia.pedir) {
+              // Aún no ha mandado la ubicación: la app la pide y lo vuelve a intentar.
+              return res.status(403).json({
+                error: "Fuera de la wifi del local hace falta la ubicación del móvil para fichar.",
+                motivo: "red", pedir_ubicacion: true,
+              });
+            }
+            const zonaAviso = cfg?.zona_horaria || 'Europe/Madrid';
+            const horaAviso = new Intl.DateTimeFormat('en-GB', { timeZone: zonaAviso, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ahoraServidor);
+            const fechaAviso = new Intl.DateTimeFormat('en-CA', { timeZone: zonaAviso, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ahoraServidor);
+            const que = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'fin de descanso' }[tipo] || tipo;
+            await avisarGerencia(db, {
+              nivel: 'momento', tipo: 'fuera_del_local', centro, empleado,
+              titulo: `${empleado} ha intentado fichar fuera del local`,
+              texto: `Su ${que} a las ${horaAviso}, ${presencia.donde}. No se ha registrado.`,
+              url: '/panel.html', clave: `fuera|${empleado}|${fechaAviso}|${horaAviso}|${tipo}|${presencia.error || 'red'}`,
+            }).catch(() => {});
+            await auditar(db, req, {
+              tipo_evento: 'FICHAJE_RECHAZADO_FUERA', entidad: 'fichajes', empleado, centro,
+              payload: { tipo, red: huellaRed(ipDeReq(req)), error: presencia.error || 'red', distancia_m: presencia.distancia ?? null, precision_m: presencia.precision ?? null },
+            }).catch(() => {});
+            return res.status(403).json({ error: presencia.mensaje || "Solo puedes fichar desde el local", motivo: "red", distancia: presencia.distancia });
+          } else {
+            fueraDeRed = true;
           }
-          fueraDeRed = true;
+        }
+        // Sin conexión llega cuando vuelve la red, a menudo ya desde fuera: no se rechaza. Si el local
+        // no tiene el código del bar, lo que prueba que estaba dentro es la wifi al enviarlo o la
+        // ubicación de cuando fichó; sin ninguna de las dos, queda marcado y gerencia lo ve al momento.
+        if (sinConexion && !red.permitido && !exigirQr(req, cfg)) {
+          if (presencia.ok) porUbicacion = presencia.distancia;
+          else presenciaSinComprobar = true;
         }
       }
 
@@ -820,7 +883,9 @@ export default async function handler(req, res) {
       const fechaGuardada = new Intl.DateTimeFormat('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ts);
       const horaGuardada = new Intl.DateTimeFormat('en-GB', { timeZone: zona, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(ts);
       const horaEnvio = new Intl.DateTimeFormat('en-GB', { timeZone: zona, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ahoraServidor);
-      const motivoGuardado = [String(motivo || ''), sinConexion ? `Fichado sin conexión; enviado a las ${horaEnvio}.` : '']
+      const motivoGuardado = [String(motivo || ''), sinConexion ? `Fichado sin conexión; enviado a las ${horaEnvio}.` : '',
+        porUbicacion !== null ? `Fichado por ubicación, a ${porUbicacion} m del local.` : '',
+        presenciaSinComprobar ? 'No se ha podido comprobar que estuviera en el local (ni la wifi ni la ubicación).' : '']
         .filter(Boolean).join(' ').slice(0, 500);
 
       let result;
@@ -848,10 +913,11 @@ export default async function handler(req, res) {
         }).catch(() => {});
         const que = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'fin de descanso' }[tipo] || tipo;
         await avisarGerencia(db, {
-          nivel: qrSinConexionDudoso ? 'momento' : 'resumen', tipo: 'sin_conexion', centro,
+          nivel: qrSinConexionDudoso || presenciaSinComprobar ? 'momento' : 'resumen', tipo: 'sin_conexion', centro, empleado,
           titulo: `${empleado} fichó sin conexión`,
           texto: `Su ${que} de las ${horaGuardada.slice(0, 5)}, enviada a las ${horaEnvio}`
-            + (qrSinConexionDudoso ? ', sin el código del bar: revisa que estuviera en el local.' : '.'),
+            + (qrSinConexionDudoso ? ', sin el código del bar: revisa que estuviera en el local.'
+              : presenciaSinComprobar ? ': no se ha podido comprobar que estuviera en el local (ni la wifi ni la ubicación).' : '.'),
           url: '/panel.html',
         }).catch(() => {});
       }
@@ -867,6 +933,14 @@ export default async function handler(req, res) {
           nivel: 'resumen', tipo: 'fuera_del_local', centro,
           titulo: `${empleado} fichó desde fuera del local`,
           texto: `Su ${tipo === 'entrada' ? 'entrada' : 'salida'}, autorizada con contraseña de responsable.`, url: '/panel.html',
+        }).catch(() => {});
+      }
+
+      if (porUbicacion !== null) {
+        await auditar(db, req, {
+          tipo_evento: 'FICHAJE_POR_UBICACION', entidad: 'fichajes', entidad_id: result.lastInsertRowid?.toString(),
+          empleado, centro, device_id: idDispositivo(req),
+          payload: { tipo, hora: horaGuardada, distancia_m: porUbicacion, precision_m: Number(req.body.ubicacion?.precision) || null },
         }).catch(() => {});
       }
 

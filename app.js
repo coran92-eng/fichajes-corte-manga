@@ -95,13 +95,33 @@ function guardarCodigo(qr) {
 // sin código reciente abre la cámara aquí mismo, lee el QR y sigue sola.
 
 let qrExigible = null;   // ¿el servidor pide código a este móvil? null = no se sabe aún
+// ¿En este local se puede fichar por ubicación fuera de su wifi? Se recuerda para cuando no haya red.
+let ficharPorUbicacion = (() => { try { return localStorage.getItem('fichar_por_ubicacion') === '1'; } catch { return false; } })();
 
 async function comprobarQrExigible() {
     if (esIpadDelLocal() || !centroActual) return;
     try {
         const r = await fetch(`/api/red-local?centro=${encodeURIComponent(centroActual)}`, { headers: { 'X-Device-Id': idDispositivo() }, cache: 'no-store' });
-        if (r.ok) { qrExigible = !!(await r.json()).qr_exigible; pintarAvisoCodigo(); }
+        if (r.ok) {
+            const d = await r.json();
+            qrExigible = !!d.qr_exigible;
+            ficharPorUbicacion = !!d.fichar_por_ubicacion;
+            try { localStorage.setItem('fichar_por_ubicacion', ficharPorUbicacion ? '1' : '0'); } catch { /* sin almacenamiento */ }
+            pintarAvisoCodigo();
+        }
     } catch { /* sin red: se decide al fichar */ }
+}
+
+/** Ubicación del móvil para fichar fuera de la wifi del local. Nunca falla: si no hay, { error }. */
+function ubicacionDelMovil(espera = 12000) {
+    return new Promise((ok) => {
+        if (!navigator.geolocation) { ok({ error: 'no_disponible' }); return; }
+        navigator.geolocation.getCurrentPosition(
+            (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude, precision: Math.round(p.coords.accuracy) }),
+            (e) => ok({ error: e && e.code === 1 ? 'denegada' : 'no_disponible' }),
+            { enableHighAccuracy: true, timeout: espera, maximumAge: 30000 },
+        );
+    });
 }
 
 function hayQueLeerCodigo() {
@@ -841,6 +861,16 @@ function guardarSinConexion(tipo, fichaje) {
     // La contraseña de responsable no se guarda nunca en el móvil.
     cola.push({ fichaje: { ...fichaje, password_responsable: '' }, sesion: testigoSesion(), device_id: idDispositivo() });
     guardarCola(cola);
+    // Sin red no se puede comprobar la wifi: si el local deja fichar por ubicación, se guarda la de
+    // este momento con el fichaje (el GPS funciona sin datos). Si no se consigue, gerencia lo verá.
+    if (ficharPorUbicacion && !fichaje.ubicacion) {
+        ubicacionDelMovil(10000).then((u) => {
+            if (!u || u.error) return;
+            const c = colaFichajes();
+            const item = c.find((x) => x.fichaje.id_cliente === fichaje.id_cliente);
+            if (item) { item.fichaje.ubicacion = u; guardarCola(c); }
+        });
+    }
     if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
     mostrarMensaje('📶 Sin conexión: tu fichaje queda guardado en el móvil con esta hora y se enviará solo al volver la red.', 'info');
     fichaje.enCola = true;
@@ -889,7 +919,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (colaFichajes().length) enviarPendientes(); }, 30000);
 document.addEventListener('DOMContentLoaded', () => { pintarCola(); enviarPendientes(); });
 
-async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '', motivo = '') {
+async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '', motivo = '', ubicacion = null) {
     const empleado = document.getElementById('empleado').value;
     const btnElements = document.querySelectorAll('button');
 
@@ -919,6 +949,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             device_id: idDispositivo(),
             id_cliente: nuevoIdCliente()
         };
+        if (ubicacion) fichaje.ubicacion = ubicacion;
 
         let response;
         try {
@@ -961,13 +992,19 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             }
 
             if (data.motivo === 'red') {
+                // Fuera de la wifi del local: si el local deja fichar por ubicación, se pide y se reintenta.
+                if (data.pedir_ubicacion && !ubicacion) {
+                    mostrarMensaje('📍 No estás en la wifi del local: comprobando tu ubicación…', 'info');
+                    const u = await ubicacionDelMovil();
+                    return registrarFichaje(tipo, horaPrevista, passwordResponsable, motivo, u);
+                }
                 const clave = await pedirClaveResponsable({
                     titulo: 'Fuera del local',
-                    texto: 'Solo se puede fichar desde el local. Si hay un motivo real, un responsable puede autorizarlo.',
+                    texto: `${data.error || 'Solo se puede fichar desde el local.'} Si hay un motivo real, un responsable puede autorizarlo.`,
                     error: passwordResponsable ? 'Contraseña incorrecta. Prueba otra vez.' : '',
                 });
                 if (!clave) return;
-                return registrarFichaje(tipo, horaPrevista, clave, motivo);
+                return registrarFichaje(tipo, horaPrevista, clave, motivo, ubicacion);
             }
 
             // Sin sesión válida no se ficha, ni con contraseña de encargado:

@@ -144,3 +144,19 @@ test('reloj: un turno que acaba pasada la medianoche no salta antes de tiempo', 
   const r = await revisarReloj(db, msDeMadrid('2026-12-08', '23:50'), deps);
   assert.equal(r.sinSalidaPersona, 0);
 });
+
+test('reloj: sin horario, el olvido de desfichar salta a 1,5 veces su jornada media (Paola R., 20 h → 6 h)', async () => {
+  const SB = 'La Sastreria BCN';
+  await crearEmpleados(db, [['Paola R.', 'h9'], ['Sinficha', 'h10']]);
+  await db.execute({ sql: "INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola R.', ?, 'limpieza', 20)", args: [SB] });
+  const entra = msDeMadrid('2026-12-09', '08:00');
+  for (const n of ['Paola R.', 'Sinficha']) {
+    await db.execute({ sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES (?, 'entrada', '2026-12-09', '08:00', ?, ?)", args: [n, entra, SB] });
+  }
+  const sinSalida = () => pushes.filter((p) => p.a.includes(GERENCIA) && /no ha cerrado el turno/.test(p.titulo)).map((p) => p.titulo);
+  await revisarReloj(db, msDeMadrid('2026-12-09', '13:50'), deps);
+  assert.deepEqual(sinSalida(), [], 'a las 5 h 50 aún no');
+  await revisarReloj(db, msDeMadrid('2026-12-09', '14:05'), deps);
+  assert.deepEqual(sinSalida(), ['Paola R. no ha cerrado el turno'], 'a las 6 h, solo ella (sin ficha: 14 h)');
+  assert.ok(pushes.some((p) => /más de 6 h/.test(p.cuerpo)));
+});

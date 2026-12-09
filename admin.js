@@ -288,13 +288,14 @@ window.cargarEstadoRed = async function() {
                 <div style="font-size:12px;color:#9ca3af;margin-top:6px">En la app nadie ficha por nadie: cada uno desde su móvil, con su PIN y el código de la tablet. Esto solo apaga además el fichaje por Telegram con ubicación.</div>
             </div>`;
 
-        // ── Fichar por Telegram, compartiendo ubicación ──
+        // ── Ubicación del local: fichar por ubicación (app fuera de la wifi, y Telegram) ──
         const ubiTxt = d.ubicacion_configurada
             ? `<span style="color:#059669">✓ Activado. Radio: ${d.radio_fichaje_m} m.</span>`
-            : '<span style="color:#6b7280">Desactivado: el equipo no puede fichar por Telegram todavía.</span>';
+                + (d.autorizadas?.length ? ' Fuera de la wifi del local, en la app se puede fichar estando dentro de ese radio.' : '')
+            : '<span style="color:#6b7280">Desactivado: sin ubicación del local, fuera de su wifi no se puede fichar (ni por Telegram).</span>';
         lista.innerHTML += `
             <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e5e7eb">
-                <div style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:5px">FICHAR POR TELEGRAM (UBICACIÓN)</div>
+                <div style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:5px">UBICACIÓN DEL LOCAL (FICHAR POR UBICACIÓN)</div>
                 <div style="font-size:13px;line-height:1.5;margin-bottom:10px">${ubiTxt}</div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                     <label style="font-size:12px;color:#6b7280">Radio (m)
@@ -309,7 +310,7 @@ window.cargarEstadoRed = async function() {
                         ? `<button type="button" onclick="window.quitarUbicacionCentro()" style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Desactivar</button>`
                         : ''}
                 </div>
-                <div style="font-size:12px;color:#9ca3af;margin-top:6px">Hazlo estando dentro del local: la ubicación que compartas ahora es la que se usará para comparar la de cada fichaje por Telegram.</div>
+                <div style="font-size:12px;color:#9ca3af;margin-top:6px">Hazlo estando dentro del local: la ubicación que compartas ahora es la que se usará para comparar la de cada fichaje por ubicación (en la app, fuera de la wifi; y por Telegram). Radio recomendado: 50 m. Menos de 30 m da fallos dentro del local; más de 100 m deja fichar desde la calle de al lado.</div>
             </div>`;
     } catch {
         estado.textContent = 'No se pudo comprobar la red';
