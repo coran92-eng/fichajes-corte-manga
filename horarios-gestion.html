@@ -108,13 +108,17 @@
         </div>
         <div class="tabla-scroll"><table id="tablaFestivos"></table></div>
         <h3 style="font-size:15px;margin:16px 0 6px">Días especiales</h3>
-        <p class="sub" style="margin-bottom:8px">Un día que va con la gente de otro día de la semana (por ejemplo, Nochebuena como un domingo).</p>
+        <p class="sub" style="margin-bottom:8px">Un día que va con la gente de otro día de la semana (por ejemplo, Nochebuena como un domingo), y si quieres, con gente de más unas horas (refuerzo). Si alguien del equipo tiene horas libres, cubre él el refuerzo; si no, sale como EXTRA.</p>
         <div class="form">
             <label>Fecha<input type="date" id="eFecha"></label>
-            <label>Va como un<select id="ePlantilla"><option value="L">lunes</option><option value="M">martes</option><option value="X">miércoles</option>
+            <label>Va como un<select id="ePlantilla"><option value="">su día (festivo: como diga «Cómo va»)</option><option value="L">lunes</option><option value="M">martes</option><option value="X">miércoles</option>
                 <option value="J">jueves</option><option value="V">viernes</option><option value="S">sábado</option><option value="D">domingo</option></select></label>
             <label>Nota<input type="text" id="eNotas" placeholder="Nochebuena"></label>
-            <button class="azul" type="button" id="btnEspecial">Añadir</button>
+            <label>Refuerzo (opcional)<span style="display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-weight:400;color:#111827">+
+                <select id="ePersonas"><option value="">—</option><option>1</option><option>2</option><option>3</option></select>
+                en <select id="eArea"><option value="sala">sala</option><option value="cocina">cocina</option></select>
+                de <input type="time" id="eDesde" value="17:00"> a <input type="time" id="eHasta" value="23:00"></span></label>
+            <button class="azul" type="button" id="btnEspecial">Guardar</button>
         </div>
         <div class="tabla-scroll"><table id="tablaEspeciales"></table></div>
     </section>

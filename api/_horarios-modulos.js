@@ -347,6 +347,28 @@ async function guardarRestriccion(db, req, d) {
   return [200, { ok: true, id: Number(r.lastInsertRowid ?? 0), avisos }];
 }
 
+/**
+ * Un refuerzo de la app ({ area, desde: 'HH:MM', hasta: 'HH:MM', personas }) en las franjas de media
+ * hora del motor (la 0 empieza a las 7:30; la 36 es la 1:30). Redondea hacia fuera: cubre todo lo pedido.
+ */
+function refuerzoEnFranjas(r = {}) {
+  const area = String(r.area || '');
+  if (!AREAS.includes(area)) return { error: 'El refuerzo es de sala o cocina.' };
+  const personas = Math.round(Number(r.personas));
+  if (!(personas >= 1 && personas <= 5)) return { error: 'Refuerzo: de 1 a 5 personas.' };
+  const min = (h) => {
+    const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(h || '').trim());
+    return m ? (Number(m[1]) * 60 + Number(m[2]) - (7 * 60 + 30) + 24 * 60) % (24 * 60) : null;
+  };
+  const a = min(r.desde), b = min(r.hasta);
+  if (a === null || b === null) return { error: 'Refuerzo: las horas van como HH:MM.' };
+  const desde = Math.floor(a / 30), hasta = Math.ceil((b === 0 ? 24 * 60 : b) / 30);
+  if (desde >= 36) return { error: 'Refuerzo: como pronto desde las 07:30.' };
+  if (hasta > 36) return { error: 'Refuerzo: como tarde hasta la 01:30.' };
+  if (hasta <= desde) return { error: 'Refuerzo: «desde» tiene que ir antes que «hasta».' };
+  return { desde, hasta, area, personas };
+}
+
 async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   const q = req.query || {};
   const b = req.body || {};
@@ -393,10 +415,21 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_especiales WHERE fecha = ?', args: [q.fecha || ''] }); return [200, { ok: true }]; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(b.fecha || '')) return [400, { error: 'Fecha no válida' }];
     const plantilla = ['L', 'M', 'X', 'J', 'V', 'S', 'D'].includes(b.plantilla) ? b.plantilla : '';
+    // Refuerzos (gente de más en unas horas): si no se mandan, se quedan los que había.
+    let refuerzos = null;
+    if (Array.isArray(b.refuerzos)) {
+      refuerzos = [];
+      for (const r of b.refuerzos) {
+        const x = refuerzoEnFranjas(r);
+        if (x.error) return [400, { error: x.error }];
+        refuerzos.push(x);
+      }
+    }
     await db.execute({
-      sql: `INSERT INTO horario_especiales (fecha, plantilla, refuerzos, notas) VALUES (?, ?, '[]', ?)
-            ON CONFLICT(fecha) DO UPDATE SET plantilla = excluded.plantilla, notas = excluded.notas`,
-      args: [b.fecha, plantilla, b.notas || ''],
+      sql: `INSERT INTO horario_especiales (fecha, plantilla, refuerzos, notas) VALUES (?, ?, ?, ?)
+            ON CONFLICT(fecha) DO UPDATE SET plantilla = excluded.plantilla, notas = excluded.notas,
+              refuerzos = CASE WHEN ? IS NULL THEN horario_especiales.refuerzos ELSE excluded.refuerzos END`,
+      args: [b.fecha, plantilla, JSON.stringify(refuerzos || []), b.notas || '', refuerzos && JSON.stringify(refuerzos)],
     });
     return [200, { ok: true }];
   }
