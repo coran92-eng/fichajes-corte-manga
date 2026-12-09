@@ -104,6 +104,19 @@ export default async function handler(req, res) {
       }
     }
 
+    // «Yo»: quién es la sesión de este móvil y su local de ahora. La app lo mira al abrir, para que
+    // un cambio de local en el panel le llegue sin tener que volver a entrar con el PIN.
+    if (req.method === "GET" && req.query.recurso === 'yo') {
+      res.setHeader('Cache-Control', 'no-store');
+      const quien = await quienPide(db, req);
+      if (quien?.rol !== 'empleado') return sinAcceso(res, quien);
+      const e = (await db.execute({
+        sql: "SELECT nombre, centro, rol FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) LIMIT 1", args: [quien.nombre],
+      })).rows[0];
+      if (!e) return sinAcceso(res, null);
+      return res.status(200).json({ nombre: e.nombre, centro: e.centro || '', rol: e.rol || '' });
+    }
+
     if (req.method === "GET") {
       res.setHeader('Cache-Control', 'no-store');
       // La lista entera (con PIN, Telegram y horario habitual) es para

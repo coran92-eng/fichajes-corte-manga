@@ -44,7 +44,9 @@ async function cargarCentros() {
     if (filtroCentro) filtroCentro.innerHTML = '<option value="">Todos los centros</option>' + optionsHtml;
 
     const selectCentroEmpleado = document.getElementById('selectCentroEmpleado');
-    if (selectCentroEmpleado) selectCentroEmpleado.innerHTML = '<option value="">Sin asignar</option>' + optionsHtml;
+    // El local es obligatorio al dar de alta: con «Sin asignar», su móvil usaba el último local que
+    // tuviera guardado y sus fichajes iban allí (Paola R., 9 dic 2026).
+    if (selectCentroEmpleado) selectCentroEmpleado.innerHTML = '<option value="" disabled selected>Elige su local…</option>' + optionsHtml;
 }
 
 let autoRefreshInterval = null;
@@ -730,6 +732,7 @@ function configurarFormEmpleados() {
         const nombre = input.value.trim();
         const centro = document.getElementById('selectCentroEmpleado')?.value || '';
         if (!nombre) return;
+        if (!centro) { mostrarMensaje('✗ Elige el local de la persona', 'error'); return; }
 
         try {
             const response = await fetch('/api/empleados', {

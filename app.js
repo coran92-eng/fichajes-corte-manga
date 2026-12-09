@@ -285,6 +285,19 @@ function idDispositivo() {
 
 guardarCodigoDeLaUrl();
 
+// El local de la persona se guarda al entrar con el PIN. Si gerencia se lo cambia después (Paola R.,
+// dada de alta «Sin asignar», 9 dic 2026), al abrir la app se coge el de ahora y se recarga una vez.
+async function refrescarMiLocal(sesion) {
+    try {
+        const r = await fetch('/api/empleados?recurso=yo', { cache: 'no-store', headers: { 'X-Sesion': sesion.sesion || '' } });
+        if (!r.ok) return;
+        const yo = await r.json();
+        if (!yo.centro || yo.centro === sesion.centro) return;
+        guardarSesionEmpleado({ ...sesion, centro: yo.centro });
+        window.location.reload();
+    } catch { /* sin red: se queda con el que tenía */ }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     // El iPad del bar es una pantalla compartida: sigue con centro y lista de
     // nombres, sin PIN. En un móvil personal, la primera pantalla es el teclado.
@@ -292,6 +305,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const sesion = sesionEmpleado();
         if (!sesion) { mostrarTecladoPin(); return; }
         centroActual = sesion.centro || centroActual;
+        refrescarMiLocal(sesion);
     }
 
     if (!centroActual) {

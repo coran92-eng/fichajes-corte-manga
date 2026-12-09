@@ -253,6 +253,7 @@ function pintar(h) {
 
     const eq = h.equipo || {};
     const faltas = [];
+    if (eq.sinLocal?.length) faltas.push(`<p class="sub" style="color:#991b1b"><b>Sin local asignado</b> (su móvil usa el último local que tenía y sus fichajes van allí):</p><div class="chips">${eq.sinLocal.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>`);
     if (eq.sinPin?.length) faltas.push(`<p class="sub">Sin PIN (no pueden entrar en la app):</p><div class="chips">${eq.sinPin.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>`);
     if (eq.sinFicha?.length) faltas.push(`<p class="sub" style="margin-top:8px">Sin ficha de horario (no entran en el horario automático ni pueden pedir días):</p><div class="chips">${eq.sinFicha.map((n) => `<span class="chip">${esc(n)}</span>`).join('')}</div>`);
     if (faltas.length) faltas.push('<div class="acciones" style="margin-top:10px"><a class="boton gris" href="/admin.html?seccion=empleados">Equipo</a><a class="boton gris" href="/horarios-gestion.html">Plantilla del horario</a></div>');
@@ -261,9 +262,32 @@ function pintar(h) {
 }
 
 async function cargar() {
-    const r = await api('GET', '/api/horarios?modulo=hoy');
+    // Una cuenta de unos locales (Dani) ve lo suyo; «Ver todos» lo quita mientras dure la sesión.
+    const todos = sessionStorage.getItem('hoyTodos') === '1';
+    const r = await api('GET', `/api/horarios?modulo=hoy${todos ? '&todos=1' : ''}`);
     if (!r.ok) { toast(r.datos.error || 'No se ha podido cargar.'); return; }
     pintar(r.datos);
+    pintarFiltroLocales(r.datos, todos);
+}
+
+function pintarFiltroLocales(h, todos) {
+    let caja = document.getElementById('filtroLocales');
+    if (!h.cuenta) { caja?.remove(); return; }
+    if (!caja) {
+        caja = document.createElement('p');
+        caja.id = 'filtroLocales';
+        caja.className = 'sub';
+        caja.style.cssText = 'margin:-4px 0 12px';
+        document.querySelector('.cabecera').after(caja);
+    }
+    caja.innerHTML = todos
+        ? `Viendo <b>todos los locales</b> · <a href="#" id="filtroCambiar">Ver solo los míos</a>`
+        : `Viendo <b>${esc(h.cuenta.locales.join(' y ') || 'todos los locales')}</b> · <a href="#" id="filtroCambiar">Ver todos los locales</a>`;
+    caja.querySelector('#filtroCambiar').addEventListener('click', (e) => {
+        e.preventDefault();
+        try { sessionStorage.setItem('hoyTodos', todos ? '0' : '1'); } catch { /* sin almacenamiento */ }
+        cargar();
+    });
 }
 
 async function accion(b) {
