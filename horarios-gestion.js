@@ -101,10 +101,12 @@ async function cargarSemanas() {
     }
     const extra = document.createElement('div');
     extra.className = 'form';
-    extra.innerHTML = `<label>Otra semana (lunes)<input type="date" id="otraSemana"></label>
+    // Arriba del todo: abajo quedaba debajo de una docena de semanas y no se encontraba.
+    extra.innerHTML = `<b style="width:100%;font-size:14px">¿Una semana que no está en la lista? Elige su lunes</b>
+        <label>Lunes<input type="date" id="otraSemana"></label>
         <button class="azul" type="button" id="btnAbrirOtra">Abrir plazo</button>
         <button class="verde" type="button" id="btnGenerarOtra">Generar sin peticiones</button>`;
-    cont.appendChild(extra);
+    cont.prepend(extra);
     cont.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => verSemana(b.dataset.ver)));
     cont.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => lanzar('abrir', b.dataset.abrir, b)));
     cont.querySelectorAll('[data-reabrir]').forEach((b) => b.addEventListener('click', () => reabrir(b.dataset.reabrir, Number(b.dataset.cierra), b)));
