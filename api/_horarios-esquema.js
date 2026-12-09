@@ -78,7 +78,8 @@ export const ESQUEMA_HORARIOS = [
     hora TEXT NOT NULL DEFAULT '',
     nota TEXT NOT NULL DEFAULT '',
     creado_por TEXT NOT NULL DEFAULT '',
-    creado_en INTEGER NOT NULL
+    creado_en INTEGER NOT NULL,
+    de_su_parte INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS horario_peticiones (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -122,6 +123,12 @@ export const ESQUEMA_HORARIOS = [
   )`,
 ];
 
+// Columnas que se añadieron después de crear la tabla (en una base nueva ya vienen en el CREATE).
+const COLUMNAS_NUEVAS = [
+  // «La ha pedido él»: lo que le falte de contrato esa semana sale de su bolsa (9 dic 2026).
+  'ALTER TABLE horario_restricciones ADD COLUMN de_su_parte INTEGER NOT NULL DEFAULT 0',
+];
+
 let listo = false;
 
 /**
@@ -140,5 +147,8 @@ export async function obtenerConfig(db, clave, crear) {
 export async function prepararEsquemaHorarios(db, { forzar = false } = {}) {
   if (listo && !forzar) return;
   await db.batch(ESQUEMA_HORARIOS, 'write');
+  for (const sql of COLUMNAS_NUEVAS) {
+    try { await db.execute(sql); } catch (e) { if (!/duplicate column/i.test(String(e?.message))) throw e; }
+  }
   listo = true;
 }

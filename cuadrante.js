@@ -32,7 +32,7 @@ const SUAVE = {
 const TIPO_PETICION = { libre: 'pidió librar', manana: 'pidió mañana', tarde: 'pidió tarde' };
 // Restricciones de gerencia (obligatorias para el generador).
 const quePeticion = (p) => p.obligatoria
-    ? `🔒 <b>no puede ${p.tipo === 'no_dia' ? 'en todo el día' : `${p.tipo === 'no_desde' ? 'a partir de las' : 'antes de las'} ${esc(p.hora)}`}</b>`
+    ? `🔒 <b>no puede ${p.tipo === 'no_dia' ? 'en todo el día' : `${p.tipo === 'no_desde' ? 'a partir de las' : 'antes de las'} ${esc(p.hora)}`}</b>${p.de_su_parte ? ' (lo pidió él: lo que falte, de su bolsa)' : ''}`
     : (TIPO_PETICION[p.tipo] || esc(p.tipo));
 const RESULTADO = { no_cumplida: '✗ No se ha cumplido', cumplida: '✓ Cumplida', libra: 'Libra ese día', ausente: 'Ausente ese día' };
 

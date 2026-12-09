@@ -23,6 +23,7 @@ import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
 import { cuadranteSemana, lunesValido, incumpleRestriccion, horaTxt } from './_cuadrante.js';
+import { bolsaPorRestricciones } from './_restricciones-bolsa.js';
 import { pdfCuadrante } from './_cuadrante-pdf.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
@@ -265,7 +266,7 @@ async function verGestion(db, q) {
   }
   if (q.que === 'restricciones') {
     const r = await db.execute({
-      sql: `SELECT id, empleado, fecha, tipo, hora, nota FROM horario_restricciones
+      sql: `SELECT id, empleado, fecha, tipo, hora, nota, de_su_parte FROM horario_restricciones
             WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? ORDER BY fecha, empleado, id`,
       args: [centro, /^\d{4}-\d{2}-\d{2}$/.test(q.desde || '') ? q.desde : '0000-00-00'],
     });
@@ -281,9 +282,24 @@ async function verGestion(db, q) {
 async function guardarRestriccion(db, req, d) {
   const q = req.query || {};
   const b = req.body || {};
+  const lunesDe = (f) => sumarDiasIso(f, -((new Date(`${f}T12:00:00Z`).getUTCDay() + 6) % 7));
   if (req.method === 'DELETE') {
+    const vieja = (await db.execute({ sql: 'SELECT centro, fecha FROM horario_restricciones WHERE id = ?', args: [Number(q.id) || 0] })).rows[0];
     await db.execute({ sql: 'DELETE FROM horario_restricciones WHERE id = ?', args: [Number(q.id) || 0] });
+    // Si iba a su bolsa y la semana ya está publicada, el descuento se quita.
+    if (vieja) await bolsaPorRestricciones(db, { centro: String(vieja.centro), lunes: lunesDe(String(vieja.fecha)) }, d);
     return [200, { ok: true }];
+  }
+  const textoCambios = (cambios) => cambios.map((c) => (c.horas < 0
+    ? `Se le descuentan ${String(-c.horas).replace('.', ',')} h de su bolsa (la semana ya está publicada).`
+    : 'Se quita el descuento de su bolsa.'));
+  if (req.method === 'PUT') {
+    // Cambiar «la ha pedido él» en una restricción ya puesta.
+    const r = (await db.execute({ sql: 'SELECT centro, fecha FROM horario_restricciones WHERE id = ?', args: [Number(q.id) || 0] })).rows[0];
+    if (!r) return [404, { error: 'Esa restricción ya no existe.' }];
+    await db.execute({ sql: 'UPDATE horario_restricciones SET de_su_parte = ? WHERE id = ?', args: [b.de_su_parte ? 1 : 0, Number(q.id)] });
+    const cambios = await bolsaPorRestricciones(db, { centro: String(r.centro), lunes: lunesDe(String(r.fecha)) }, d);
+    return [200, { ok: true, avisos: textoCambios(cambios) }];
   }
   if (req.method !== 'POST') return [405, { error: 'Method not allowed' }];
   const centro = q.centro || b.centro || 'Corte de Manga';
@@ -302,13 +318,15 @@ async function guardarRestriccion(db, req, d) {
   if (!ficha) return [400, { error: 'Esa persona no tiene ficha en este local (Horarios → Plantilla).' }];
   const empleado = String(ficha.empleado).trim();
   const r = await db.execute({
-    sql: `INSERT INTO horario_restricciones (centro, empleado, fecha, tipo, hora, nota, creado_por, creado_en)
-          VALUES (?, ?, ?, ?, ?, ?, 'ADMIN', ?)`,
-    args: [centro, empleado, fecha, tipo, hora, String(b.nota || '').trim().slice(0, 200), d.ahora()],
+    sql: `INSERT INTO horario_restricciones (centro, empleado, fecha, tipo, hora, nota, creado_por, creado_en, de_su_parte)
+          VALUES (?, ?, ?, ?, ?, ?, 'ADMIN', ?, ?)`,
+    args: [centro, empleado, fecha, tipo, hora, String(b.nota || '').trim().slice(0, 200), d.ahora(), b.de_su_parte ? 1 : 0],
   });
 
   const avisos = [];
-  const lunes = sumarDiasIso(fecha, -((new Date(`${fecha}T12:00:00Z`).getUTCDay() + 6) % 7));
+  const lunes = lunesDe(fecha);
+  // «La ha pedido él» con la semana ya publicada: el descuento en su bolsa se apunta ya.
+  avisos.push(...textoCambios(await bolsaPorRestricciones(db, { centro, lunes }, d)));
   const semana = (await db.execute({
     sql: 'SELECT estado FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?', args: [centro, lunes],
   })).rows[0];
@@ -591,8 +609,27 @@ export async function alValidarSemana(db, semana, centro, deps = {}) {
       sql: `UPDATE horario_semanas SET estado = 'publicada', actualizado_en = ? WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?`,
       args: [Date.now(), centro || '', lunes],
     });
+    // Restricciones «la ha pedido él»: lo que le falte de contrato, a su bolsa.
+    try { await bolsaPorRestricciones(db, { centro: centro || '', lunes }, d); } catch (e) { console.error('Bolsa por restricciones:', e); }
   }
   return nombres.length;
+}
+
+/** Al validar turnos sueltos: pone al día la bolsa por restricciones de las semanas que tocan. */
+export async function alValidarTurnos(db, ids, deps = {}) {
+  const d = dependencias(deps);
+  await prepararEsquemaHorarios(db);
+  const vistas = new Set();
+  for (const id of ids) {
+    const h = (await db.execute({ sql: 'SELECT centro, fecha FROM horarios WHERE id = ?', args: [Number(id) || 0] })).rows[0];
+    if (!h) continue;
+    const f = String(h.fecha);
+    const lunes = sumarDiasIso(f, -((new Date(`${f}T12:00:00Z`).getUTCDay() + 6) % 7));
+    const k = `${String(h.centro || '').trim().toLowerCase()}|${lunes}`;
+    if (vistas.has(k)) continue;
+    vistas.add(k);
+    await bolsaPorRestricciones(db, { centro: String(h.centro || ''), lunes }, d);
+  }
 }
 
 // ── entrada ────────────────────────────────────────────────────────────────────────────────
