@@ -93,6 +93,8 @@ async function cargarSemanas() {
                     <button class="gris" data-ver="${s.lunes}" type="button">Ver</button>
                     ${enCola(s.lunes) ? `<button class="verde" type="button" disabled>${enCola(s.lunes).accion === 'abrir' ? 'Abriendo…' : 'Generando…'}</button>` : `
                     ${s.estado === 'programada' ? `<button class="azul" data-abrir="${s.lunes}" type="button">Abrir plazo ya</button>` : ''}
+                    ${sessionStorage.getItem('adminToken') && ['generada', 'cerrada'].includes(s.estado) && Number(s.cierra_en) > Date.now()
+                        ? `<button class="azul" data-reabrir="${s.lunes}" data-cierra="${s.cierra_en}" type="button">Reabrir plazo</button>` : ''}
                     ${s.estado !== 'publicada' ? `<button class="verde" data-generar="${s.lunes}" type="button">${s.estado === 'generada' ? 'Volver a generar' : 'Generar ahora'}</button>` : ''}`}
                 </div>${error}</div>`;
         }).join('');
@@ -105,6 +107,7 @@ async function cargarSemanas() {
     cont.appendChild(extra);
     cont.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => verSemana(b.dataset.ver)));
     cont.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => lanzar('abrir', b.dataset.abrir, b)));
+    cont.querySelectorAll('[data-reabrir]').forEach((b) => b.addEventListener('click', () => reabrir(b.dataset.reabrir, Number(b.dataset.cierra), b)));
     cont.querySelectorAll('[data-generar]').forEach((b) => b.addEventListener('click', () => lanzar('generar', b.dataset.generar, b)));
     const otra = () => {
         const v = document.getElementById('otraSemana').value;
@@ -114,6 +117,17 @@ async function cargarSemanas() {
     document.getElementById('btnAbrirOtra').addEventListener('click', (e) => { const v = otra(); if (v) lanzar('abrir', v, e.target); });
     document.getElementById('btnGenerarOtra').addEventListener('click', (e) => { const v = otra(); if (v) lanzar('generar', v, e.target); });
     if (r.ok) vigilarCola(cola, semanas);
+}
+
+// Reabrir el plazo de una semana generada sin publicar (solo gerencia): se descarta la propuesta del
+// motor (lo puesto a mano y lo validado se quedan) y, al cerrarse el plazo, se genera de nuevo.
+async function reabrir(lunes, cierra, boton) {
+    if (!confirm(`¿Reabrir el plazo de peticiones de la semana del ${ddmm(lunes)} hasta el ${cuando(cierra)}?\n\nSe descarta la propuesta generada (lo puesto a mano y lo validado se quedan) y, al cerrarse el plazo, se genera de nuevo con todas las peticiones.`)) return;
+    boton.disabled = true;
+    const r = await api('POST', { accion: 'reabrir', lunes }, null, { salirSiNoAutorizado: false });
+    toast(r.datos.mensaje || r.datos.error || (r.ok ? 'Hecho' : 'No se ha podido'));
+    boton.disabled = false;
+    cargarSemanas();
 }
 
 async function lanzar(accion, lunes, boton) {

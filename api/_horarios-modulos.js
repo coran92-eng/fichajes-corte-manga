@@ -506,6 +506,30 @@ async function motorAlDia(db, d) {
   return lanzados;
 }
 
+/**
+ * Reabrir el plazo de una semana ya generada (y sin publicar) mientras no haya vencido: se descarta
+ * la propuesta del motor (turnos 'auto' pendientes y huecos); lo puesto a mano y lo validado se
+ * quedan. El equipo vuelve a poder pedir y, al cerrarse el plazo, el motor la genera de nuevo.
+ */
+async function reabrirPlazo(db, q, d) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
+  const centro = q.centro || 'Corte de Manga';
+  const donde = 'LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?';
+  const s = (await db.execute({ sql: `SELECT estado, cierra_en FROM horario_semanas WHERE ${donde}`, args: [centro, q.lunes] })).rows[0];
+  if (!s) return [404, { error: 'Esa semana no está programada.' }];
+  if (!['generada', 'cerrada'].includes(String(s.estado))) return [409, { error: 'Solo se reabre una semana generada o cerrada y sin publicar.' }];
+  if (Number(s.cierra_en) <= d.ahora()) return [409, { error: 'Su plazo ya ha pasado: no se puede reabrir.' }];
+  const domingo = new Date(Date.parse(`${q.lunes}T00:00:00Z`) + 6 * 86400000).toISOString().slice(0, 10);
+  await db.execute({
+    sql: `DELETE FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?
+          AND estado = 'pendiente' AND notas = 'auto'`,
+    args: [centro, q.lunes, domingo],
+  });
+  await db.execute({ sql: `DELETE FROM horario_huecos WHERE ${donde}`, args: [centro, q.lunes] });
+  await db.execute({ sql: `UPDATE horario_semanas SET estado = 'abierta', resumen = '{}', actualizado_en = ? WHERE ${donde}`, args: [d.ahora(), centro, q.lunes] });
+  return [200, { ok: true, mensaje: `Plazo reabierto hasta el ${fechaHora(Number(s.cierra_en))}. Al cerrarse se generará de nuevo con todas las peticiones.` }];
+}
+
 async function lanzarMotor(db, q, d) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
   const centro = q.centro || 'Corte de Manga';
@@ -930,6 +954,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
     const esAdmin = nivelDesdeReq(req) === 'ADMIN';
     if (q.accion) {
       if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+      if (q.accion === 'reabrir') {
+        if (!esAdmin) return responder([403, { error: 'Solo gerencia reabre el plazo.' }]);
+        return responder(await reabrirPlazo(db, q, d));
+      }
       if (!['generar', 'abrir'].includes(q.accion)) return responder([400, { error: 'Acción desconocida' }]);
       return responder(await lanzarMotor(db, q, d));
     }
