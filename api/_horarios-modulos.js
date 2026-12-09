@@ -21,7 +21,7 @@ import { atenderMotor, esDelMotor, llaveDeLaApp } from './_horarios-motor.js';
 import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
 import { avisarTelegram as avisarTelegramReal, conEnlacePanel, escTelegram } from './_telegram.js';
 import { GERENCIA, avisarGerencia } from './_avisos.js';
-import { revisarReloj } from './_reloj.js';
+import { revisarReloj, fechaMadrid, msDeMadrid } from './_reloj.js';
 import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
@@ -608,7 +608,19 @@ async function reabrirPlazo(db, q, d) {
   const s = (await db.execute({ sql: `SELECT estado, cierra_en FROM horario_semanas WHERE ${donde}`, args: [centro, q.lunes] })).rows[0];
   if (!s) return [404, { error: 'Esa semana no está programada.' }];
   if (!['generada', 'cerrada'].includes(String(s.estado))) return [409, { error: 'Solo se reabre una semana generada o cerrada y sin publicar.' }];
-  if (Number(s.cierra_en) <= d.ahora()) return [409, { error: 'Su plazo ya ha pasado: no se puede reabrir.' }];
+  // Hasta cuándo pueden pedir. Si su plazo ya pasó (p. ej., se generó «al momento» sin abrirlo; Coran,
+  // 9 dic 2026, semana del 21/12), se elige un día: al menos 2 días desde hoy (como el motor, PLAZO_MINIMO)
+  // y antes de que empiece la semana, para que dé tiempo a generar y validar.
+  const hoy = fechaMadrid(d.ahora());
+  let cierra = Number(s.cierra_en);
+  if (q.hasta || cierra <= d.ahora()) {
+    if (q.lunes <= hoy) return [409, { error: 'Esa semana ya ha empezado: no se puede reabrir el plazo.' }];
+    const minimo = sumarDiasIso(hoy, 2);
+    const hasta = /^\d{4}-\d{2}-\d{2}$/.test(q.hasta || '') ? q.hasta : minimo;
+    if (hasta < minimo) return [409, { error: `Deja al menos 2 días para pedir: elige el ${ddmm(minimo)} o más tarde.` }];
+    if (hasta >= q.lunes) return [409, { error: `El plazo tiene que cerrarse antes de que empiece la semana (el ${ddmm(q.lunes)}).` }];
+    cierra = msDeMadrid(hasta, '23:59');
+  }
   const domingo = new Date(Date.parse(`${q.lunes}T00:00:00Z`) + 6 * 86400000).toISOString().slice(0, 10);
   await db.execute({
     sql: `DELETE FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?
@@ -616,8 +628,13 @@ async function reabrirPlazo(db, q, d) {
     args: [centro, q.lunes, domingo],
   });
   await db.execute({ sql: `DELETE FROM horario_huecos WHERE ${donde}`, args: [centro, q.lunes] });
-  await db.execute({ sql: `UPDATE horario_semanas SET estado = 'abierta', resumen = '{}', actualizado_en = ? WHERE ${donde}`, args: [d.ahora(), centro, q.lunes] });
-  return [200, { ok: true, mensaje: `Plazo reabierto hasta el ${fechaHora(Number(s.cierra_en))}. Al cerrarse se generará de nuevo con todas las peticiones.` }];
+  await db.execute({ sql: `UPDATE horario_semanas SET estado = 'abierta', resumen = '{}', cierra_en = ?, actualizado_en = ? WHERE ${donde}`,
+    args: [cierra, d.ahora(), centro, q.lunes] });
+  // El motor reparte los cupos de días libres de la semana y avisa al equipo («Ya puedes pedir tus días»).
+  await db.execute({ sql: 'INSERT OR REPLACE INTO horario_solicitudes (centro, lunes, accion, creado_en) VALUES (?, ?, ?, ?)',
+    args: [centro, q.lunes, 'abrir', d.ahora()] });
+  try { await despertarMotor(db, centro, d, { forzar: true }); } catch { /* lo recoge la próxima pasada */ }
+  return [200, { ok: true, mensaje: `Plazo reabierto hasta el ${fechaHora(cierra)}. Al equipo le llega el aviso para pedir sus días; al cerrarse, se genera de nuevo con todas las peticiones.` }];
 }
 
 async function lanzarMotor(db, q, d) {

@@ -93,7 +93,7 @@ async function cargarSemanas() {
                     <button class="gris" data-ver="${s.lunes}" type="button">Ver</button>
                     ${enCola(s.lunes) ? `<button class="verde" type="button" disabled>${enCola(s.lunes).accion === 'abrir' ? 'Abriendo…' : 'Generando…'}</button>` : `
                     ${s.estado === 'programada' ? `<button class="azul" data-abrir="${s.lunes}" type="button">Abrir plazo ya</button>` : ''}
-                    ${sessionStorage.getItem('adminToken') && ['generada', 'cerrada'].includes(s.estado) && Number(s.cierra_en) > Date.now()
+                    ${sessionStorage.getItem('adminToken') && ['generada', 'cerrada'].includes(s.estado) && (Number(s.cierra_en) > Date.now() || s.lunes > hoyIso())
                         ? `<button class="azul" data-reabrir="${s.lunes}" data-cierra="${s.cierra_en}" type="button">Reabrir plazo</button>` : ''}
                     ${s.estado !== 'publicada' ? `<button class="verde" data-generar="${s.lunes}" type="button">${s.estado === 'generada' ? 'Volver a generar' : 'Generar ahora'}</button>` : ''}`}
                 </div>${error}</div>`;
@@ -122,11 +122,40 @@ async function cargarSemanas() {
 }
 
 // Reabrir el plazo de una semana generada sin publicar (solo gerencia): se descarta la propuesta del
-// motor (lo puesto a mano y lo validado se quedan) y, al cerrarse el plazo, se genera de nuevo.
+// motor (lo puesto a mano y lo validado se quedan), el equipo recibe el aviso para pedir sus días y,
+// al cerrarse el plazo, se genera de nuevo. Si su plazo ya pasó (una semana generada «al momento»),
+// se elige hasta qué día pueden pedir (Coran, 9 dic 2026: semana del 21/12).
+const hoyIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
+const masDias = (f, n) => new Date(Date.parse(`${f}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 async function reabrir(lunes, cierra, boton) {
-    if (!confirm(`¿Reabrir el plazo de peticiones de la semana del ${ddmm(lunes)} hasta el ${cuando(cierra)}?\n\nSe descarta la propuesta generada (lo puesto a mano y lo validado se quedan) y, al cerrarse el plazo, se genera de nuevo con todas las peticiones.`)) return;
+    if (cierra <= Date.now()) { elegirHasta(lunes, boton); return; }
+    if (!confirm(`¿Reabrir el plazo de peticiones de la semana del ${ddmm(lunes)} hasta el ${cuando(cierra)}?\n\nSe descarta la propuesta generada (lo puesto a mano y lo validado se quedan), al equipo le llega el aviso para pedir sus días y, al cerrarse el plazo, se genera de nuevo con todas las peticiones.`)) return;
+    await enviarReapertura(lunes, null, boton);
+}
+
+function elegirHasta(lunes, boton) {
+    const minimo = masDias(hoyIso(), 2);
+    const maximo = masDias(lunes, -1);
+    if (minimo > maximo) { toast('Esta semana empieza demasiado pronto para abrir plazo: retócala a mano.'); return; }
+    const caja = document.createElement('div');
+    caja.className = 'form';
+    caja.style.cssText = 'width:100%;margin-top:8px';
+    caja.innerHTML = `<label>Pueden pedir hasta el<input type="date" min="${minimo}" max="${maximo}" value="${minimo}"></label>
+        <button class="azul" type="button" data-ok>Reabrir plazo</button><button class="gris" type="button" data-no>Cancelar</button>
+        <span class="sub" style="width:100%">Cierra ese día a las 23:59. Se descarta la propuesta generada (lo puesto a mano y lo validado se quedan) y al equipo le llega el aviso.</span>`;
+    boton.closest('.fila').appendChild(caja);
     boton.disabled = true;
-    const r = await api('POST', { accion: 'reabrir', lunes }, null, { salirSiNoAutorizado: false });
+    caja.querySelector('[data-no]').addEventListener('click', () => { caja.remove(); boton.disabled = false; });
+    caja.querySelector('[data-ok]').addEventListener('click', async (e) => {
+        const hasta = caja.querySelector('input').value;
+        if (!hasta || hasta < minimo || hasta > maximo) { toast(`Elige un día entre el ${ddmm(minimo)} y el ${ddmm(maximo)}`); return; }
+        await enviarReapertura(lunes, hasta, e.target);
+    });
+}
+
+async function enviarReapertura(lunes, hasta, boton) {
+    boton.disabled = true;
+    const r = await api('POST', { accion: 'reabrir', lunes, ...(hasta ? { hasta } : {}) }, null, { salirSiNoAutorizado: false });
     toast(r.datos.mensaje || r.datos.error || (r.ok ? 'Hecho' : 'No se ha podido'));
     boton.disabled = false;
     cargarSemanas();
