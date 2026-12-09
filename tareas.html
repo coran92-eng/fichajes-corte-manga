@@ -116,6 +116,7 @@
         }
         .badge-bloq { background: #fee2e2; color: #b91c1c; }
         .badge-rol { background: #e5e7eb; color: #374151; }
+        .badge-toca { background: #ecfdf5; color: #065f46; }
         .badge-rol.sala { background: #dbeafe; color: #1e40af; }
         .badge-rol.cocina { background: #ffedd5; color: #9a3412; }
         .badge-rol.barra { background: #fae8ff; color: #86198f; }
@@ -482,8 +483,14 @@
         render();
     }
 
-    // ¿La tarea es "mía"? El rol mixto cubre sala y cocina.
+    // ¿La tarea es "mía"? Con horario ese día, de quien ocupa ese puesto a esa hora
+    // (api/_tareas-puesto.js); si no, por el puesto de la ficha. El rol mixto cubre sala y cocina.
     function esMia(t) {
+        const r = Array.isArray(t.responsables) ? t.responsables : [];
+        if (t.asignacion === 'horario' && r.length && empleadoSel) {
+            const yo = String(empleadoSel).trim().toLowerCase();
+            return r.some(n => String(n).trim().toLowerCase() === yo);
+        }
         if (!rolSel) return false;
         const rol = t.rol_responsable;
         if (rolSel === 'mixto') return rol === 'SALA' || rol === 'COCINA';
@@ -551,6 +558,12 @@
 
         let meta = `<span>${hhmm(t.ventana_inicio_ts)} – ${hhmm(t.ventana_fin_ts)}</span>`;
         meta += `<span class="badge badge-rol ${rolCls}">${esc(t.rol_responsable)}</span>`;
+        if (t.asignacion === 'horario') {
+            const r = t.responsables || [];
+            meta += r.length
+                ? `<span class="badge badge-toca">Le toca: ${esc(r.length === 1 ? r[0] : `${r.slice(0, -1).join(', ')} y ${r[r.length - 1]}`)}</span>`
+                : '<span class="badge badge-tarde">Nadie en ese puesto a esa hora</span>';
+        }
         if (t.criticidad === 'BLOQUEANTE') meta += `<span class="badge badge-bloq">Bloqueante</span>`;
         if (t.fuera_de_plazo) meta += `<span class="badge badge-tarde">Fuera de plazo</span>`;
         if (t.flag_rafaga) meta += `<span class="badge badge-rafaga">Ráfaga</span>`;
