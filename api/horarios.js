@@ -3,7 +3,7 @@ import { centroDeEmpleado, centroCanonico, telegramChatDeEmpleado, esEncargadoOS
 import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { escTelegram } from "./_telegram.js";
-import { atenderModulo, alValidarSemana } from "./_horarios-modulos.js";
+import { atenderModulo, alValidarSemana, alValidarTurnos } from "./_horarios-modulos.js";
 
 // El esquema se prepara una vez por instancia, no en cada petición. Antes
 // eran ocho viajes a la base de datos antes de la consulta —cuatro de ellos
@@ -250,6 +250,8 @@ export default async function handler(req, res) {
             args: [estado, id],
           });
         }
+        // Turnos sueltos (un cambio en una semana ya publicada): la bolsa por restricciones, al día.
+        try { await alValidarTurnos(db, ids); } catch (e) { console.error("Bolsa por restricciones:", e); }
       } else {
         // Sin normalizar el centro, validar la semana entera no tocaba ni una
         // fila si el centro venía escrito de otra forma —y devolvía success
