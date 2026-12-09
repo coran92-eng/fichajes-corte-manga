@@ -368,6 +368,7 @@ function personalizarCabecera() {
     const titulo = document.getElementById('tituloHeader');
     const subtitulo = document.getElementById('subtituloHeader');
     const etiqueta = document.getElementById('etiquetaNombre');
+    document.body.classList.add('modo-movil');
     if (titulo) titulo.textContent = `Hola, ${sesion.nombre}`;
     if (subtitulo) subtitulo.textContent = 'Registra tu entrada y tu salida';
     if (etiqueta) etiqueta.textContent = 'Fichando como';
@@ -991,6 +992,8 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             'fin_descanso': '✓ Descanso finalizado'
         };
         mostrarMensaje(mensajes[tipo], 'success');
+        // Cada fichaje también hace de reloj: así los avisos (quién no ha fichado o cerrado) saltan a tiempo.
+        latirRelojDeAvisos();
 
         const refEntrada = horarioHoy?.hora_entrada || horaPrevista;
         if (tipo === 'entrada' && refEntrada) {
@@ -1931,11 +1934,22 @@ function tareaEsDe(tarea, rol) {
     return rol.toUpperCase() === tarea.rol_responsable;
 }
 
+// Con horario ese día, la tarea es de quien ocupa ese puesto a esa hora (api/_tareas-puesto.js);
+// sin horario, o si nadie ocupa ese puesto, por el puesto fijo de la ficha, como antes.
+function tareaEsMia(tarea, empleado, rol) {
+    const r = Array.isArray(tarea.responsables) ? tarea.responsables : [];
+    if (tarea.asignacion === 'horario' && r.length) {
+        const yo = String(empleado || '').trim().toLowerCase();
+        return r.some(n => String(n).trim().toLowerCase() === yo);
+    }
+    return tareaEsDe(tarea, rol);
+}
+
 function pendientesDe(datos, empleado) {
     if (!datos || !Array.isArray(datos.tareas)) return [];
     const rol = rolPorEmpleado[empleado] || '';
     return datos.tareas.filter(t =>
-        (t.estado === 'PENDIENTE' || t.estado === 'VENCIDA') && tareaEsDe(t, rol));
+        (t.estado === 'PENDIENTE' || t.estado === 'VENCIDA') && tareaEsMia(t, empleado, rol));
 }
 
 async function actualizarBadgeTareas() {
@@ -2115,6 +2129,13 @@ async function renderTareasPanel(forzar = false) {
         btn.addEventListener('click', () => abrirCamaraTarea(Number(btn.dataset.tfoto))));
 }
 
+function leTocaTexto(t) {
+    if (t.asignacion !== 'horario') return '';
+    const r = t.responsables || [];
+    if (!r.length) return 'sin nadie en ese puesto';
+    return `le toca a ${r.length === 1 ? r[0] : `${r.slice(0, -1).join(', ')} y ${r[r.length - 1]}`}`;
+}
+
 function filaTarea(t, ahora) {
     const hecha = t.estado === 'COMPLETADA' || t.estado === 'COMPLETADA_TARDIA';
     const noAplica = t.estado === 'NO_APLICA';
@@ -2123,7 +2144,7 @@ function filaTarea(t, ahora) {
     const cls = hecha ? 'hecha' : vencida ? 'vencida' : futura ? 'futura' : '';
 
     const nombre = `<div class="tarea-nom">${escTarea(t.nombre)}
-        <small>${horaCorta(t.ventana_inicio_ts)}–${horaCorta(t.ventana_fin_ts)} · ${escTarea(t.rol_responsable)}${t.criticidad === 'BLOQUEANTE' ? ' · <span class="tarea-bloq">imprescindible</span>' : ''}</small>
+        <small>${horaCorta(t.ventana_inicio_ts)}–${horaCorta(t.ventana_fin_ts)} · ${escTarea(t.rol_responsable)}${t.criticidad === 'BLOQUEANTE' ? ' · <span class="tarea-bloq">imprescindible</span>' : ''}${leTocaTexto(t) ? ` · ${escTarea(leTocaTexto(t))}` : ''}</small>
     </div>`;
 
     if (hecha) {

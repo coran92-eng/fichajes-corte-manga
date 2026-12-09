@@ -86,6 +86,18 @@
         <h2>Al equipo le falta</h2>
         <div id="equipo"></div>
     </div>
+
+    <details class="card hidden" id="ajustesAvisos">
+        <summary><b>Cuándo te aviso de los fichajes</b></summary>
+        <p class="sub" style="margin:8px 0 10px">Te llega al momento al móvil (o por Telegram si no tienes los avisos activados).</p>
+        <form id="formAvisos" style="display:grid;gap:10px">
+            <label>Llega tarde si ficha más de <input type="number" id="aTarde" min="1" max="120" step="1" style="width:70px"> min después de su hora</label>
+            <label>No ha fichado: aviso a los <input type="number" id="aEntrada" min="5" max="180" step="1" style="width:70px"> min de su hora de entrada</label>
+            <label>No ha cerrado el turno: aviso a los <input type="number" id="aSalida" min="15" max="600" step="5" style="width:70px"> min de su hora de salida <span class="sub">(a la persona le llega a los 30)</span></label>
+            <label>Recordatorio a cada uno <input type="number" id="aRecordatorio" min="0" max="120" step="5" style="width:70px"> min antes de su turno <span class="sub">(0 = sin recordatorio)</span></label>
+            <div class="acciones"><button class="azul" type="submit">Guardar</button></div>
+        </form>
+    </details>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="hoy.js"></script>

@@ -173,6 +173,17 @@ setInterval(tictac, 250);
     // recarga sola en cuanto haya una versión nueva.
     window.SW_ACTUALIZA_SOLO = true;
 </script>
+<script>
+    // El iPad del bar pasa el día en esta pantalla: que haga de reloj de los avisos (quién no ha
+    // fichado, quién no ha cerrado el turno). El servidor no hace más de una pasada cada 4 min.
+    (function () {
+        const centro = new URLSearchParams(location.search).get('centro') || '';
+        if (!centro) return;
+        const latir = () => { if (document.visibilityState === 'visible') fetch(`/api/horarios?modulo=reloj&centro=${encodeURIComponent(centro)}`, { method: 'POST' }).catch(() => {}); };
+        latir();
+        setInterval(latir, 5 * 60 * 1000);
+    })();
+</script>
 <script src="sw-update.js"></script>
 </body>
 </html>

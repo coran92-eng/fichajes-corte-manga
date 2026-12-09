@@ -90,6 +90,9 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
                 inc.append(Incidencia("FUERA_DE_FRANJA", t.id, fecha, "solo puede ir de tarde (desde las 15:30)"))
             if t.solo == "mañana" and any(x.fin > 23 for x in lista):
                 inc.append(Incidencia("FUERA_DE_FRANJA", t.id, fecha, "solo puede ir de mañana (hasta las 19:00)"))
+            for r in datos.restricciones_de(t.id, fecha):
+                if any(r.prohibe(s) for x in lista for s in range(x.inicio, x.fin)):
+                    inc.append(Incidencia("RESTRICCION", t.id, fecha, r.texto()))
 
         # Descanso de 12 h entre jornadas (incluido el salto desde la semana anterior)
         jornadas: dict[date, tuple[int, int]] = {}
