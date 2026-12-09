@@ -128,3 +128,12 @@ test('la casilla se puede cambiar en una restricción ya puesta (la de Carlos se
   const enc = await llamar(peticion({ method: 'PUT', query: { modulo: 'gestion', centro: CM, que: 'restriccion', id: r.body.id }, headers: { 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') }, body: { de_su_parte: true } }));
   assert.equal(enc.statusCode, 403);
 });
+
+test('un día de compensación cuenta su jornada (40 ÷ 5 = 8 h), como en la bolsa y en el motor', async () => {
+  // Coran, 9 dic 2026 (Jacko): con compensación, a cuatro turnos de 8 h no le falta nada (32 + 8 = 40).
+  await marcar({ empleado: 'Carlos', fecha: '2027-01-17', tipo: 'dia', de_su_parte: true });
+  for (const f of ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14']) await turno(f, '15:00', '23:00');
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Carlos', '2027-01-15', '2027-01-15', 'compensacion')");
+  await validar();
+  assert.deepEqual(await descuentos(), []);
+});

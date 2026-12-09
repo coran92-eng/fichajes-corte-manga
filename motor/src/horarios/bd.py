@@ -367,7 +367,8 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
         for e in bd.ejecutar("SELECT * FROM horario_especiales WHERE fecha BETWEEN ? AND ?",
                              (lunes.isoformat(), domingo.isoformat())))
     ausencias = tuple(
-        Ausencia(ids[_norm(a["empleado"])], date.fromisoformat(a["desde"]), _fecha(a["hasta"]), a["tipo"])
+        Ausencia(ids[_norm(a["empleado"])], date.fromisoformat(a["desde"]), _fecha(a["hasta"]), a["tipo"],
+                 float(a["horas_dia"]) if a.get("horas_dia") not in (None, "") else None)
         for a in bd.ejecutar("SELECT * FROM horario_ausencias") if _norm(a["empleado"]) in ids)
     tipos = {"libre": "libre", "manana": "mañana", "tarde": "tarde"}
     peticiones = tuple(

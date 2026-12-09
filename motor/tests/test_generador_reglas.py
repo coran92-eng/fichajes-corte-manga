@@ -1,7 +1,8 @@
+from dataclasses import replace
 from datetime import timedelta
 
 from horarios.generador import generar, perfil_a_huecos
-from horarios.modelo import Turno
+from horarios.modelo import Ausencia, Turno
 from horarios.validador import horas_objetivo, validar
 
 from fabricas import LUNES, codigos
@@ -87,3 +88,27 @@ def test_extras_repartidos_mejor_uno_por_dia():
     r = generar(d, limite_segundos=20)
     assert sum(t.horas for t in r.cuadrante.turnos) == 28
     assert max(Counter(h.fecha for h in r.cuadrante.huecos).values()) == 1
+
+
+def test_dias_de_compensacion_cuentan_su_jornada(fabrica):
+    # Coran, 9 dic 2026: Jacko (40 h) con dos días de compensación salía «por debajo de sus horas».
+    # Cada día de compensación gasta de su bolsa su jornada (contrato ÷ 5 = 8 h, api/_festivos.js):
+    # le tocan 40 − 16 = 24 h trabajadas, no 40 × 5/7 = 28,5.
+    datos = fabrica.con_ausencia("a", LUNES + timedelta(4), LUNES + timedelta(4), horas_contrato=40, tipo="compensacion")
+    datos = replace(datos, ausencias=datos.ausencias + (Ausencia("a", LUNES + timedelta(6), LUNES + timedelta(6), "compensacion"),))
+    assert horas_objetivo(fabrica.t("a"), datos) == (24.0, 24.0)
+    r = generar(datos)
+    assert sum(t.horas for t in r.cuadrante.turnos if t.trabajador_id == "a") == 24.0
+    from horarios.informe import informe_jornadas
+    assert "a" not in informe_jornadas(r.cuadrante, datos)["horas_sobrantes"]
+
+
+def test_compensacion_con_horas_puestas_a_mano(fabrica):
+    datos = fabrica.con_ausencia("a", LUNES + timedelta(4), LUNES + timedelta(4), horas_contrato=40, tipo="compensacion")
+    datos = replace(datos, ausencias=tuple(replace(a, horas_dia=6.0) for a in datos.ausencias))
+    assert horas_objetivo(fabrica.t("a"), datos) == (34.0, 34.0)
+
+
+def test_vacaciones_siguen_por_dias_naturales(fabrica):
+    datos = fabrica.con_ausencia("a", LUNES + timedelta(5), LUNES + timedelta(6), horas_contrato=40, tipo="vacaciones")
+    assert horas_objetivo(fabrica.t("a"), datos) == (28.5, 28.5)

@@ -210,7 +210,37 @@ test('reabrir el plazo: descarta la propuesta del motor (no lo puesto a mano) y 
   const quedan = (await db.execute("SELECT fecha FROM horarios WHERE empleado = 'Paola' ORDER BY fecha")).rows.map((f) => f.fecha);
   assert.deepEqual(quedan, ['2027-01-12', '2027-01-13']);
   assert.equal((await db.execute('SELECT COUNT(*) AS n FROM horario_huecos')).rows[0].n, 0);
-  // Con el plazo ya pasado no se puede reabrir.
-  await db.execute({ sql: "UPDATE horario_semanas SET estado = 'generada', cierra_en = ? WHERE lunes = ?", args: [T0 - MIN, L] });
-  assert.equal((await reabrir(adm())).statusCode, 409);
+  // Al reabrir se avisa al motor para que reparta los cupos de días libres y avise al equipo.
+  assert.deepEqual(await cola(), [['abrir', L]]);
+});
+
+test('reabrir con el plazo ya pasado (semana generada «al momento»): se elige hasta qué día, antes de que empiece', async () => {
+  // Coran, 9 dic 2026: generó la semana del 21/12 sin plazo y luego quiso pedir al equipo sus preferencias.
+  ahora = Date.UTC(2026, 11, 9, 12, 40);   // 9 dic, 13:40 en Madrid
+  const L = '2026-12-21';
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen) VALUES (?, ?, 0, ?, 'generada', '{}')",
+    args: [CM, L, Date.UTC(2026, 10, 29, 22, 59)] });
+  await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en, notas) VALUES ('Paola', ?, '2026-12-22', '10:00', '18:00', '2026-W52', 'pendiente', 1, 'auto')", args: [CM] });
+  const reabrir = (hasta) => llamar(peticion({ method: 'POST', query: { modulo: 'gestion', accion: 'reabrir', lunes: L, centro: CM, ...(hasta ? { hasta } : {}) }, headers: adm() }));
+  assert.equal((await reabrir('2026-12-10')).statusCode, 409, 'menos de 2 días de plazo');
+  assert.equal((await reabrir('2026-12-21')).statusCode, 409, 'tiene que cerrar antes de que empiece la semana');
+  const r = await reabrir('2026-12-13');
+  assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+  assert.match(r.body.mensaje, /13\/12/);
+  const s = (await db.execute({ sql: 'SELECT estado, cierra_en FROM horario_semanas WHERE lunes = ?', args: [L] })).rows[0];
+  assert.equal(s.estado, 'abierta');
+  assert.equal(Number(s.cierra_en), Date.UTC(2026, 11, 13, 22, 59), 'el 13 a las 23:59 en Madrid');
+  assert.equal((await db.execute("SELECT COUNT(*) AS n FROM horarios WHERE notas = 'auto'")).rows[0].n, 0, 'fuera la propuesta');
+  assert.deepEqual(await cola(), [['abrir', L]]);
+
+  // Sin elegir día: 2 días desde hoy.
+  await db.execute({ sql: "UPDATE horario_semanas SET estado = 'generada', cierra_en = ? WHERE lunes = ?", args: [Date.UTC(2026, 10, 29, 22, 59), L] });
+  assert.equal((await reabrir()).statusCode, 200);
+  const s2 = (await db.execute({ sql: 'SELECT cierra_en FROM horario_semanas WHERE lunes = ?', args: [L] })).rows[0];
+  assert.equal(Number(s2.cierra_en), Date.UTC(2026, 11, 11, 22, 59));
+
+  // Una semana que ya ha empezado no se reabre.
+  ahora = Date.UTC(2026, 11, 21, 9);
+  await db.execute({ sql: "UPDATE horario_semanas SET estado = 'generada', cierra_en = ? WHERE lunes = ?", args: [Date.UTC(2026, 10, 29, 22, 59), L] });
+  assert.equal((await reabrir()).statusCode, 409);
 });

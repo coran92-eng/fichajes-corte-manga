@@ -29,11 +29,27 @@ def _media_hora(x: float) -> float:
 
 
 def horas_objetivo(t: Trabajador, datos: DatosSemana) -> tuple[float, float]:
-    """(mínimo, máximo) de horas de la semana; se prorratea por días de ausencia."""
-    ausentes = sum(datos.ausente(t.id, d) for d in datos.dias)
-    factor = (7 - ausentes) / 7
-    minimo = _media_hora(t.horas_contrato * factor)
-    maximo = _media_hora(min(t.horas_max or t.horas_contrato, MAX_SEMANA) * factor)
+    """(mínimo, máximo) de horas de la semana.
+
+    Vacaciones, baja y días sin estar de alta van por días naturales (contrato ÷ 7 cada uno). Un día de
+    compensación de festivo resta su jornada, lo mismo que gasta de la bolsa (contrato ÷ 5, o las horas
+    puestas a mano): Jacko, 40 h y dos días de compensación, trabaja 24 h (Coran, 9 dic 2026).
+    """
+    naturales = 0
+    compensadas = 0.0
+    for d in datos.dias:
+        if not datos.ausente(t.id, d):
+            continue
+        fuera = d < t.alta or (t.baja is not None and d > t.baja)
+        comp = None if fuera else next((a for a in datos.ausencias if a.trabajador_id == t.id and a.cubre(d)
+                                        and a.tipo == "compensacion"), None)
+        if comp is None:
+            naturales += 1
+        else:
+            compensadas += comp.horas_dia if comp.horas_dia is not None else t.horas_contrato / 5
+    factor = (7 - naturales) / 7
+    minimo = _media_hora(max(0.0, t.horas_contrato * factor - compensadas))
+    maximo = _media_hora(max(0.0, min(t.horas_max or t.horas_contrato, MAX_SEMANA) * factor - compensadas))
     return minimo, maximo
 
 

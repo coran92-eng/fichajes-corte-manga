@@ -111,9 +111,9 @@ def _fab_con_historial(self, turno_anterior):
                        historial=Historial(turnos_semana_anterior=(turno_anterior,)))
 
 
-def _fab_con_ausencia(self, id, desde, hasta, horas_contrato=40.0):
+def _fab_con_ausencia(self, id, desde, hasta, horas_contrato=40.0, tipo="vacaciones"):
     ts = [trabajador(id, horas=horas_contrato)]
-    self.datos = semana(ts, _sala(0, 16, 1), ausencias=[Ausencia(id, desde, hasta, "vacaciones")])
+    self.datos = semana(ts, _sala(0, 16, 1), ausencias=[Ausencia(id, desde, hasta, tipo)])
     return self.datos
 
 
