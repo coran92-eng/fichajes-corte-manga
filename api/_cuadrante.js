@@ -120,6 +120,77 @@ function restriccionesConEstado(restricciones, turnos, ausencias, lunes) {
   });
 }
 
+// ── Festivos, vísperas y días especiales ─────────────────────────────────────────────────────
+// La misma regla que el motor (motor/src/horarios/calendario.py, plantilla_del_dia): no se trabaja el
+// fin de semana ni un festivo «fuerte» del local. Si hoy se trabaja y mañana no → como un viernes; si
+// hoy no y mañana tampoco → como un sábado; si hoy no y mañana sí → como un domingo. Un día especial
+// manda sobre eso. Así el calendario enseña cómo lo va a cubrir el generador (Coran, 9 dic 2026).
+const LETRAS = 'LMXJVSD';
+const COMO = { L: 'un lunes', M: 'un martes', X: 'un miércoles', J: 'un jueves', V: 'un viernes', S: 'un sábado', D: 'un domingo' };
+const diaDeLaSemana = (fecha) => (new Date(`${fecha}T12:00:00Z`).getUTCDay() + 6) % 7;   // 0 = lunes
+const delCentro = (centros, centro) => {
+  const lista = String(centros || '').split(',').map(norm).filter(Boolean);
+  return !lista.length || lista.includes(norm(centro));
+};
+/** Franja del motor (medias horas desde las 7:30) → «HH:MM». */
+const horaDeFranja = (s) => {
+  const m = 7 * 60 + 30 + 30 * Number(s);
+  return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+
+async function filasSeguras(db, sql, args) {
+  try { return (await db.execute({ sql, args })).rows; } catch { return []; }   // tabla aún sin crear
+}
+
+/**
+ * Cómo es cada día de la semana para este local: { fecha, clase ('festivo' | 'vispera' | 'especial' | ''),
+ * texto, detalle, como (letra de la plantilla que usa el generador) }.
+ */
+export async function tiposDeDia(db, centro, lunes) {
+  const domingo = sumarDias(lunes, 6);
+  const festivos = (await filasSeguras(db, 'SELECT * FROM horario_festivos WHERE fecha >= ? AND fecha <= ?', [lunes, sumarDias(domingo, 1)]))
+    .filter((f) => delCentro(f.centros, centro));
+  const especiales = await filasSeguras(db, 'SELECT * FROM horario_especiales WHERE fecha >= ? AND fecha <= ?', [lunes, domingo]);
+  const fuerte = (f) => norm(f?.modo || 'fuerte') !== 'normal';
+  const festivoDe = (fecha) => festivos.find((f) => f.fecha === fecha);
+  const noSeTrabaja = (fecha) => diaDeLaSemana(fecha) >= 5 || (festivoDe(fecha) && fuerte(festivoDe(fecha)));
+
+  return Array.from({ length: 7 }, (_, i) => {
+    const fecha = sumarDias(lunes, i);
+    const manana = sumarDias(fecha, 1);
+    const hoyLibre = noSeTrabaja(fecha);
+    const mananaLibre = noSeTrabaja(manana);
+    const propia = !hoyLibre ? (mananaLibre ? 'V' : LETRAS[diaDeLaSemana(fecha)]) : (mananaLibre ? 'S' : 'D');
+    const esp = especiales.find((e) => e.fecha === fecha);
+    const como = (esp?.plantilla && LETRAS.includes(esp.plantilla)) ? esp.plantilla : propia;
+
+    const hoy = festivoDe(fecha);
+    const sig = festivoDe(manana);
+    let clase = '';
+    let texto = '';
+    if (hoy) {
+      clase = 'festivo';
+      texto = `Festivo · ${hoy.nombre || 'sin nombre'}`;
+    } else if (sig && fuerte(sig)) {
+      clase = 'vispera';
+      texto = `Víspera de ${sig.nombre || 'festivo'}`;
+    } else if (esp) {
+      clase = 'especial';
+      texto = `Día especial${esp.notas ? ` · ${esp.notas}` : ''}`;
+    }
+    const partes = [];
+    if (hoy && !fuerte(hoy) && !esp?.plantilla) partes.push('como un día normal');
+    else if (hoy || (sig && fuerte(sig)) || esp?.plantilla || como !== LETRAS[diaDeLaSemana(fecha)]) partes.push(`como ${COMO[como]}`);
+    let refuerzos = [];
+    try { refuerzos = JSON.parse(esp?.refuerzos || '[]'); } catch { refuerzos = []; }
+    for (const r of refuerzos) {
+      partes.push(`+${r.personas} en ${r.area} de ${horaDeFranja(r.desde)} a ${horaDeFranja(r.hasta)}`);
+    }
+    if (!clase && partes.length) { clase = 'especial'; texto = 'Día especial'; }
+    return { fecha, clase, texto, detalle: partes.join(' · '), como };
+  });
+}
+
 export async function cuadranteSemana(db, { centro, lunes, soloValidado = false, conPeticiones = false }) {
   const domingo = sumarDias(lunes, 6);
   const turnos = (await db.execute({
@@ -144,6 +215,7 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false,
   })).rows.sort((a, b) => (ORDEN_AREA[norm(a.area)] ?? 9) - (ORDEN_AREA[norm(b.area)] ?? 9)
     || minutos(a.inicio) - minutos(b.inicio));
   const { publicado, pendientes } = await semanaPublicada(db, { centro, lunes });
+  const tipos = await tiposDeDia(db, centro, lunes);
 
   const dias = [];
   for (let i = 0; i < 7; i++) {
@@ -194,7 +266,8 @@ export async function cuadranteSemana(db, { centro, lunes, soloValidado = false,
         horas: Math.round((duracion(h.inicio, h.fin) / 60) * 100) / 100, pendiente: false,
       });
     }
-    dias.push({ fecha, nombre: DIAS[i], filas });
+    const t = tipos[i];
+    dias.push({ fecha, nombre: DIAS[i], filas, marca: t.clase ? { clase: t.clase, texto: t.texto, detalle: t.detalle } : null });
   }
   const salida = { centro, lunes, domingo, publicado, pendientes, dias };
   if (conPeticiones) {

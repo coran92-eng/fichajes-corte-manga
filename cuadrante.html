@@ -45,6 +45,14 @@
         /* ── La rejilla, como el Excel ── */
         .dias { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 26px 34px; align-items: start; }
         .dia h3 { text-align: center; font-size: 12px; font-weight: 500; margin-bottom: 4px; }
+        /* Festivo, víspera o día especial: cómo lo cubre el generador (api/_cuadrante.js, tiposDeDia). */
+        .marca { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; vertical-align: middle; }
+        .marca.festivo { background: #fee2e2; color: #991b1b; }
+        .marca.vispera { background: #fef3c7; color: #92400e; }
+        .marca.especial { background: #e0e7ff; color: #3730a3; }
+        .marca small { font-weight: 500; opacity: .85; }
+        .tabs button b.m { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); width: 14px; height: 3px; border-radius: 2px; }
+        .tabs button b.m.festivo { background: #dc2626; } .tabs button b.m.vispera { background: #d97706; } .tabs button b.m.especial { background: #4f46e5; }
         .marco { overflow-x: auto; -webkit-overflow-scrolling: touch; }
         table.rejilla { border-collapse: collapse; table-layout: fixed; font-size: 9.5px; }
         .rejilla td, .rejilla th { border: 1px solid #c9c9c9; height: 21px; padding: 0; }
