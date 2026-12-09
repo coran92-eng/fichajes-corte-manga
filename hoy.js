@@ -24,6 +24,7 @@ async function prepararAjustesAvisos() {
     document.getElementById('aTarde').value = datos.tarde_min;
     document.getElementById('aEntrada').value = datos.sin_entrada_min;
     document.getElementById('aSalida').value = datos.sin_salida_min;
+    document.getElementById('aRecordatorio').value = datos.recordatorio_min ?? 30;
     caja.classList.remove('hidden');
     document.getElementById('formAvisos').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -31,6 +32,7 @@ async function prepararAjustesAvisos() {
             tarde_min: Number(document.getElementById('aTarde').value),
             sin_entrada_min: Number(document.getElementById('aEntrada').value),
             sin_salida_min: Number(document.getElementById('aSalida').value),
+            recordatorio_min: Number(document.getElementById('aRecordatorio').value),
         });
         toast(r.ok ? 'Guardado' : (r.datos.error || 'No se ha podido guardar'));
     });

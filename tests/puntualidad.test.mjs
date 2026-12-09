@@ -42,7 +42,7 @@ before(async () => {
 beforeEach(() => { pushes = []; });
 
 test('por defecto: tarde a partir de 5 min, sin entrada a los 15, sin salida a gerencia a la hora', async () => {
-  assert.deepEqual(await umbralesAvisos(db), { tarde_min: 5, sin_entrada_min: 15, sin_salida_min: 60 });
+  assert.deepEqual(await umbralesAvisos(db), { tarde_min: 5, sin_entrada_min: 15, sin_salida_min: 60, recordatorio_min: 30 });
 });
 
 test('llegar tarde avisa a gerencia al momento, una vez, y no si es dentro del margen', async () => {
@@ -71,7 +71,7 @@ test('sin turno ese día, no hay retraso que avisar', async () => {
 
 test('los umbrales se cambian y el reloj los usa', async () => {
   await guardarUmbrales(db, { tarde_min: 10, sin_entrada_min: 30, sin_salida_min: 45 });
-  assert.deepEqual(await umbralesAvisos(db), { tarde_min: 10, sin_entrada_min: 30, sin_salida_min: 45 });
+  assert.deepEqual(await umbralesAvisos(db), { tarde_min: 10, sin_entrada_min: 30, sin_salida_min: 45, recordatorio_min: 30 }, 'lo que no se manda se queda como estaba');
   await H('Niko', '2026-12-10', '10:00', '18:00');
   assert.equal((await revisarReloj(db, msDeMadrid('2026-12-10', '10:20'), deps)).noFichados, 0, 'a los 20 min aún no (umbral 30)');
   assert.equal((await revisarReloj(db, msDeMadrid('2026-12-10', '10:31'), deps)).noFichados, 1);
@@ -99,11 +99,36 @@ test('ajustes de avisos: los ve el encargado, los cambia solo gerencia', async (
   const enc = { 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') };
   const adm = { 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') };
   assert.equal((await llamar({})).statusCode, 403);
-  assert.deepEqual((await llamar(enc)).body, { tarde_min: 5, sin_entrada_min: 15, sin_salida_min: 60 });
+  assert.deepEqual((await llamar(enc)).body, { tarde_min: 5, sin_entrada_min: 15, sin_salida_min: 60, recordatorio_min: 30 });
   assert.equal((await llamar(enc, 'PUT', { tarde_min: 7, sin_entrada_min: 15, sin_salida_min: 60 })).statusCode, 403);
   assert.equal((await llamar(adm, 'PUT', { tarde_min: 7, sin_entrada_min: 15, sin_salida_min: 60 })).statusCode, 200);
   assert.equal((await umbralesAvisos(db)).tarde_min, 7);
   const mal = await llamar(adm, 'PUT', { tarde_min: 7, sin_entrada_min: 1, sin_salida_min: 60 });
   assert.equal(mal.statusCode, 400);
   assert.match(mal.body.error, /sin_entrada_min/);
+});
+
+test('recordatorio antes del turno: a la persona, una vez, solo con el horario publicado y si aún no ha fichado', async () => {
+  await H('Paola', '2026-12-12', '17:00', '23:00');
+  await db.execute({
+    sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en, rol_primera) VALUES ('Albert', ?, '2026-12-12', '17:00', '23:00', '2026-W50', 'pendiente', 1, 'sala')",
+    args: [CM],
+  });
+  await H('Carlos', '2026-12-12', '17:00', '23:00');
+  await F('Carlos', 'entrada', msDeMadrid('2026-12-12', '16:30'));
+  const pronto = await revisarReloj(db, msDeMadrid('2026-12-12', '16:20'), deps);
+  assert.equal(pronto.recordatorios, 0, 'a los 40 min aún no');
+  const r = await revisarReloj(db, msDeMadrid('2026-12-12', '16:35'), deps);
+  assert.equal(r.recordatorios, 1);
+  const p = pushes.find((x) => x.a[0] === 'Paola');
+  assert.match(p.titulo, /Hoy entras a las 17:00/);
+  assert.ok(!pushes.some((x) => x.a[0] === 'Albert'), 'sin publicar, no');
+  assert.ok(!pushes.some((x) => x.a[0] === 'Carlos'), 'ya ha fichado');
+  pushes = [];
+  assert.equal((await revisarReloj(db, msDeMadrid('2026-12-12', '16:45'), deps)).recordatorios, 0, 'no se repite');
+  // Con 0 minutos, desactivado.
+  await guardarUmbrales(db, { recordatorio_min: 0 });
+  await H('Niko', '2026-12-12', '19:00', '23:00');
+  assert.equal((await revisarReloj(db, msDeMadrid('2026-12-12', '18:40'), deps)).recordatorios, 0);
+  await guardarUmbrales(db, { recordatorio_min: 30 });
 });
