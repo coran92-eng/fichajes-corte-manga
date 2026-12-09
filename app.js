@@ -991,6 +991,8 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             'fin_descanso': '✓ Descanso finalizado'
         };
         mostrarMensaje(mensajes[tipo], 'success');
+        // Cada fichaje también hace de reloj: así los avisos (quién no ha fichado o cerrado) saltan a tiempo.
+        latirRelojDeAvisos();
 
         const refEntrada = horarioHoy?.hora_entrada || horaPrevista;
         if (tipo === 'entrada' && refEntrada) {

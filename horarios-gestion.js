@@ -212,8 +212,9 @@ async function cargarFichas() {
         toast(r2.ok ? 'Ficha creada: ponle sus horas y guarda' : (r2.datos.error || 'No se ha podido'));
         cargarFichas();
     }));
-    const sel = document.getElementById('aEmpleado');
-    sel.innerHTML = fichas.filter((f) => f.activo).map((f) => `<option>${esc(f.empleado)}</option>`).join('');
+    const opciones = fichas.filter((f) => f.activo).map((f) => `<option>${esc(f.empleado)}</option>`).join('');
+    document.getElementById('aEmpleado').innerHTML = opciones;
+    document.getElementById('rEmpleado').innerHTML = opciones;
 }
 
 async function guardarFicha(i, boton) {
@@ -279,15 +280,48 @@ async function cargarAusencias() {
     }));
 }
 
+// ── Restricciones de gerencia (obligatorias para el generador) ─────────────────────────────
+const esGerencia = () => !!sessionStorage.getItem('adminToken');
+
+async function cargarRestricciones() {
+    if (!esGerencia()) return;
+    const hoy = new Date().toISOString().slice(0, 10);
+    const r = await api('GET', { que: 'restricciones', desde: hoy }, null, { salirSiNoAutorizado: false });
+    const que = (x) => x.tipo === 'dia' ? 'En todo el día' : `${x.tipo === 'desde' ? 'A partir de las' : 'Antes de las'} ${esc(x.hora)}`;
+    const lista = r.datos.restricciones || [];
+    document.getElementById('tablaRestricciones').innerHTML = lista.length
+        ? '<tr><th>Persona</th><th>Día</th><th>No puede</th><th>Nota</th><th></th></tr>' + lista.map((x) => `<tr><td>${esc(x.empleado)}</td>
+            <td>${new Date(`${x.fecha}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}</td>
+            <td>${que(x)}<br><label style="display:inline-flex;gap:4px;align-items:center;font-size:12px"><input type="checkbox" data-suya="${x.id}" ${Number(x.de_su_parte) ? 'checked' : ''}> La pidió él (bolsa)</label></td><td>${esc(x.nota)}</td><td><button class="rojo" type="button" data-borrar-restriccion="${x.id}">Quitar</button></td></tr>`).join('')
+        : '<tr><td class="sub">No hay restricciones marcadas.</td></tr>';
+    document.querySelectorAll('[data-suya]').forEach((c) => c.addEventListener('change', async () => {
+        const r2 = await api('PUT', { que: 'restriccion', id: c.dataset.suya }, { de_su_parte: c.checked }, { salirSiNoAutorizado: false });
+        if (!r2.ok) { toast(r2.datos.error || 'No se ha podido'); c.checked = !c.checked; return; }
+        const caja = document.getElementById('rAvisos');
+        const avisos = r2.datos.avisos || [];
+        caja.innerHTML = avisos.map((a) => `⚠️ ${esc(a)}`).join('<br>');
+        caja.classList.toggle('hidden', !avisos.length);
+        toast('Guardado');
+    }));
+    document.querySelectorAll('[data-borrar-restriccion]').forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm('¿Quitar esta restricción? Si la semana ya está generada, el turno no cambia solo.')) return;
+        const r2 = await api('DELETE', { que: 'restriccion', id: b.dataset.borrarRestriccion }, null, { salirSiNoAutorizado: false });
+        if (!r2.ok) toast(r2.datos.error || 'No se ha podido');
+        cargarRestricciones();
+    }));
+}
+
 function enviarFormulario(boton, que, leer, alTerminar) {
     document.getElementById(boton).addEventListener('click', async (e) => {
         const cuerpo = leer();
         if (!cuerpo) return;
         e.target.disabled = true;
-        const r = await api(que === 'ausencia' ? 'POST' : 'PUT', { que }, cuerpo, { salirSiNoAutorizado: false });
+        const r = await api(['ausencia', 'restriccion'].includes(que) ? 'POST' : 'PUT', { que }, cuerpo, { salirSiNoAutorizado: false });
         e.target.disabled = false;
-        toast(r.ok ? (r.datos.avisos?.length ? `Añadido. Ojo: ${r.datos.avisos.join(' ')}` : 'Añadido') : (r.datos.error || 'No se ha podido'));
-        if (r.ok) alTerminar();
+        // Las restricciones enseñan sus avisos en su propia caja (son largos para un aviso flotante).
+        const largo = que === 'restriccion';
+        toast(r.ok ? (r.datos.avisos?.length && !largo ? `Añadido. Ojo: ${r.datos.avisos.join(' ')}` : 'Añadido') : (r.datos.error || 'No se ha podido'));
+        if (r.ok) alTerminar(r);
     });
 }
 
@@ -312,6 +346,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (!desde) { toast('Pon desde cuándo'); return null; }
         return { empleado: document.getElementById('aEmpleado').value, desde, hasta: document.getElementById('aHasta').value, tipo: document.getElementById('aTipo').value };
     }, cargarAusencias);
+    document.getElementById('tabRestricciones').classList.toggle('hidden', !esGerencia());
+    const tipo = document.getElementById('rTipo');
+    tipo.addEventListener('change', () => document.getElementById('rHoraCampo').classList.toggle('hidden', tipo.value === 'dia'));
+    enviarFormulario('btnRestriccion', 'restriccion', () => {
+        const fecha = document.getElementById('rFecha').value;
+        const hora = document.getElementById('rHora').value;
+        if (!fecha) { toast('Pon el día'); return null; }
+        if (tipo.value !== 'dia' && !hora) { toast('Pon la hora'); return null; }
+        return { empleado: document.getElementById('rEmpleado').value, fecha, tipo: tipo.value, hora, nota: document.getElementById('rNota').value,
+            de_su_parte: document.getElementById('rSuya').checked, centro: CENTRO };
+    }, (r) => {
+        const caja = document.getElementById('rAvisos');
+        const avisos = r.datos.avisos || [];
+        caja.innerHTML = avisos.map((a) => `⚠️ ${esc(a)}`).join('<br>');
+        caja.classList.toggle('hidden', !avisos.length);
+        cargarRestricciones();
+    });
     await cargarFichas();
-    await Promise.all([cargarSemanas(), cargarCalendario(), cargarAusencias()]);
+    await Promise.all([cargarSemanas(), cargarCalendario(), cargarAusencias(), cargarRestricciones()]);
 });

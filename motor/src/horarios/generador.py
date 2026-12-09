@@ -110,6 +110,13 @@ class Modelo:
                     m.Add(x[ap] == 0)
                 if not w.puede_cerrar:
                     m.Add(x[ci - 1] == 0)
+                # Restricciones de gerencia: obligatorias siempre (también al relajar horas).
+                for r in self.datos.restricciones_de(w.id, fecha):
+                    if r.tipo == "dia":
+                        m.Add(trabaja == 0)
+                    for s in x:
+                        if r.prohibe(s):
+                            m.Add(x[s] == 0)
                 self.jornadas[w.id, d] = j
                 self.dia[w.id, d] = trabaja
                 areas = [a for a in AREAS if a in w.areas]
