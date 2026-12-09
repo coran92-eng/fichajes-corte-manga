@@ -30,6 +30,10 @@ const SUAVE = {
     limpieza: ['#CCFBF1', '#115E59'], encargado: ['#FDE68A', '#78350F'], mixto: ['#E9D5FF', '#581C87'],
 };
 const TIPO_PETICION = { libre: 'pidió librar', manana: 'pidió mañana', tarde: 'pidió tarde' };
+// Restricciones de gerencia (obligatorias para el generador).
+const quePeticion = (p) => p.obligatoria
+    ? `🔒 <b>no puede ${p.tipo === 'no_dia' ? 'en todo el día' : `${p.tipo === 'no_desde' ? 'a partir de las' : 'antes de las'} ${esc(p.hora)}`}</b>${p.de_su_parte ? ' (lo pidió él: lo que falte, de su bolsa)' : ''}`
+    : (TIPO_PETICION[p.tipo] || esc(p.tipo));
 const RESULTADO = { no_cumplida: '✗ No se ha cumplido', cumplida: '✓ Cumplida', libra: 'Libra ese día', ausente: 'Ausente ese día' };
 
 /** «02:30» → minutos desde las 7:00 de ese día (lo de antes de las 7 es de la madrugada siguiente). */
@@ -227,13 +231,13 @@ function pintarPeticiones(lista) {
     const caja = $('peticiones');
     if (!Array.isArray(lista)) { caja.style.display = 'none'; return; }
     caja.style.display = 'block';
-    if (!lista.length) { caja.innerHTML = '<h2>Peticiones de la semana</h2><p class="resumen">Nadie ha hecho peticiones esta semana.</p>'; return; }
+    if (!lista.length) { caja.innerHTML = '<h2>Peticiones de la semana</h2><p class="resumen">Nadie ha hecho peticiones esta semana y no hay restricciones.</p>'; return; }
     const n = (e) => lista.filter((p) => p.estado === e).length;
     caja.innerHTML = `<h2>Peticiones de la semana</h2>
         <p class="resumen">${lista.length} ${lista.length === 1 ? 'petición' : 'peticiones'} · <b style="color:#166534">${n('cumplida')} cumplidas</b> · <b style="color:#991b1b">${n('no_cumplida')} sin cumplir</b>${n('libra') + n('ausente') ? ` · ${n('libra') + n('ausente')} sin turno ese día` : ''}</p>
-        ${lista.map((p) => `<div class="pet"><span class="que"><b>${esc(p.empleado)}</b> · ${esc(p.dia)} · ${TIPO_PETICION[p.tipo] || esc(p.tipo)}
+        ${lista.map((p) => `<div class="pet"><span class="que"><b>${esc(p.empleado)}</b> · ${esc(p.dia)} · ${quePeticion(p)}
             → ${p.tiene === 'Libre' ? 'libra' : esc(p.tiene)}</span><span class="res ${p.estado}">${RESULTADO[p.estado] || esc(p.estado)}</span></div>`).join('')}
-        <p class="nota-cob" style="margin-top:8px">Mañana = acaba como tarde a las 19:00. Tarde = empieza a las 15:30 o más tarde (lo mismo que usa el motor).</p>`;
+        <p class="nota-cob" style="margin-top:8px">Mañana = acaba como tarde a las 19:00. Tarde = empieza a las 15:30 o más tarde (lo mismo que usa el motor). 🔒 = restricción de gerencia: el generador la cumple siempre.</p>`;
 }
 
 function aplicarVista() {

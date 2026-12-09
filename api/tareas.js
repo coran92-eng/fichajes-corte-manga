@@ -1,3 +1,4 @@
+import { asignarPorPuesto } from "./_tareas-puesto.js";
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, fechaOperativaDe,
@@ -427,7 +428,8 @@ export default async function handler(req, res) {
       await generarInstancias(db, centro, fechaOperativa, cfg);
       await marcarVencidas(db, centro, fechaOperativa);
       await purgarFotosCaducadas(db); // retención de 90 días (§11.5)
-      const tareas = await listar(db, centro, fechaOperativa);
+      // A quién le toca cada una: a quien ocupa ese puesto en el horario a esa hora.
+      const tareas = await asignarPorPuesto(db, centro, fechaOperativa, await listar(db, centro, fechaOperativa));
 
       const total = tareas.length;
       const hechas = tareas.filter(t => t.estado === 'COMPLETADA' || t.estado === 'COMPLETADA_TARDIA').length;

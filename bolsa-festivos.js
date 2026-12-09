@@ -29,7 +29,7 @@
     const n = (x) => `${(Math.round(x * 100) / 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} h`;
     const dia = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' });
     const TIPO = { inicial: 'Saldo de partida', festivo: 'Festivo trabajado', compensacion: 'Día de compensación', parcial: 'Compensación de unas horas', ajuste: 'Ajuste', aviso: 'Ojo',
-        declarado: 'Festivo declarado', declarado_devuelto: 'Devuelto (declarado)' };
+        declarado: 'Festivo declarado', declarado_devuelto: 'Devuelto (declarado)', restriccion: 'Por lo que pidió' };
     const ESTADO = { pendiente: ['Pendiente de revisar', '#1e40af', '#dbeafe'], aprobada: ['Aprobada', '#065f46', '#d1fae5'], rechazada: ['Rechazada', '#991b1b', '#fee2e2'] };
     const chip = (e) => { const [t, c, f] = ESTADO[e] || [e, '#4b5563', '#f3f4f6']; return `<span style="background:${f};color:${c};border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;white-space:nowrap">${t}</span>`; };
     const lineaDecl = (d) => `${d.tipo === 'devuelto' ? 'Día devuelto' : (d.festivo || 'Festivo trabajado')} · ${dia(d.fecha)} · ${n(d.horas)}`;
@@ -85,7 +85,7 @@
             <div>${movs.length ? movs.map((m) => `<div class="bolsa-mov ${m.planificado ? 'plan' : ''} ${m.tipo === 'aviso' ? 'aviso' : ''}">
                 <div class="q"><b>${esc(TIPO[m.tipo] || m.tipo)}</b>${m.planificado ? ' · planificado' : ''}<small>${esc(dia(m.fecha))} · ${esc(m.detalle || '')}</small></div>
                 ${m.tipo === 'aviso' ? '' : `<span class="h ${m.horas >= 0 ? 'bolsa-mas' : 'bolsa-menos'}">${h(m.horas)}</span>`}
-                ${gerencia && m.id ? `<button class="bolsa-quitar" type="button" data-quitar="${m.id}">Quitar</button>` : ''}
+                ${gerencia && m.id && m.tipo !== 'restriccion' ? `<button class="bolsa-quitar" type="button" data-quitar="${m.id}">Quitar</button>` : ''}
             </div>`).join('') : '<div class="bolsa-mov"><div class="q"><small>Sin movimientos todavía.</small></div></div>'}</div>
             ${gerencia ? `
             <form class="bolsa-form" data-form="mov">

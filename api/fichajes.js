@@ -9,6 +9,7 @@ import {
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
 import { avisarGerencia } from "./_avisos.js";
+import { avisarLlegadaTarde } from "./_puntualidad.js";
 
 // «Deshacer» del móvil: el propio empleado puede borrar su fichaje solo justo después de hacerlo.
 const DESHACER_MS = 2 * 60_000;
@@ -373,14 +374,9 @@ async function avisarFichajeTelegram(db, { empleado, tipo, centro, timestamp, ho
       }
     }
 
-    // Cada entrada y salida ya no avisa: solo una entrada con retraso, y en el
-    // resumen de la mañana. El detalle está en el registro y en «Cómo va el bar».
-    const tarde = tipo === 'entrada' && retraso !== null;
-    await avisarGerencia(db, {
-      nivel: tarde ? 'resumen' : 'silencio', tipo: 'llegada_tarde', centro,
-      titulo: `${empleado} llegó ${retraso} min tarde`,
-      texto: `Entrada a las ${horaReal}; su turno empezaba a las ${prevista}.`, url: '/panel.html',
-    });
+    // Cada entrada y salida ya no avisa. Llegar tarde avisa al momento a gerencia
+    // (api/_puntualidad.js, con su umbral ajustable); el detalle está en el registro.
+    void texto; void retraso;
   } catch {}
 }
 
@@ -884,6 +880,10 @@ export default async function handler(req, res) {
       }
 
       await avisarFichajeTelegram(db, { empleado, tipo, centro, timestamp: timestampGuardado, hora: horaGuardada });
+      // Llega tarde: aviso al momento a gerencia (pasado su umbral, una vez por turno).
+      if (tipo === 'entrada') {
+        try { await avisarLlegadaTarde(db, { empleado, centro, timestamp: timestampGuardado }); } catch (e) { console.error('Aviso de llegada tarde:', e); }
+      }
       if (centro) {
         await avisarDispositivoCompartido(db, req, cfg, {
           empleado, centro, device_id: idDispositivo(req), id_actual: result.lastInsertRowid,
