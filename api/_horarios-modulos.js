@@ -781,7 +781,13 @@ export async function atenderModulo(db, req, res, deps = {}) {
   if (q.modulo === 'hoy') {
     // La pantalla de inicio de gerencia: lo que espera una decisión.
     if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
-    if (req.method === 'GET') return responder([200, await verHoy(db, d.ahora())]);
+    if (req.method === 'GET') {
+      // Con una cuenta de unos locales (Dani), lo de sus locales; con ?todos=1, todo.
+      const cuenta = cuentaDesdeReq(req);
+      const locales = cuenta && q.todos !== '1' ? cuenta.locales : [];
+      const h = await verHoy(db, d.ahora(), { locales, destinoPush: cuenta ? `${GERENCIA}:${cuenta.id}` : GERENCIA });
+      return responder([200, cuenta ? { ...h, cuenta: { nombre: cuenta.nombre, locales: cuenta.locales } } : h]);
+    }
     if (req.method === 'POST' && q.accion === 'visto') {
       const { tipo, ref } = req.body || {};
       if (!['caja', 'tarea', 'revisar'].includes(tipo) || !ref) return responder([400, { error: 'Falta qué marcar como visto' }]);

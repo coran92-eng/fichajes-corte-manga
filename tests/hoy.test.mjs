@@ -69,6 +69,35 @@ test('Hoy avisa de lo que le falta al equipo: PIN y ficha de horario', async () 
   assert.equal((await verHoy(db, AHORA)).equipo.avisosGerencia, 1);
 });
 
+test('con una cuenta de local (Dani), Hoy enseña solo lo de sus locales; una ficha en otro local no lo mete en el horario automático', async () => {
+  const SB = 'La Sastreria BCN';
+  await crearEmpleados(db, [['Paola R.', 'h9'], ['Otra SB', 'h10']]);
+  await db.execute({ sql: "UPDATE empleados SET centro = ? WHERE nombre IN ('Paola R.', 'Otra SB')", args: [SB] });
+  await db.execute({ sql: "INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola R.', ?, 'limpieza', 20)", args: [SB] });
+  await db.execute({ sql: 'INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES (?, ?, ?, ?, ?, ?)',
+    args: ['Paola R.', 'entrada', '2026-12-09', '08:00:00', AHORA - 4 * 3600_000, SB] });
+  const todo = await verHoy(db, AHORA);
+  assert.ok(!todo.equipo.sinFicha.includes('Otra SB'), 'La Sastrería no usa el horario automático: no le falta ficha a nadie');
+  assert.ok(todo.equipo.sinFicha.includes('Cyrus'));
+  const suyo = await verHoy(db, AHORA, { locales: [SB] });
+  assert.deepEqual(suyo.filtro, { locales: [SB] });
+  assert.deepEqual(Object.keys(suyo.dentro), [SB]);
+  for (const k of ['correcciones', 'semanas', 'sinCerrar', 'cajas', 'incidencias', 'paraRevisar', 'horariosManuales']) {
+    assert.deepEqual(suyo[k], [], k);
+  }
+  assert.deepEqual(suyo.equipo.sinPin, [], 'Albert (sin PIN) es de Corte de Manga');
+  assert.equal(suyo.pendientes, 0);
+  assert.ok(todo.pendientes > 0);
+});
+
+test('Hoy avisa de quien no tiene local asignado (con «Sin asignar», el móvil usaba el último local que tenía)', async () => {
+  await crearEmpleados(db, [['Sinlocal', 'h11']]);
+  await db.execute("UPDATE empleados SET centro = '' WHERE nombre = 'Sinlocal'");
+  assert.deepEqual((await verHoy(db, AHORA)).equipo.sinLocal, ['Sinlocal']);
+  await db.execute("UPDATE empleados SET centro = 'La Sastreria BCN' WHERE nombre = 'Sinlocal'");
+  assert.deepEqual((await verHoy(db, AHORA)).equipo.sinLocal, []);
+});
+
 test('«Visto» quita una caja de Hoy, y lo de «Para revisar» deja de salir', async () => {
   const antes = await verHoy(db, AHORA);
   await marcarVisto(db, 'caja', String(antes.cajas[0].id), AHORA);

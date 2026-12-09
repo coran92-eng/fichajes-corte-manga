@@ -41,7 +41,7 @@ export async function marcarVisto(db, tipo, ref, ahora = Date.now()) {
   await db.execute({ sql: 'INSERT OR IGNORE INTO hoy_vistos (tipo, ref, visto_en) VALUES (?, ?, ?)', args: [tipo, String(ref), ahora] });
 }
 
-export async function verHoy(db, ahora = Date.now()) {
+export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush = GERENCIA } = {}) {
   try { await prepararVistos(db); await prepararAvisos(db); } catch { /* base sin preparar */ }
   const hoy = fechaMadrid(ahora);
   const ayer = fechaMadrid(ahora - DIA);
@@ -87,13 +87,16 @@ export async function verHoy(db, ahora = Date.now()) {
   const paraRevisar = await filas(db, `SELECT id, centro, tipo, titulo, texto, url, creado_en FROM avisos_gerencia
       WHERE nivel = 'resumen' AND resumido_en IS NULL AND creado_en >= ? ORDER BY creado_en DESC LIMIT 30`, [ahora - 2 * DIA]);
 
-  const sinPin = (await filas(db, `SELECT nombre FROM empleados WHERE COALESCE(pin_hash, '') = '' ORDER BY nombre`)).map((e) => e.nombre);
-  // Sin ficha de horario: solo en los centros que ya usan el horario automático.
-  const sinFicha = (await filas(db, `SELECT e.nombre FROM empleados e
-      WHERE LOWER(TRIM(COALESCE(e.centro, ''))) IN (SELECT DISTINCT LOWER(TRIM(centro)) FROM horario_fichas)
+  const sinPinFilas = await filas(db, `SELECT nombre, centro FROM empleados WHERE COALESCE(pin_hash, '') = '' ORDER BY nombre`);
+  // Sin ficha de horario: solo en los locales que ya usan el horario automático (los que tienen
+  // semanas). Una ficha suelta en otro local (Paola R., 20 h en La Sastrería) no lo convierte en uno.
+  const sinFichaFilas = (await filas(db, `SELECT e.nombre, e.centro FROM empleados e
+      WHERE LOWER(TRIM(COALESCE(e.centro, ''))) IN (SELECT DISTINCT LOWER(TRIM(centro)) FROM horario_semanas)
         AND NOT EXISTS (SELECT 1 FROM horario_fichas f WHERE LOWER(TRIM(f.empleado)) = LOWER(TRIM(e.nombre)) AND f.activo = 1)
-      ORDER BY e.nombre`)).map((e) => e.nombre);
-  const avisosGerencia = Number((await filas(db, 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', [GERENCIA]))[0]?.n || 0);
+      ORDER BY e.nombre`));
+  // Sin local: su móvil usaría el último local que tuviera guardado y sus fichajes irían allí.
+  const sinLocal = (await filas(db, `SELECT nombre FROM empleados WHERE TRIM(COALESCE(centro, '')) = '' ORDER BY nombre`)).map((e) => e.nombre);
+  const avisosGerencia = Number((await filas(db, 'SELECT COUNT(*) AS n FROM push_suscripciones WHERE empleado = ?', [destinoPush]))[0]?.n || 0);
 
   // Horarios hechos a mano (Horario de turno) que esperan validación. Los del
   // generador automático ya salen en «Horarios por validar».
@@ -111,10 +114,23 @@ export async function verHoy(db, ahora = Date.now()) {
   let propinas = [];
   try { propinas = await propinasPorValidar(db); } catch { /* sin tabla todavía */ }
 
-  const pendientes = correcciones.length + semanas.length + sinCerrar.length + cajas.length
-    + incidencias.length + tareas.length + paraRevisar.length + cambios.length + horariosManuales.length + declaraciones.length + propinas.length;
+  // Una cuenta de gerencia de unos locales (Dani): solo lo de esos locales. Lo que no lleva local
+  // (o el local no se sabe) se le enseña igual: mejor de más que perderlo.
+  const mios = new Set(locales.map((l) => String(l).trim().toLowerCase()));
+  const suyo = (x) => !mios.size || !String(x?.centro ?? '').trim() || mios.has(String(x.centro).trim().toLowerCase());
+  const mio = (lista) => lista.filter(suyo);
+  const sinPin = mio(sinPinFilas).map((e) => e.nombre);
+  const sinFicha = mio(sinFichaFilas).map((e) => e.nombre);
+  const vista = {
+    correcciones: mio(correcciones), semanas: mio(semanas), horariosManuales: mio(horariosManuales), sinCerrar: mio(sinCerrar),
+    cajas: mio(cajas), incidencias: mio(incidencias), tareas: mio(tareas), paraRevisar: mio(paraRevisar),
+    cambios: mio(cambios), declaraciones: mio(declaraciones), propinas: mio(propinas),
+  };
+  const dentroVista = mios.size ? Object.fromEntries(Object.entries(dentro).filter(([c]) => mios.has(String(c).trim().toLowerCase()))) : dentro;
+  const pendientes = Object.values(vista).reduce((n, l) => n + l.length, 0);
   return {
-    hoy, pendientes, correcciones, semanas, horariosManuales, sinCerrar, cajas, incidencias, tareas, paraRevisar, dentro, cambios, declaraciones, propinas,
-    equipo: { sinPin, sinFicha, avisosGerencia },
+    hoy, pendientes, ...vista, dentro: dentroVista,
+    equipo: { sinPin, sinFicha, sinLocal, avisosGerencia },
+    ...(mios.size ? { filtro: { locales } } : {}),
   };
 }

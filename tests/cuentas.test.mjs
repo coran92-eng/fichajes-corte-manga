@@ -149,3 +149,15 @@ test('una cuenta propia no puede cambiar ni quitar el PIN de gerencia principal'
     assert.equal(res.statusCode, 403, method);
   }
 });
+
+test('al entrar Dani, «Hoy» le enseña sus locales (y todo, si lo pide)', async () => {
+  const otro = await cuentas('PUT', ADM, { id: dani.id, nuevo_pin: true, locales: [SB, MDR] });
+  const sesion = (await entrar(otro.body.pin)).body.token;
+  const hoy = (q = {}) => modulo('GET', { modulo: 'hoy', ...q }, { 'x-auth-token': sesion });
+  const suyo = await hoy();
+  assert.equal(suyo.statusCode, 200, JSON.stringify(suyo.body));
+  assert.deepEqual(suyo.body.filtro, { locales: [SB, MDR] });
+  assert.deepEqual(suyo.body.cuenta, { nombre: 'Dani', locales: [SB, MDR] });
+  assert.equal((await hoy({ todos: '1' })).body.filtro, undefined);
+  assert.equal((await modulo('GET', { modulo: 'hoy' }, ADM)).body.filtro, undefined, 'gerencia principal: todo, como siempre');
+});
