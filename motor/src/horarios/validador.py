@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from .calendario import minimos_dia
-from .modelo import AREAS, N_FRANJAS, Cuadrante, DatosSemana, Trabajador, Turno
+from .modelo import AREAS, N_FRANJAS, Cuadrante, DatosSemana, Trabajador, Turno, franja_a_hora
 
 MAX_SEMANA = 40.0
 MAX_DIA = 9.0
@@ -136,6 +136,17 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
     return inc
 
 
+def _tramos(franjas: list[int]) -> str:
+    """[17, 18, 19, 25] → «16:00-17:30, 20:00-20:30» (horas, que es lo que lee gerencia)."""
+    tramos: list[list[int]] = []
+    for s in sorted(franjas):
+        if tramos and tramos[-1][1] == s:
+            tramos[-1][1] = s + 1
+        else:
+            tramos.append([s, s + 1])
+    return ", ".join(f"{franja_a_hora(a):%H:%M}-{franja_a_hora(b):%H:%M}" for a, b in tramos)
+
+
 def _presentes(c: Cuadrante, del_dia: list[Turno], fecha: date, area: str, s: int) -> int:
     en_turnos = sum(1 for x in del_dia if x.inicio <= s < x.fin and x.areas[s - x.inicio] == area)
     en_extras = sum(1 for h in c.huecos if h.fecha == fecha and h.area == area and h.inicio <= s < h.fin)
@@ -181,12 +192,21 @@ def _cobertura(c: Cuadrante, datos: DatosSemana, turnos: list[Turno]) -> list[In
             if len(quienes) > 1:
                 inc.append(Incidencia("RELEVO_EN_COCINA", None, fecha, f"cocina: {sorted(quienes)}"))
 
+        solos = [s for s in range(N_FRANJAS)
+                 if any(h.fecha == fecha and h.area == "sala" and h.inicio <= s < h.fin for h in c.huecos)
+                 and not any(x.inicio <= s < x.fin and x.areas[s - x.inicio] == "sala" for x in del_dia)]
+        if solos:
+            inc.append(Incidencia("EXTRA_SOLO_EN_SALA", None, fecha,
+                                  f"sala sin nadie de contrato, solo extras: {_tramos(solos)}"))
+
         for franja, codigo, permiso in ((m.apertura, "APERTURA_SIN_PERMISO", "puede_abrir"),
                                         (m.cierre - 1, "CIERRE_SIN_PERMISO", "puede_cerrar")):
             if franja < 0:
                 continue
             presentes = [x for x in del_dia if x.inicio <= franja < x.fin]
-            if presentes and not any(
+            # Si en esa media hora solo hay extras también falta alguien con permiso (25 dic 2026: cerraban extras).
+            hay_alguien = presentes or any(h.fecha == fecha and h.inicio <= franja < h.fin for h in c.huecos)
+            if hay_alguien and not any(
                 not x.extra and x.trabajador_id in por_id and getattr(por_id[x.trabajador_id], permiso)
                 for x in presentes
             ):

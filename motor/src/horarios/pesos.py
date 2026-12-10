@@ -6,7 +6,14 @@ PESO_HUECO_PROHIBIDO = 50000  # hueco donde no puede ir un extra (cocina o por l
 PESO_SEGUNDO_EXTRA_DIA = 500  # cada extra a partir del 2º del mismo día: mejor repartirlos
 PESO_HORA_SOBRANTE = 300   # por franja de contrato que no se usa (se informa como hora sobrante)
 PESO_HORAS_BLANDAS = 2000  # por franja de desviación de horas, solo en el reintento
-PESO_APERTURA_CIERRE = 5000      # día sin nadie con permiso para abrir o cerrar
+# Día sin nadie de contrato con permiso para abrir o cerrar. Coran (10 dic 2026): tan grave como dejar la
+# cocina sin cubrir; con 5000 el motor prefería que el 25 de diciembre cerrasen solo extras.
+PESO_APERTURA_CIERRE = 50000
+PESO_EXTRA_SOLO = 4000           # por media hora con extras en sala y nadie de contrato en sala (Coran, 10 dic 2026)
+PESO_EXTRA_DIA_FUERTE = 1500     # por media hora de extra en festivo o víspera, además de PESO_HUECO: los extras
+                                 # no se pueden obligar a venir y en festivo cuesta encontrarlos (Coran, 10 dic 2026)
+PESO_LIBRA_DIA_FUERTE = 3000     # por persona de contrato que libra un festivo o su víspera (sin contar vacaciones,
+                                 # baja ni compensación): la plantilla cubre los festivos (Coran, 10 dic 2026)
 PESO_TURNO_PREFERIDO = 300       # por día trabajado fuera de `turno_preferido`
 PESO_PREFERENCIA_FIJA = 200      # por día trabajado fuera de la preferencia fija (mañana/tarde)
 PESO_HORAS_EXTRA_FLEXIBLE = 100  # por franja sobre `horas_contrato` de quien tiene `horas_max`

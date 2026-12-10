@@ -4,15 +4,20 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 
-from .calendario import minimos_dia
+from .calendario import dias_fuertes, minimos_dia
 from .generador import generar
 from .modelo import Area, DatosSemana, Peticion
 
 
 def plazas_libranza(datos: DatosSemana) -> dict[date, dict[Area, int]]:
     activos = datos.activos()
+    fuertes = dias_fuertes(datos)
     plazas: dict[date, dict[Area, int]] = {}
     for fecha in datos.dias:
+        if fecha in fuertes:
+            # Festivo fuerte y su víspera: no se pide librar, los cubre la plantilla (Coran, 10 dic 2026).
+            plazas[fecha] = {"sala": 0, "cocina": 0}
+            continue
         m = minimos_dia(fecha, datos)
         presentes = [t for t in activos if not datos.ausente(t.id, fecha)]
         sala = sum(1 for t in presentes if "sala" in t.areas)

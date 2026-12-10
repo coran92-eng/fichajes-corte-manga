@@ -10,8 +10,8 @@ from typing import Literal, Sequence
 from ortools.sat.python import cp_model
 
 from . import pesos
-from .calendario import MinimosDia, minimos_dia
-from .modelo import AREAS, Area, Cuadrante, DatosSemana, Hueco, Trabajador, Turno
+from .calendario import MinimosDia, dias_fuertes, minimos_dia
+from .modelo import AREAS, N_FRANJAS, Area, Cuadrante, DatosSemana, Hueco, Trabajador, Turno
 from .validador import DESCANSO_FRANJAS, FRANJAS_DIA, Incidencia, horas_objetivo, validar
 
 MIN_FRANJAS_TURNO = 6   # 3 h
@@ -92,6 +92,9 @@ class Modelo:
         self._peticiones_libre()
         self._apertura_cierre()
         self._preferencias()
+        self.fuertes = dias_fuertes(datos)
+        self._extra_acompanado()
+        self._dias_fuertes()
 
     # --- variables de turno ---------------------------------------------------------------
     def _turnos(self) -> None:
@@ -320,6 +323,38 @@ class Modelo:
                 holgura = m.NewBoolVar(f"holgura_{permiso}_{d}")
                 m.Add(sum(presentes) + holgura >= 1)
                 self.terminos.append((pesos.PESO_APERTURA_CIERRE, holgura))
+
+    def _extra_acompanado(self) -> None:
+        """Un extra no se queda solo en sala: en cada media hora con extras, alguien de contrato en sala.
+
+        Muy caro de incumplir, pero no imposible: si la plantilla no llega, el horario se hace igual y el
+        validador avisa de dónde queda solo (Coran, 10 dic 2026)."""
+        m = self.m
+        for (d, area), extras in self.extras.items():
+            if area != "sala":
+                continue
+            for s in range(N_FRANJAS):
+                en_extra = [e.x[s] for e in extras if s in e.x]
+                if not en_extra:
+                    continue
+                fijos = [self.en_area[w.id, d, s, "sala"] for w in self.trabajadores
+                         if (w.id, d, s, "sala") in self.en_area]
+                solo = m.NewBoolVar(f"extra_solo_{d}_{s}")
+                for x in en_extra:
+                    m.Add(solo >= x - sum(fijos))
+                self.terminos.append((pesos.PESO_EXTRA_SOLO, solo))
+
+    def _dias_fuertes(self) -> None:
+        """Festivo y víspera: la plantilla no libra y el extra cuesta más, así los extras van a días normales."""
+        for d, fecha in enumerate(self.datos.dias):
+            if fecha not in self.fuertes:
+                continue
+            for e in self.extras.get((d, "sala"), []):
+                self.terminos.append((pesos.PESO_EXTRA_DIA_FUERTE, e.largo))
+            for w in self.trabajadores:
+                trabaja = self.dia[w.id, d]
+                if not isinstance(trabaja, int):  # ausente (vacaciones, baja, compensación): no cuenta
+                    self.terminos.append((pesos.PESO_LIBRA_DIA_FUERTE, 1 - trabaja))
 
     def _indicador(self, w: str, d: int, tipo: str, valor=None):
         """Booleana que vale 1 solo si ese día trabaja y su turno cumple la condición."""
