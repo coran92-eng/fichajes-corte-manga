@@ -18,6 +18,10 @@ Que el horario de Corte de Manga salga solo cada semana: el equipo pide sus día
 - **Preferencias habituales** (7 dic, al aprobar): cada empleado puede decir qué horario le va mejor o peor, para que el horario salga más certero.
 - **Todo lo que pidan es deseo, no garantía** (7 dic): el horario se intenta ajustar al máximo a lo que piden; lo que no se pueda, no se cumple, y el horario se hace igual.
 - **Aviso de horas** (7 dic): si a alguien le sobran o le faltan horas, la app lo avisa para ajustar jornadas y optimizar nóminas.
+- **Festivos con la plantilla y extras acompañados** (10 dic). *En el motor desde el 11 dic.*
+  - En un festivo fuerte y en su víspera laborable (24 y 31 dic, 5 ene…) la plantilla no libra, y los extras se mandan a días normales. Esos días no se puede pedir librar (cupo 0).
+  - Un extra nunca se queda solo en sala. Si con la plantilla de la semana no se puede, el horario se hace igual y avisa con `EXTRA_SOLO_EN_SALA` y las horas.
+  - Abrir o cerrar sin nadie de contrato con permiso pesa tanto como dejar la cocina sin cubrir. El aviso `CIERRE_SIN_PERMISO` sale también cuando en esa media hora solo hay extras.
 
 ## 3. Enfoques considerados
 | Enfoque | A favor | En contra |
