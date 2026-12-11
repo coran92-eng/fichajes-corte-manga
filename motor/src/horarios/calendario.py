@@ -23,6 +23,20 @@ def tipo_dia(fecha: date, festivos: frozenset[date]) -> TipoDia:
     return "festivo_seguido" if manana else "festivo_antes_laborable"
 
 
+def dias_fuertes(datos: DatosSemana) -> frozenset[date]:
+    """Festivos «fuertes» de la semana y la víspera laborable de cada uno (24 y 31 de diciembre, 5 de enero…).
+
+    Son los días en que la plantilla no libra y los extras se evitan (Coran, 10 dic 2026). En `datos.festivos`
+    solo están los fuertes: un festivo «normal» se cubre como un día cualquiera.
+    """
+    fuertes = set(datos.festivos)
+    for f in datos.festivos:
+        vispera = f - timedelta(1)
+        if vispera.weekday() < 5 and vispera not in datos.festivos:
+            fuertes.add(vispera)
+    return frozenset(d for d in fuertes if d in datos.dias)
+
+
 def plantilla_del_dia(fecha: date, festivos: frozenset[date]) -> str:
     tipo = tipo_dia(fecha, festivos)
     if tipo == "laborable":
