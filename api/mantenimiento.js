@@ -1,4 +1,5 @@
 import { getDbClient } from "./_db.js";
+import { turnosSinCerrar } from "./_turnos-sin-cerrar.js";
 import {
   initSchema, getCentroCfg, epochDesdeLocal, auditar, nivelDesdeReq,
   centroCanonico, prepararSesion,
@@ -128,52 +129,16 @@ async function normalizarCentros(db, req) {
   return { total, aplicado, duplicados_horarios: duplicadosHorarios };
 }
 
-/** Turnos abiertos: la última marca de la persona no es una salida. */
+/**
+ * Turnos abiertos: la última marca de la persona no es una salida.
+ * Antes solo miraba la última semana y los fichajes de ese local: un turno de
+ * hace 10 días no salía aquí, pero seguía bloqueando la entrada en el móvil, y
+ * quien entró en un local y salió en otro aparecía abierto en el primero.
+ */
 export async function turnosAbiertos(db, centro) {
-  // Se mira solo la última semana: un turno "abierto" de hace un mes es un
-  // registro olvidado, no alguien que siga dentro.
-  const desde = Date.now() - 8 * 24 * 60 * 60 * 1000;
-  const cond = ["timestamp >= ?"];
-  const args = [desde];
-  if (centro) {
-    cond.push("(LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?)) OR TRIM(COALESCE(centro,'')) = '')");
-    args.push(centro);
-  }
-
-  const r = await db.execute({
-    sql: `SELECT empleado, tipo, fecha, hora, timestamp, centro FROM fichajes
-          WHERE ${cond.join(' AND ')} ORDER BY timestamp DESC`,
-    args,
-  });
-
-  const porEmpleado = {};
-  for (const f of r.rows) (porEmpleado[f.empleado] ||= []).push(f);
-
-  const abiertos = [];
-  for (const [empleado, registros] of Object.entries(porEmpleado)) {
-    if (registros[0].tipo === 'salida') continue;
-    const entrada = registros.find(f => f.tipo === 'entrada');
-    if (!entrada) continue;
-    abiertos.push({
-      empleado,
-      centro: entrada.centro || '',
-      fecha: entrada.fecha,
-      hora: entrada.hora,
-      timestamp: Number(entrada.timestamp),
-      horas_abierto: Math.round((Date.now() - Number(entrada.timestamp)) / 3600000),
-      ultimo_tipo: registros[0].tipo,
-      // Todo lo fichado desde esa entrada: si cerrar el turno no basta, suele
-      // ser porque hay algo después —un descanso sin cerrar, otra entrada—
-      // que sigue siendo lo último y por eso la persona sigue saliendo aquí.
-      movimientos: registros
-        .filter(f => Number(f.timestamp) >= Number(entrada.timestamp))
-        .map(f => ({ tipo: f.tipo, fecha: f.fecha, hora: f.hora, timestamp: Number(f.timestamp) }))
-        .reverse(),
-    });
-  }
-
-  abiertos.sort((a, b) => a.timestamp - b.timestamp);
-  return abiertos;
+  const c = String(centro || '').trim().toLowerCase();
+  return (await turnosSinCerrar(db))
+    .filter((t) => !c || !t.centro || t.centro.trim().toLowerCase() === c);
 }
 
 /**

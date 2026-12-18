@@ -14,6 +14,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <link rel="icon" href="/icono.svg" type="image/svg+xml">
     <script src="/api-cliente.js"></script>
+    <script src="/turno-olvidado.js"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
     <style>
         * {
@@ -503,6 +504,34 @@
            para que la vista salte a la hora que de verdad se ha fichado. */
         .turno-flecha { color: #cbd5e1; font-weight: 400; }
         .turno-pendiente-val { color: #cbd5e1; }
+
+        .aviso-olvidado {
+            margin: 12px 0 14px; padding: 14px 16px; border-radius: 14px;
+            background: #fef2f2; border: 2px solid #dc2626; color: #7f1d1d; text-align: left;
+        }
+        .aviso-olvidado h2 { margin: 0 0 6px; font-size: 18px; color: #b91c1c; }
+        .aviso-olvidado p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+        .aviso-olvidado .pista { font-size: 12.5px; color: #991b1b; margin: 8px 0 0; }
+        .aviso-olvidado button {
+            width: 100%; min-height: 46px; border: none; border-radius: 10px; cursor: pointer;
+            background: #dc2626; color: #fff; font-size: 16px; font-weight: 700;
+        }
+        .aviso-olvidado .pedido { background: #fff; border-radius: 10px; padding: 10px 12px; font-size: 14px; color: #166534; }
+        .aviso-olvidado .repetir { background: none; color: #991b1b; min-height: 0; font-size: 13px; font-weight: 600; text-decoration: underline; margin-top: 6px; }
+        .estado-badge.sin-cerrar { background: #fee2e2; color: #b91c1c; }
+        .turno-olvidados {
+            background: #fee2e2; border: 1px solid #fca5a5; border-radius: 8px; padding: 10px 12px;
+            font-size: 13px; color: #7f1d1d; line-height: 1.45; margin-bottom: 8px;
+        }
+        .turno-olvidados b { color: #b91c1c; }
+        .turno-olvidados ul { margin: 4px 0 6px 18px; padding: 0; }
+        @media (prefers-color-scheme: dark) {
+            .aviso-olvidado { background: #2a0a0a; border-color: #ef4444; color: #fecaca; }
+            .aviso-olvidado h2, .aviso-olvidado .pista, .aviso-olvidado .repetir { color: #fca5a5; }
+            .aviso-olvidado .pedido { background: #052e16; color: #bbf7d0; }
+            .turno-olvidados { background: #2a0a0a; border-color: #7f1d1d; color: #fecaca; }
+            .turno-olvidados b { color: #fca5a5; }
+        }
 
         .turno-nota-cuadrante {
             background: #fef3c7; border-radius: 8px; padding: 10px 12px;
@@ -1216,6 +1245,9 @@
             <p id="subtituloHeader">Selecciona tu nombre y registra tu entrada/salida</p>
         </div>
 
+        <!-- Turno de otro día sin salida: bloquea la entrada, así que se dice arriba y en grande -->
+        <section class="aviso-olvidado" id="avisoTurnoOlvidado" hidden role="alert"></section>
+
         <!-- «Tu día»: el turno de hoy, con quién, y el siguiente (solo en el móvil de cada uno) -->
         <section class="mi-dia" id="miDia" hidden aria-live="polite">
             <div class="mi-dia-cab"><span>Tu día</span><a href="/mi-semana.html">Mi semana ›</a></div>
@@ -1518,7 +1550,7 @@
         <button id="btnUndo" class="undo-btn" type="button">Deshacer</button>
     </div>
 
-    <script type="module" src="app.js?v=30"></script>
+    <script type="module" src="app.js?v=31"></script>
     <script src="/inicio-equipo.js" defer></script>
     <script src="sw-update.js"></script>
     <script>

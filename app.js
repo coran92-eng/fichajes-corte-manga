@@ -761,7 +761,7 @@ function configurarBotones() {
         window.location.href = 'login-encargado.html';
     });
 
-    document.getElementById('btnSolicitarCorreccion')?.addEventListener('click', abrirModalSolicitud);
+    document.getElementById('btnSolicitarCorreccion')?.addEventListener('click', () => abrirModalSolicitud());
     document.getElementById('btnVerHorario')?.addEventListener('click', () => {
         // Con su PIN, cada uno va a «Mi semana»; sin sesión, el horario de siempre.
         let conSesion = false;
@@ -1097,7 +1097,8 @@ function actualizarVisibilidadHora() {
     if (wrap) wrap.style.display = caso === 'eliminar' ? 'none' : 'block';
 }
 
-function abrirModalSolicitud() {
+function abrirModalSolicitud(pre = null) {
+    if (!pre) pedidoCierreDe = null;
     const empleado = document.getElementById('empleado').value;
     if (!empleado) {
         mostrarMensaje('Selecciona tu nombre primero', 'error');
@@ -1114,6 +1115,13 @@ function abrirModalSolicitud() {
     document.getElementById('solMotivo').value = '';
     document.getElementById('solCaso').value = 'crear';
     document.getElementById('solTipoFichaje').value = 'entrada';
+    if (pre) {
+        if (pre.caso) document.getElementById('solCaso').value = pre.caso;
+        if (pre.tipo) document.getElementById('solTipoFichaje').value = pre.tipo;
+        if (pre.fecha) document.getElementById('solFecha').value = pre.fecha;
+        if (pre.hora !== undefined) document.getElementById('solHora').value = pre.hora;
+        if (pre.motivo) document.getElementById('solMotivo').value = pre.motivo;
+    }
     actualizarVisibilidadHora();
     modal.classList.add('visible');
 }
@@ -1143,6 +1151,22 @@ async function enviarSolicitud() {
     const hora_propuesta = tipo_solicitud === 'eliminar'
         ? ''
         : (horaInput.length === 5 ? `${horaInput}:00` : horaInput);
+
+    // Cerrar un turno olvidado: una salida antes de ese último fichaje no cerraría nada
+    // (lo más fácil es poner las 02:30 y dejar el día de la entrada).
+    if (pedidoCierreDe && tipo_solicitud === 'crear' && tipo_fichaje === 'salida') {
+        const tsSalida = new Date(`${fecha}T${hora_propuesta}`).getTime();
+        const tsUltimo = Number(pedidoCierreDe.ultimo?.timestamp);
+        if (Number.isFinite(tsSalida) && Number.isFinite(tsUltimo) && tsSalida <= tsUltimo) {
+            mostrarMensaje(`Esa hora es antes de tu último fichaje (${diaLargo(tsUltimo)}, ${String(pedidoCierreDe.ultimo.hora || '').slice(0, 5)}). `
+                + 'Si saliste pasada la medianoche, pon el día siguiente.', 'error');
+            return;
+        }
+        if (Number.isFinite(tsSalida) && tsSalida > Date.now()) {
+            mostrarMensaje('La salida no puede ser una hora que aún no ha llegado.', 'error');
+            return;
+        }
+    }
 
     let fichaje_id = null;
     let hora_original = '';
@@ -1181,6 +1205,11 @@ async function enviarSolicitud() {
         if (!response.ok) throw new Error();
         cerrarModalSolicitud();
         mostrarMensaje('✓ Solicitud enviada, pendiente de aprobación', 'success');
+        if (pedidoCierreDe && tipo_solicitud === 'crear' && tipo_fichaje === 'salida') {
+            try { localStorage.setItem(clavePedidoCierre(pedidoCierreDe.empleado, pedidoCierreDe.ultimo), String(Date.now())); } catch { /* sin almacenamiento */ }
+            pedidoCierreDe = null;
+            pintarAvisoOlvidado(estadoBotones.tipo, estadoBotones.ultimo);
+        }
     } catch {
         mostrarMensaje('✗ Error al enviar la solicitud', 'error');
     } finally {
@@ -1499,7 +1528,7 @@ let turnoDelDiaCargado = false;
  * Une el cuadrante del día con lo que se ha fichado de verdad: quién viene hoy,
  * a qué hora le toca entrar y salir, y a qué hora lo ha hecho.
  */
-function construirEquipoDelDia(fichajes, cuadrante, inicioJornada) {
+function construirEquipoDelDia(fichajes, cuadrante, inicioJornada, olvidados = new Set()) {
     const gente = new Map();
 
     // 1) Quién viene hoy según el cuadrante, con sus horas teóricas.
@@ -1527,6 +1556,8 @@ function construirEquipoDelDia(fichajes, cuadrante, inicioJornada) {
 
         const entrada = registros[idxEntrada];
         const cerrado = registros[0].tipo === 'salida';
+        // Un turno olvidado de otro día no es alguien dentro: va en el aviso rojo de arriba.
+        if (!cerrado && olvidados.has(claveNombre(nombre))) return;
         // Un turno ya cerrado solo cuenta si empezó dentro de esta jornada; si
         // sigue abierto se muestra aunque venga de la noche anterior.
         if (cerrado && Number(entrada.timestamp) < inicioJornada) return;
@@ -1575,13 +1606,15 @@ async function cargarTurnoActual() {
     const fecha = fechaOperativa();
     try {
         const inicioJornada = ventanaDiaAnterior().hasta;
-        const [fichajes, cuadrante] = await Promise.all([
+        const [fichajes, cuadrante, olvidados] = await Promise.all([
             fetchFichajes(Date.now() - 36 * 60 * 60 * 1000, Date.now() + 60000),
             fetchCuadranteDelDia(),
+            fetchOlvidados(),
         ]);
-        const equipo = construirEquipoDelDia(fichajes, cuadrante.filas, inicioJornada);
+        const claves = new Set(olvidados.map(o => claveNombre(o.empleado)));
+        const equipo = construirEquipoDelDia(fichajes, cuadrante.filas, inicioJornada, claves);
         renderizarTurnoPanel(equipo,
-            { fecha, sinCuadrante: cuadrante.filas.length === 0, fallo: cuadrante.fallo }
+            { fecha, sinCuadrante: cuadrante.filas.length === 0, fallo: cuadrante.fallo, olvidados }
         );
 
         clavesConTurnoAbierto = new Set(
@@ -1640,10 +1673,11 @@ function renderizarTurnoPanel(equipo, ctx = {}) {
         : `<div class="turno-nota-cuadrante">No hay horario cargado para hoy (${ctx.fecha || ''}) en ${centroActual || 'este centro'}.
            En cuanto el encargado suba el cuadrante saldrá aquí quién entra y a qué hora.</div>`;
 
+    const rojo = avisoOlvidados(ctx.olvidados);
     if (equipo.length === 0) {
         countEl.textContent = 'Sin datos';
-        lista.innerHTML = nota
-            || '<div class="turno-vacio">Nadie en el local y ningún horario cargado para hoy</div>';
+        lista.innerHTML = rojo + (nota
+            || '<div class="turno-vacio">Nadie en el local y ningún horario cargado para hoy</div>');
         return;
     }
 
@@ -1652,7 +1686,7 @@ function renderizarTurnoPanel(equipo, ctx = {}) {
         ? `${dentro} en el local · ${equipo.length} hoy`
         : `${equipo.length} hoy`;
 
-    lista.innerHTML = nota + equipo.map(p => {
+    lista.innerHTML = rojo + nota + equipo.map(p => {
         const { nombre, estado, prevEntrada, prevSalida, entradaHora, salidaHora, descansos, descansoActivo } = p;
 
         const minDescanso = descansoActivo
@@ -1718,6 +1752,36 @@ function ventanaDiaAnterior() {
 
 function ventanaHoy() {
     return { desde: ventanaDiaAnterior().hasta, hasta: Date.now() };
+}
+
+/** Quién del local tiene un turno olvidado (entrada de otro día sin salida). */
+async function fetchOlvidados() {
+    if (!centroActual) return [];
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 8000);
+    try {
+        const res = await fetch(`/api/fichajes?recurso=sin-cerrar&centro=${encodeURIComponent(centroActual)}`,
+            { signal: ctrl.signal, cache: 'no-store' });
+        clearTimeout(to);
+        if (!res.ok) return [];
+        const data = await res.json();
+        return Array.isArray(data) ? data : [];
+    } catch {
+        clearTimeout(to);
+        return [];
+    }
+}
+
+function avisoOlvidados(olvidados = []) {
+    if (!olvidados.length) return '';
+    const uno = olvidados.length === 1;
+    const filas = olvidados.map(o => `<li><b>${escapeHtml(o.empleado)}</b>: entrada del ${escapeHtml(diaLargo(Number(o.desde)))}`
+        + ` a las ${escapeHtml(String(o.hora || '').slice(0, 5))}`
+        + `${o.centro && centroActual && claveNombre(o.centro) !== claveNombre(centroActual) ? ` (en ${escapeHtml(o.centro)})` : ''}</li>`).join('');
+    return `<div class="turno-olvidados" role="alert"><b>⚠️ ${uno ? 'Turno sin cerrar' : `${olvidados.length} turnos sin cerrar`}</b>
+        <ul>${filas}</ul>
+        ${uno ? 'No podrá' : 'No podrán'} fichar la entrada hasta que se cierre. Desde su móvil: «Pedir que lo cierren».
+        O gerencia, en Arreglar fichajes.</div>`;
 }
 
 async function fetchFichajes(desde, hasta) {
@@ -1866,6 +1930,7 @@ function renderizarResumen(lista, items, vacioMsg) {
  */
 function notaDeEstado(tipo, ultimo) {
     if (tipo !== 'entrada' && tipo !== 'fin_descanso') return '';
+    if (esOlvidado(tipo, ultimo)) return ''; // lo dice el aviso grande de arriba
     // Por timestamp, no por la fecha de calendario que guarda el fichaje: la
     // jornada corta a las 07:00, así que un turno que cruza medianoche no
     // debe parecer "de otro día" solo por haber cambiado el reloj.
@@ -1876,6 +1941,75 @@ function notaDeEstado(tipo, ultimo) {
     const fecha = ultimo?.fecha ? ` (${ultimo.fecha})` : '';
     return `Tu último fichaje fue una entrada${fecha} sin salida registrada, así que la app entiende que sigues en turno. `
         + 'Si no es así, ficha tu salida para cerrarlo, o pide a un encargado que te lo arregle en «Arreglar fichajes».';
+}
+
+/**
+ * Turno olvidado: el último fichaje es una entrada (o un descanso) de otro día,
+ * de hace más de 12 h, sin salida. La app no deja fichar la entrada, con razón,
+ * pero hasta ahora solo lo decía una línea gris debajo de los botones y en el
+ * iPad del bar la persona ni aparecía. La regla vive en turno-olvidado.js.
+ */
+function esOlvidado(tipo, ultimo) {
+    if (!['entrada', 'fin_descanso', 'inicio_descanso'].includes(tipo)) return false;
+    if (!ultimo || ultimo.enCola) return false;
+    return !!window.TurnoOlvidado?.esTurnoOlvidado(Number(ultimo.timestamp));
+}
+
+function escapeHtml(t) {
+    return String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+const ETIQUETA_ULTIMO = {
+    entrada: 'una entrada', fin_descanso: 'una vuelta del descanso', inicio_descanso: 'un inicio de descanso',
+};
+
+function diaLargo(ts) {
+    try {
+        return new Date(ts).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    } catch { return ''; }
+}
+
+function clavePedidoCierre(empleado, ultimo) {
+    return `cierrePedido:${claveNombre(empleado)}:${Number(ultimo?.timestamp) || 0}`;
+}
+let pedidoCierreDe = null;  // el turno olvidado desde el que se abrió la solicitud
+
+function pintarAvisoOlvidado(tipo, ultimo) {
+    const aviso = document.getElementById('avisoTurnoOlvidado');
+    if (!aviso) return;
+    const empleado = document.getElementById('empleado')?.value || '';
+    if (!empleado || !esOlvidado(tipo, ultimo)) {
+        if (!aviso.hidden) { aviso.hidden = true; aviso.innerHTML = ''; aviso.dataset.clave = ''; }
+        return;
+    }
+    let pedido = false;
+    try { pedido = !!localStorage.getItem(clavePedidoCierre(empleado, ultimo)); } catch { /* sin almacenamiento */ }
+    const clave = `${clavePedidoCierre(empleado, ultimo)}:${pedido ? 1 : 0}`;
+    if (aviso.dataset.clave === clave && !aviso.hidden) return; // se refresca cada 10 s: no rehacerlo si no cambia
+
+    const ts = Number(ultimo.timestamp);
+    const hora = String(ultimo.hora || '').slice(0, 5);
+    const otroLocal = ultimo.centro && centroActual && claveNombre(ultimo.centro) !== claveNombre(centroActual)
+        ? ` en ${escapeHtml(ultimo.centro)}` : '';
+    aviso.innerHTML = `
+        <h2>Tienes un turno sin cerrar</h2>
+        <p>Tu último fichaje es ${ETIQUETA_ULTIMO[tipo] || 'un fichaje'} del <b>${escapeHtml(diaLargo(ts))} a las ${escapeHtml(hora)}</b>${otroLocal},
+        y no tiene salida. Hasta que se cierre no puedes fichar la entrada.</p>
+        ${pedido
+            ? `<div class="pedido">✓ Ya lo has pedido. Cuando gerencia lo apruebe, esto se quita solo y podrás fichar.</div>
+               <button type="button" class="repetir" data-pedir-cierre>Volver a pedirlo</button>`
+            : `<button type="button" data-pedir-cierre>Pedir que lo cierren</button>
+               <p class="pista">Pon la hora a la que te fuiste ese día (si fue pasada la medianoche, cambia también el día). Gerencia lo aprueba desde su móvil.</p>`}
+        <p class="pista">Mientras tanto, apunta a qué hora has entrado hoy: si cuando puedas fichar ya ha pasado un rato, pide la corrección de tu entrada.</p>`;
+    aviso.dataset.clave = clave;
+    aviso.hidden = false;
+    aviso.querySelector('[data-pedir-cierre]')?.addEventListener('click', () => {
+        pedidoCierreDe = { empleado, ultimo };
+        abrirModalSolicitud({
+            caso: 'crear', tipo: 'salida', fecha: ultimo.fecha || '', hora: '',
+            motivo: `Se me olvidó fichar la salida del turno del ${diaLargo(ts)}.`,
+        });
+    });
 }
 
 // El último estado pintado: al terminar un fichaje (bien o mal) se vuelve a él,
@@ -1897,6 +2031,22 @@ function actualizarEstadoBotones(tipo, ultimo = null) {
         const texto = notaDeEstado(tipo, ultimo);
         nota.textContent = texto;
         nota.style.display = texto ? 'block' : 'none';
+    }
+
+    pintarAvisoOlvidado(tipo, ultimo);
+    if (esOlvidado(tipo, ultimo)) {
+        // Ni entrada (seguiría abierto el otro) ni salida (cerraría un turno de
+        // días con la hora de ahora): se cierra con su hora real, pidiéndolo.
+        btnEntrada.disabled = true;
+        btnSalida.disabled = true;
+        btnDescansoIni.disabled = true;
+        btnDescansoFin.disabled = true;
+        if (badge) {
+            badge.className = 'estado-badge sin-cerrar';
+            badge.textContent = '● Turno sin cerrar';
+            badge.style.display = 'inline-block';
+        }
+        return;
     }
 
     switch (tipo) {
