@@ -272,8 +272,21 @@ window.cargarEstadoRed = async function() {
                         ? `<button type="button" onclick="window.abrirPantallaQr()" style="border:none;background:#2563eb;color:white;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Mostrar el código a pantalla completa</button>`
                         : ''}
                 </div>
-                ${d.dispositivos.length > 1
-                    ? `<div style="font-size:12px;color:#9ca3af;margin-top:8px">${d.dispositivos.length} aparatos de confianza en este centro.</div>` : ''}
+                ${(d.dispositivos_info || []).length
+                    ? `<div style="font-size:12px;font-weight:700;color:#6b7280;margin:14px 0 5px">APARATOS DE CONFIANZA DE ESTE LOCAL</div>` +
+                      d.dispositivos_info.map((a) => {
+                          const id = String(a.id).replace(/[^\w-]/g, '');
+                          const cuando = a.marcado_en ? new Date(Number(a.marcado_en)).toLocaleString('es-ES', {
+                              timeZone: 'Europe/Madrid', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+                          return `<div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #e5e7eb">
+                              <span style="flex:1">${a.este ? '<b>Este aparato</b>' : 'Otro aparato'}
+                                  <span style="color:#9ca3af">· …${id.slice(-4)}${cuando ? ` · marcado el ${cuando}` : ''}</span></span>
+                              <button type="button" onclick="window.quitarAparato('${id}', ${a.este ? 'true' : 'false'})"
+                                  style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;font-weight:600">Quitar</button>
+                          </div>`;
+                      }).join('') +
+                      `<div style="font-size:12px;color:#9ca3af;margin-top:6px">¿Uno marcado por error? Quítalo aquí, desde cualquier aparato. En ese iPad, borra después los datos de la app para que vuelva a ser normal.</div>`
+                    : ''}
             </div>`;
 
         // ── Bloquear Telegram (antes «solo tablet»; ya no toca la app: se ficha siempre desde el móvil con el código) ──
@@ -436,6 +449,26 @@ window.quitarConfianza = async function() {
         window.cargarEstadoRed();
     } catch {
         mostrarMensaje('✗ Error al quitar la confianza', 'error');
+    }
+};
+
+// Quitar un aparato de confianza desde otro (un iPad marcado por error en el local que no era).
+window.quitarAparato = async function(id, esEste) {
+    const centro = document.getElementById('redCentro').value;
+    if (!confirm(esEste
+        ? '¿Quitar la confianza a este aparato? Pasará a necesitar el código del bar para fichar.'
+        : `¿Quitar ese aparato de los de confianza de ${centro}? Si es un iPad, dejará de valer como pantalla del código de este local.`)) return;
+    try {
+        const res = await fetch(`/api/red-local?recurso=dispositivo&centro=${encodeURIComponent(centro)}&id=${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+            headers: { 'X-Auth-Token': tokenAdmin(), 'X-Device-Id': idDispositivoAdmin() },
+        });
+        if (siNoAutorizado(res, 'login.html')) return;
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '');
+        mostrarMensaje('Aparato quitado', 'success');
+        window.cargarEstadoRed();
+    } catch (e) {
+        mostrarMensaje(`✗ ${e.message || 'No se ha podido quitar'}`, 'error');
     }
 };
 

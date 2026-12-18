@@ -39,6 +39,21 @@ async function handlerRed(req, res, db) {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = centro ? await getCentroCfg(db, centro) : { ips_autorizadas: '', dispositivos_confianza: '' };
     const red = esRedAutorizada(req, cfg);
+    // Cada aparato de confianza con cuándo se marcó, para poder quitar desde otro aparato uno
+    // marcado por error (Coran, 18 dic 2026: «he marcado el iPad que no era, en el local que no era»).
+    const yo = idDispositivo(req);
+    const dispositivosInfo = [];
+    for (const id of listaCsv(cfg.dispositivos_confianza)) {
+      let marcado = 0;
+      try {
+        marcado = Number((await db.execute({
+          sql: `SELECT MAX(ts_servidor) AS t FROM evento_auditoria WHERE tipo_evento = 'DISPOSITIVO_DE_CONFIANZA'
+                AND device_id = ? AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
+          args: [id, centro],
+        })).rows[0]?.t || 0);
+      } catch { /* sin auditoría: sin fecha */ }
+      dispositivosInfo.push({ id, marcado_en: marcado, este: id === yo });
+    }
 
     return res.status(200).json({
       centro,
@@ -48,7 +63,8 @@ async function handlerRed(req, res, db) {
       sin_configurar: !!red.sinConfigurar,
       qr_configurado: hayQrConfigurado(),
       dispositivos: listaCsv(cfg.dispositivos_confianza),
-      este_dispositivo: idDispositivo(req),
+      dispositivos_info: dispositivosInfo,
+      este_dispositivo: yo,
       es_de_confianza: esDispositivoConfianza(req, cfg),
       qr_en_uso: hayQrConfigurado() && hayDispositivosDeConfianza(cfg),
       qr_exigible: exigirQr(req, cfg),
