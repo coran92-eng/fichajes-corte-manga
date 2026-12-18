@@ -13,6 +13,7 @@
  * Cada consulta va por separado: si falta una tabla, esa tarjeta sale vacía
  * y el resto sigue.
  */
+import { turnosSinCerrar } from "./_turnos-sin-cerrar.js";
 import { prepararAvisos, GERENCIA } from './_avisos.js';
 import { cambiosPorAprobar } from './_cambios.js';
 import { declaracionesPorRevisar } from './_festivos.js';
@@ -62,8 +63,11 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
         SELECT MAX(g.timestamp) FROM fichajes g WHERE LOWER(TRIM(g.empleado)) = LOWER(TRIM(f.empleado)) AND g.timestamp <= ?)`,
   [ahora - 3 * DIA, ahora, ahora]);
   const abiertas = ultimas.filter((f) => f.tipo !== 'salida');
-  const sinCerrar = abiertas.filter((f) => ahora - Number(f.timestamp) > 12 * HORA)
-    .map((f) => ({ empleado: f.empleado, centro: f.centro, tipo: f.tipo, desde: Number(f.timestamp) }));
+  // Sin límite de días: un turno de hace una semana sigue bloqueando la entrada de esa persona.
+  let todosAbiertos = [];
+  try { todosAbiertos = await turnosSinCerrar(db, ahora); } catch { /* base sin fichajes todavía */ }
+  const sinCerrar = todosAbiertos.filter((t) => ahora - t.ultimo_ts > 12 * HORA)
+    .map((t) => ({ empleado: t.empleado, centro: t.centro, tipo: t.ultimo_tipo, desde: t.ultimo_ts }));
   const dentro = {};
   for (const f of abiertas.filter((x) => ahora - Number(x.timestamp) <= 16 * HORA)) {
     (dentro[f.centro || ''] ||= []).push(f.empleado);

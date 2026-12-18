@@ -8,6 +8,7 @@ import {
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
+import { olvidadosDelLocal } from "./_turnos-sin-cerrar.js";
 import { avisarGerencia, avisarSeguidores } from "./_avisos.js";
 import { avisarLlegadaTarde } from "./_puntualidad.js";
 
@@ -647,6 +648,19 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Ms-Total', String(Date.now() - t0));
       return res.status(200).json({ ...salida, ms_esquema: msEsquema });
+    }
+
+    // Quién del local tiene un turno olvidado (entrada de otro día sin salida).
+    // Esa persona no puede fichar la entrada hasta que se cierre, y el iPad del
+    // bar tiene que poder decirlo: si no, en el local nadie entiende qué pasa.
+    if (req.method === "GET" && req.query.recurso === "sin-cerrar") {
+      const centro = String(req.query.centro || '').trim();
+      if (!centro) return res.status(400).json({ error: "Centro requerido" });
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, null);
+      if (quien.rol !== 'responsable' && !mismoNombre(centro, quien.centro)) return sinAcceso(res, quien);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json(await olvidadosDelLocal(db, centro));
     }
 
     if (req.method === "GET") {
