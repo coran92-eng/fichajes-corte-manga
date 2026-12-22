@@ -1,8 +1,7 @@
 {
   "functions": {
     "api/*.js": {
-      "maxDuration": 30,
-      "includeFiles": "config.json"
+      "maxDuration": 30
     }
   },
   "rewrites": [
