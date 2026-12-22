@@ -39,7 +39,8 @@ permissions:
 jobs:
   ciclo:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # El motor no empieza semanas nuevas a partir del minuto 14 (ciclo.py); la última puede tardar 6 más.
+    timeout-minutes: 25
     env:
       # Opcionales: si están, el motor va directo a Turso; si no, a través de la app.
       TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
@@ -86,3 +87,14 @@ jobs:
             sembrar) python -m horarios sembrar --centro "$CENTRO" ;;
             *) echo "Acción desconocida: $ACCION"; exit 1 ;;
           esac
+      - name: Avisar si la pasada ha fallado
+        # Fallo o corte por tiempo: gerencia recibe el aviso de error de siempre, por la misma puerta y con el
+        # mismo token que el motor. Va sin el motor instalado, porque puede haber fallado justo eso.
+        if: failure() || cancelled()
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=fichajes-horarios" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          AVISO=$(python3 -c 'import json,os; print(json.dumps({"tipo": "error", "pasada": True, "centro": os.environ["CENTRO"], "lunes": os.environ.get("LUNES", "")}))')
+          curl -sf --retry 3 -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            --data "$AVISO" "$APP_URL/api/horarios?modulo=avisos"; echo

@@ -1,0 +1,1229 @@
+{
+ "lunes": "2027-01-11",
+ "max_dias_seguidos": 6,
+ "casos": [
+  {
+   "nombre": "semana limpia de 40 h",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "pasa de su contrato",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "18:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "18:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "18:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "18:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "18:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "MAS_DE_40",
+     "Ana",
+     null
+    ],
+    [
+     "HORAS_EXCEDE",
+     "Ana",
+     null
+    ]
+   ]
+  },
+  {
+   "nombre": "horas_max por encima del contrato",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 30,
+     "horas_max": 39
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "16:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "16:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "16:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "16:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "16:30",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "media jornada pasada",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 20
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "HORAS_EXCEDE",
+     "Ana",
+     null
+    ]
+   ]
+  },
+  {
+   "nombre": "horas de más aceptadas y ofrecidas",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 20,
+     "horas_mas_max": 5
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [],
+   "disponibilidad": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "desde": "07:30",
+     "hasta": "18:00"
+    }
+   ]
+  },
+  {
+   "nombre": "horas de más fuera de lo ofrecido",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 20,
+     "horas_mas_max": 5
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "HORAS_DE_MAS_FUERA",
+     "Ana",
+     null
+    ]
+   ],
+   "disponibilidad": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "desde": "09:00",
+     "hasta": "11:00"
+    }
+   ]
+  },
+  {
+   "nombre": "pidió menos horas de más",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 20,
+     "horas_mas_max": 8
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "14:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "HORAS_EXCEDE",
+     "Ana",
+     null
+    ]
+   ],
+   "disponibilidad": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "desde": "07:30",
+     "hasta": "18:00"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "desde": "07:30",
+     "hasta": "18:00"
+    }
+   ],
+   "pedidas": [
+    {
+     "empleado": "Ana",
+     "max_horas": 2
+    }
+   ]
+  },
+  {
+   "nombre": "las vacaciones restan horas y no se trabajan",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "HORAS_EXCEDE",
+     "Ana",
+     null
+    ],
+    [
+     "AUSENCIA_TRABAJADA",
+     "Ana",
+     "2027-01-15"
+    ]
+   ],
+   "ausencias": [
+    {
+     "empleado": "Ana",
+     "desde": "2027-01-15",
+     "hasta": "2027-01-15",
+     "tipo": "vacaciones"
+    }
+   ]
+  },
+  {
+   "nombre": "compensación: resta su jornada",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [],
+   "ausencias": [
+    {
+     "empleado": "Ana",
+     "desde": "2027-01-15",
+     "hasta": "2027-01-15",
+     "tipo": "compensacion"
+    }
+   ]
+  },
+  {
+   "nombre": "baja sin fecha de vuelta",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "HORAS_EXCEDE",
+     "Ana",
+     null
+    ],
+    [
+     "AUSENCIA_TRABAJADA",
+     "Ana",
+     "2027-01-11"
+    ]
+   ],
+   "ausencias": [
+    {
+     "empleado": "Ana",
+     "desde": "2027-01-01",
+     "hasta": "",
+     "tipo": "baja"
+    }
+   ]
+  },
+  {
+   "nombre": "más de 9 h en un día, redondeando hacia fuera",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "18:10",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "JORNADA_MAS_9H",
+     "Ana",
+     "2027-01-11"
+    ]
+   ]
+  },
+  {
+   "nombre": "9 h justas",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "16:30",
+     "hora_salida": "01:30",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "menos de 12 h de descanso",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "17:00",
+     "hora_salida": "01:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "DESCANSO_12H",
+     "Ana",
+     "2027-01-12"
+    ]
+   ]
+  },
+  {
+   "nombre": "descanso desde el domingo anterior, aunque sea borrador",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-10",
+     "hora_entrada": "17:00",
+     "hora_salida": "01:30",
+     "estado": "pendiente",
+     "notas": "auto"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "08:00",
+     "hora_salida": "12:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "DESCANSO_12H",
+     "Ana",
+     "2027-01-11"
+    ]
+   ]
+  },
+  {
+   "nombre": "descanso hasta el lunes siguiente ya publicado",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-17",
+     "hora_entrada": "17:00",
+     "hora_salida": "01:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-18",
+     "hora_entrada": "08:00",
+     "hora_salida": "12:00",
+     "estado": "validado"
+    }
+   ],
+   "esperado": [
+    [
+     "DESCANSO_12H",
+     "Ana",
+     "2027-01-18"
+    ]
+   ]
+  },
+  {
+   "nombre": "un borrador de la semana siguiente no cuenta",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-17",
+     "hora_entrada": "17:00",
+     "hora_salida": "01:30",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-18",
+     "hora_entrada": "08:00",
+     "hora_salida": "12:00",
+     "estado": "pendiente",
+     "notas": "auto"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "sin dos días libres seguidos",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-17",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "SIN_2_DIAS_SEGUIDOS",
+     "Ana",
+     null
+    ]
+   ]
+  },
+  {
+   "nombre": "solo tardes",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40,
+     "preferencia": "solo_tarde"
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "12:00",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "FUERA_DE_FRANJA",
+     "Ana",
+     "2027-01-11"
+    ]
+   ]
+  },
+  {
+   "nombre": "solo mañanas",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40,
+     "preferencia": "solo_manana"
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "12:00",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "FUERA_DE_FRANJA",
+     "Ana",
+     "2027-01-11"
+    ]
+   ]
+  },
+  {
+   "nombre": "prefiere tardes no es una regla",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40,
+     "preferencia": "tarde"
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "12:00",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "turnos solapados",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "12:00",
+     "hora_salida": "16:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "TURNO_SOLAPADO",
+     "Ana",
+     "2027-01-11"
+    ]
+   ]
+  },
+  {
+   "nombre": "libre pedido y trabajado",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "LIBRE_RESERVADO_TRABAJADO",
+     "Ana",
+     "2027-01-13"
+    ]
+   ],
+   "peticiones": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "tipo": "libre"
+    }
+   ]
+  },
+  {
+   "nombre": "7 días seguidos entre dos semanas",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-06",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-07",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-08",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-09",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-10",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "DIAS_SEGUIDOS",
+     "Ana",
+     "2027-01-12"
+    ]
+   ]
+  },
+  {
+   "nombre": "6 días seguidos valen",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-06",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-07",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-08",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-09",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-10",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "validado"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "13:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "lo rechazado no cuenta",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-12",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-13",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-14",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-15",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Ana",
+     "fecha": "2027-01-16",
+     "hora_entrada": "09:00",
+     "hora_salida": "17:00",
+     "estado": "rechazado"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "quien no tiene ficha no se comprueba",
+   "fichas": [
+    {
+     "empleado": "Ana",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "Zoe",
+     "fecha": "2027-01-11",
+     "hora_entrada": "07:30",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Zoe",
+     "fecha": "2027-01-12",
+     "hora_entrada": "07:30",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Zoe",
+     "fecha": "2027-01-13",
+     "hora_entrada": "07:30",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Zoe",
+     "fecha": "2027-01-14",
+     "hora_entrada": "07:30",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    },
+    {
+     "empleado": "Zoe",
+     "fecha": "2027-01-15",
+     "hora_entrada": "07:30",
+     "hora_salida": "20:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": []
+  },
+  {
+   "nombre": "nombres con espacios y mayúsculas",
+   "fichas": [
+    {
+     "empleado": "Ana ",
+     "areas": "sala",
+     "horas_contrato": 40
+    }
+   ],
+   "turnos": [
+    {
+     "empleado": "ana",
+     "fecha": "2027-01-11",
+     "hora_entrada": "09:00",
+     "hora_salida": "19:00",
+     "estado": "pendiente"
+    }
+   ],
+   "esperado": [
+    [
+     "JORNADA_MAS_9H",
+     "Ana ",
+     "2027-01-11"
+    ]
+   ]
+  }
+ ]
+}

@@ -12,7 +12,7 @@ from horarios.generador import generar
 from horarios.modelo import Cuadrante, Restriccion, Turno
 from horarios.validador import validar
 
-from conftest import DATOS
+from conftest import DATOS, GENTE
 from esquema import bd_sembrada
 from fabricas import LUNES, codigos, dotacion, semana, trabajador
 
@@ -69,14 +69,14 @@ def test_se_leen_de_la_base_de_la_app(tmp_path):
     lunes = date(2027, 1, 11)
     fila = ("INSERT INTO horario_restricciones (centro, empleado, fecha, tipo, hora, nota, creado_por, creado_en)"
             " VALUES (?, ?, ?, ?, ?, '', 'ADMIN', 1)")
-    bd.ejecutar(fila, ("Corte de Manga", "carlos", "2027-01-17", "desde", "15:00"))
-    bd.ejecutar(fila, ("Corte de Manga", "Paola", "2027-01-12", "dia", ""))
-    bd.ejecutar(fila, ("Corte de Manga", "Paola", "2027-01-19", "dia", ""))           # otra semana
-    bd.ejecutar(fila, ("La Sastreria BCN", "Paola", "2027-01-13", "dia", ""))         # otro local
+    bd.ejecutar(fila, ("Corte de Manga", GENTE["mixto"].lower(), "2027-01-17", "desde", "15:00"))
+    bd.ejecutar(fila, ("Corte de Manga", GENTE["solo_sala"], "2027-01-12", "dia", ""))
+    bd.ejecutar(fila, ("Corte de Manga", GENTE["solo_sala"], "2027-01-19", "dia", ""))           # otra semana
+    bd.ejecutar(fila, ("La Sastreria BCN", GENTE["solo_sala"], "2027-01-13", "dia", ""))         # otro local
     datos = cargar_datos_bd(bd, "Corte de Manga", lunes, DATOS / "dotacion.json")
     assert set(datos.restricciones) == {
-        Restriccion("Carlos", date(2027, 1, 17), "desde", time(15, 0)),
-        Restriccion("Paola", date(2027, 1, 12), "dia"),
+        Restriccion(GENTE["mixto"], date(2027, 1, 17), "desde", time(15, 0)),
+        Restriccion(GENTE["solo_sala"], date(2027, 1, 12), "dia"),
     }
 
 

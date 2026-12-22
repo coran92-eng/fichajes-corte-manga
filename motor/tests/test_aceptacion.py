@@ -8,7 +8,7 @@ from horarios.validador import validar
 
 from conftest import DATOS
 
-pytestmark = pytest.mark.lento
+pytestmark = [pytest.mark.lento, pytest.mark.datos_reales]
 
 
 def test_semana_normal_11_enero():

@@ -1,0 +1,14 @@
+[
+ {
+  "trabajador_id": "eta",
+  "desde": "2027-01-11",
+  "hasta": "2027-01-17",
+  "tipo": "vacaciones"
+ },
+ {
+  "trabajador_id": "theta",
+  "desde": "2027-01-04",
+  "hasta": null,
+  "tipo": "baja"
+ }
+]

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from .calendario import minimos_dia
 from .modelo import AREAS, N_FRANJAS, Cuadrante, DatosSemana, Trabajador, Turno, franja_a_hora
@@ -14,6 +14,8 @@ MAX_HORAS_MAS_ANIO = 80.0  # horas extraordinarias al año (ET art. 35.2)
 MAX_DIA = 9.0
 MIN_TURNO = 3.0
 DESCANSO_FRANJAS = 24  # 12 h
+# Días trabajados seguidos como mucho, contando la semana anterior (api/_reglas-semana.js usa el mismo).
+MAX_DIAS_SEGUIDOS = 6
 FRANJAS_DIA = 48       # 24 h
 
 
@@ -101,6 +103,9 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
     anteriores: dict[str, list[Turno]] = defaultdict(list)
     for x in datos.historial.turnos_semana_anterior:
         anteriores[x.trabajador_id].append(x)
+    siguientes: dict[str, list[Turno]] = defaultdict(list)
+    for x in datos.historial.turnos_semana_siguiente:
+        siguientes[x.trabajador_id].append(x)
 
     for t in datos.activos():
         propios = por_persona.get(t.id, [])
@@ -127,6 +132,9 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
         for fecha, lista in sorted(por_dia.items()):
             if len(lista) > 1:
                 inc.append(Incidencia("TURNO_PARTIDO", t.id, fecha, f"{len(lista)} turnos"))
+            orden = sorted(lista, key=lambda x: x.inicio)
+            if any(b.inicio < max(a.fin for a in orden[:i + 1]) for i, b in enumerate(orden[1:])):
+                inc.append(Incidencia("TURNO_SOLAPADO", t.id, fecha, "dos turnos a la misma hora"))
             suma = sum(x.horas for x in lista)
             if suma > MAX_DIA:
                 inc.append(Incidencia("JORNADA_MAS_9H", t.id, fecha, f"{suma} h"))
@@ -148,17 +156,26 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
 
         # Descanso de 12 h entre jornadas (incluido el salto desde la semana anterior)
         jornadas: dict[date, tuple[int, int]] = {}
-        for x in anteriores.get(t.id, []) + propios:
+        for x in anteriores.get(t.id, []) + propios + siguientes.get(t.id, []):
             ini, fin = _absoluta(datos, x.fecha, x.inicio), _absoluta(datos, x.fecha, x.fin)
             if x.fecha in jornadas:
                 ini, fin = min(ini, jornadas[x.fecha][0]), max(fin, jornadas[x.fecha][1])
             jornadas[x.fecha] = (ini, fin)
         fechas = sorted(jornadas)
         for a, b in zip(fechas, fechas[1:]):
-            if (b - a).days == 1 and b >= datos.lunes:
+            if (b - a).days == 1 and b >= datos.lunes and a <= datos.dias[-1]:
                 descanso = jornadas[b][0] - jornadas[a][1]
                 if descanso < DESCANSO_FRANJAS:
                     inc.append(Incidencia("DESCANSO_12H", t.id, b, f"{descanso / 2} h de descanso"))
+
+        trabajados = {x.fecha for x in anteriores.get(t.id, [])} | set(por_dia)
+        seguidos = 0
+        for dia in (datos.lunes + timedelta(i) for i in range(-MAX_DIAS_SEGUIDOS, 7)):
+            seguidos = seguidos + 1 if dia in trabajados else 0
+            if seguidos > MAX_DIAS_SEGUIDOS and dia >= datos.lunes:
+                inc.append(Incidencia("DIAS_SEGUIDOS", t.id, dia,
+                                      f"más de {MAX_DIAS_SEGUIDOS} días seguidos contando la semana anterior"))
+                break
 
         libre = [d not in por_dia or datos.ausente(t.id, d) for d in datos.dias]
         if not any(libre[i] and libre[i + 1] for i in range(6)):
@@ -228,9 +245,13 @@ def _cobertura(c: Cuadrante, datos: DatosSemana, turnos: list[Turno]) -> list[In
             if len(quienes) > 1:
                 inc.append(Incidencia("RELEVO_EN_COCINA", None, fecha, f"cocina: {sorted(quienes)}"))
 
+        # Los de fuera puestos a mano cuentan como extras: no hacen compañía.
+        ajenos = [x for x in del_dia if x.extra and x in datos.fijos]
+        sala = lambda lista, s: any(x.inicio <= s < x.fin and x.areas[s - x.inicio] == "sala" for x in lista)  # noqa: E731
         solos = [s for s in range(N_FRANJAS)
-                 if any(h.fecha == fecha and h.area == "sala" and h.inicio <= s < h.fin for h in c.huecos)
-                 and not any(x.inicio <= s < x.fin and x.areas[s - x.inicio] == "sala" for x in del_dia)]
+                 if (sala(ajenos, s) or any(h.fecha == fecha and h.area == "sala" and h.inicio <= s < h.fin
+                                            for h in c.huecos))
+                 and not sala([x for x in del_dia if x not in ajenos], s)]
         if solos:
             inc.append(Incidencia("EXTRA_SOLO_EN_SALA", None, fecha,
                                   f"sala sin nadie de contrato, solo extras: {_tramos(solos)}"))

@@ -1,11 +1,14 @@
 from datetime import timedelta
 
+import pytest
+
 from horarios.modelo import Peticion
 from horarios.plazas import plazas_libranza, reserva_viable
 
 from fabricas import LUNES, SABADO
 
 
+@pytest.mark.datos_reales
 def test_plazas_semana_11_enero(datos):  # dos personas ausentes esa semana
     p = plazas_libranza(datos)
     dias = [datos.lunes + timedelta(i) for i in range(7)]

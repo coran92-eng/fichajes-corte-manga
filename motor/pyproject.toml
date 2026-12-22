@@ -17,4 +17,4 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["lento: pruebas de aceptación con semanas reales"]
+markers = ["lento: pruebas de aceptación con semanas reales", "datos_reales: comprueban hechos de la plantilla de verdad (se saltan sin ella)"]

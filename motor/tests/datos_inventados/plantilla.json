@@ -1,0 +1,92 @@
+{
+ "local": "Corte de Manga",
+ "trabajadores": [
+  {
+   "id": "alfa",
+   "nombre": "Alfa",
+   "areas": [
+    "sala"
+   ],
+   "horas_contrato": 40,
+   "alta": "2025-01-01"
+  },
+  {
+   "id": "beta",
+   "nombre": "Beta",
+   "areas": [
+    "sala",
+    "cocina"
+   ],
+   "horas_contrato": 40,
+   "alta": "2025-01-01"
+  },
+  {
+   "id": "gamma",
+   "nombre": "Gamma",
+   "areas": [
+    "sala"
+   ],
+   "horas_contrato": 40,
+   "alta": "2025-01-01"
+  },
+  {
+   "id": "delta",
+   "nombre": "Delta",
+   "areas": [
+    "sala"
+   ],
+   "horas_contrato": 30,
+   "alta": "2025-01-01",
+   "puede_abrir": false
+  },
+  {
+   "id": "epsilon",
+   "nombre": "Epsilon",
+   "areas": [
+    "sala"
+   ],
+   "horas_contrato": 20,
+   "alta": "2025-01-01",
+   "puede_abrir": false,
+   "solo": "tarde"
+  },
+  {
+   "id": "zeta",
+   "nombre": "Zeta",
+   "areas": [
+    "cocina"
+   ],
+   "horas_contrato": 40,
+   "alta": "2025-01-01",
+   "produccion": true,
+   "puede_abrir": false,
+   "puede_cerrar": false,
+   "turno_preferido": [
+    5,
+    21
+   ]
+  },
+  {
+   "id": "eta",
+   "nombre": "Eta",
+   "areas": [
+    "cocina"
+   ],
+   "horas_contrato": 40,
+   "alta": "2025-01-01",
+   "puede_abrir": false,
+   "preferencia": "tarde"
+  },
+  {
+   "id": "theta",
+   "nombre": "Theta",
+   "areas": [
+    "sala"
+   ],
+   "horas_contrato": 20,
+   "alta": "2025-01-01",
+   "puede_abrir": false,
+   "puede_cerrar": false
+  }
+ ]
+}

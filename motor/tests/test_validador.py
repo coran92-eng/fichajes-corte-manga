@@ -4,10 +4,13 @@ from horarios.carga import cargar_cuadrante, cargar_datos
 from horarios.modelo import Turno
 from horarios.validador import validar
 
+import pytest
+
 from conftest import DATOS, REF
 from fabricas import LUNES, codigos
 
 
+@pytest.mark.datos_reales
 def test_semana_referencia():
     datos = cargar_datos(DATOS, date(2026, 11, 16))
     got = {(i.codigo, i.trabajador_id, i.fecha) for i in validar(cargar_cuadrante(REF), datos)}
