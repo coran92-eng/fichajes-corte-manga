@@ -7,6 +7,12 @@ const urlsToCache = [
   // Identifica cada llamada a la API: sin él, las pantallas no ven datos.
   '/api-cliente.js',
   '/turno-olvidado.js',
+  // Lo demás que la pantalla de fichar necesita para arrancar sin cobertura. La dirección de app.js
+  // va con su ?v= tal cual la pide index.html (tests/precache.test.mjs lo comprueba).
+  '/app.js?v=31',
+  '/inicio-equipo.js',
+  '/sw-update.js',
+  '/config.json',
   // La pantalla del código vive encendida en el bar: se guarda junto con su
   // generador para que una caída de red no deje al equipo sin poder fichar.
   '/qr.html',
