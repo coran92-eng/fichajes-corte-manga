@@ -89,9 +89,10 @@ export async function prepararBolsa(db) {
     tipo TEXT NOT NULL, nota TEXT NOT NULL DEFAULT '', creado_en INTEGER NOT NULL, creado_por TEXT NOT NULL DEFAULT '')`);
 }
 
-const declaracionesListas = new WeakSet();   // una vez por conexión: son seis viajes a la base
 async function prepararDeclaraciones(db) {
-  if (declaracionesListas.has(db)) return;
+  // Un solo viaje a la base cuando ya está todo, que es casi siempre: cada petición abre su conexión.
+  const hay = (await db.execute("SELECT name, sql FROM sqlite_master WHERE name IN ('festivos_declaraciones', 'festivos_origen')")).rows;
+  if (hay.length === 2 && /\borigen\b/.test(hay.find((t) => t.name === 'festivos_declaraciones').sql)) return;
   await db.execute(`CREATE TABLE IF NOT EXISTS festivos_declaraciones (
     id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT NOT NULL, fecha TEXT NOT NULL, tipo TEXT NOT NULL, horas REAL NOT NULL,
     nota TEXT NOT NULL DEFAULT '', estado TEXT NOT NULL DEFAULT 'pendiente', horas_aprobadas REAL, nota_gerencia TEXT NOT NULL DEFAULT '',
@@ -103,7 +104,6 @@ async function prepararDeclaraciones(db) {
   // El festivo que gerencia elige para un día de compensación concreto.
   await db.execute(`CREATE TABLE IF NOT EXISTS festivos_origen (
     empleado TEXT NOT NULL, fecha TEXT NOT NULL, origen TEXT NOT NULL, creado_en INTEGER NOT NULL DEFAULT 0, UNIQUE (empleado, fecha))`);
-  declaracionesListas.add(db);
 }
 
 /** Los locales que hay: de los empleados y de la configuración de centros. */
