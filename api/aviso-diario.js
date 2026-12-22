@@ -7,6 +7,7 @@ import { avisarEmpleado, hayBotEmpleadosConfigurado } from "./_telegram-empleado
 import { GERENCIA, pendientesDeResumen, marcarResumidos, avisarGerencia } from "./_avisos.js";
 import { enviarPush } from "./_push.js";
 import { lineasSemana } from "./_nominas.js";
+import { diasPorRevisar } from "./_horas-contadas.js";
 import { msDeMadrid } from "./_reloj.js";
 import { claveIgual, registrarFallo, apuntarLatido, leerLatido } from "./_vigilancia.js";
 
@@ -176,10 +177,14 @@ async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerT
 
   const abiertos = await turnosSinCerrar(db, centro, inicioAyerTs, finAyerTs);
   const sinFichar = await sinFicharTeniendoHorario(db, centro, ayer, inicioAyerTs, finAyerTs);
+  // Fichó 30 min más o menos que su turno, o vino sin tener turno: lo decide gerencia en «Hoy».
+  let raros = [];
+  try { raros = (await diasPorRevisar(db, { desde: ayer, hasta: ayer, centro })).filter((d) => d.tipo !== 'sin_fichar'); }
+  catch (e) { console.error('Días que no cuadran en el resumen diario:', e); }
 
   // Nada que contar ese día: ni tareas dadas de alta, ni incidencias de
   // fichaje. No vale la pena avisar de un centro sin nada que resumir.
-  if (!r.rows.length && !abiertos.length && !sinFichar.length && !paraRevisar.length && !faltoAyer) return true;
+  if (!r.rows.length && !abiertos.length && !sinFichar.length && !raros.length && !paraRevisar.length && !faltoAyer) return true;
 
   const lineas = [`📋 <b>Resumen de ayer</b> (${ayer}) — ${escTelegram(centro)}`];
   if (faltoAyer) lineas.push('⚠️ El envío diario de ayer no se completó.');
@@ -208,7 +213,14 @@ async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerT
   }
 
   for (const h of sinFichar) {
-    lineas.push(`🚫 No fichó entrada aunque tenía horario: ${escTelegram(h.empleado)} (previsto ${String(h.hora_entrada).slice(0, 5)}–${String(h.hora_salida).slice(0, 5)})`);
+    lineas.push(`🚫 No fichó entrada aunque tenía horario: ${escTelegram(h.empleado)} (previsto ${String(h.hora_entrada).slice(0, 5)}–${String(h.hora_salida).slice(0, 5)}). Cuentan las horas de su turno: si no vino, dilo en «Hoy».`);
+  }
+
+  const hm = (m) => `${String(Math.round(m / 6) / 10).replace('.', ',')} h`;
+  for (const d of raros) {
+    lineas.push(d.tipo === 'diferencia'
+      ? `⏱️ ${escTelegram(d.empleado)} fichó ${hm(d.fichado_min)} y su turno era de ${hm(d.horario_min)}. Cuenta el turno, salvo que digas otra cosa en «Hoy».`
+      : `⏱️ ${escTelegram(d.empleado)} fichó ${hm(d.fichado_min)} sin tener turno. No cuentan hasta que lo decidas en «Hoy».`);
   }
 
   // Lo que durante el día no merecía un aviso al momento (retrasos, móviles

@@ -52,6 +52,11 @@
         .nota { color: #6b7280; font-size: 12px; line-height: 1.5; margin-top: 10px; }
         .vacio { text-align: center; padding: 28px 16px; color: #6b7280; }
         .hidden { display: none !important; }
+        .verde { background: #059669; color: white; } .rojo { background: #dc2626; color: white; }
+        .raro { padding: 10px 0; border-top: 1px solid #f3f4f6; font-size: 14px; }
+        .raro .sub { display: block; font-size: 13px; }
+        .raro .acciones { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+        details summary { cursor: pointer; padding: 10px 0; font-size: 14px; font-weight: 600; color: #374151; }
         #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: white;
             padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
         #toast.visible { opacity: 1; }
@@ -77,23 +82,30 @@
     </div>
 
     <div class="card aviso hidden" id="abiertosCard">
-        <div><b id="abiertosTexto"></b><br><span class="sub">Una entrada sin salida no suma horas. Arréglalo antes de mandar las horas.</span></div>
+        <div><b id="abiertosTexto"></b><br><span class="sub" id="abiertosNota">Una entrada sin salida no suma horas. Arréglalo antes de mandar las horas.</span></div>
         <a class="boton azul" href="/mantenimiento.html">Arreglar</a>
     </div>
 
     <div class="resumen" id="resumen"></div>
 
+    <div class="card hidden" id="rarosCard">
+        <h2 id="rarosTitulo" style="font-size:16px;margin-bottom:4px"></h2>
+        <p class="sub" style="margin-bottom:6px">Sin fichar, 30 minutos de diferencia o más, o fichado sin turno. Si no decides nada, cuenta el horario.</p>
+        <div id="raros"></div>
+    </div>
+
     <div class="card">
         <div class="tabla" id="tabla"><div class="vacio">Cargando…</div></div>
         <p class="nota">
             <b>Esperadas</b>: horas de contrato a la semana × días del periodo ÷ 7, sin contar los días de vacaciones, baja o permiso.
-            <b>Horario</b>: lo que ponía el horario validado. <b>Trabajadas</b>: lo fichado (entrada a salida, menos descansos).
+            <span id="notaCuenta"><b>Horario</b>: lo que ponía el horario validado. <b>Trabajadas</b>: lo fichado (entrada a salida, menos descansos).</span>
             <b>Diferencia</b>: trabajadas menos esperadas. Si el mes no ha terminado, todo se cuenta hasta ayer.
             <b>Registro</b>: el registro de jornada de esa persona en PDF (días, horas, cada cambio, con lo que había antes y quién lo hizo), por si lo pide Inspección.
         </p>
     </div>
 </main>
 <div id="toast"></div>
+<script src="/dias-horario.js"></script>
 <script src="/nominas.js"></script>
 <script src="sw-update.js"></script>
 </body>

@@ -33,7 +33,8 @@ import { bolsaPorRestricciones } from './_restricciones-bolsa.js';
 import { pdfCuadrante } from './_cuadrante-pdf.js';
 import { umbralesAvisos, guardarUmbrales } from './_puntualidad.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
-import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
+import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, retirarDeclaracion, elegirOrigen, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
+import { diasPorRevisar, decidirDia, quitarDecision } from './_horas-contadas.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
@@ -1020,7 +1021,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
       // Con una cuenta de unos locales (Dani), lo de sus locales; con ?todos=1, todo.
       const cuenta = cuentaDesdeReq(req);
       const locales = cuenta && q.todos !== '1' ? cuenta.locales : [];
-      const h = await verHoy(db, d.ahora(), { locales, destinoPush: cuenta ? `${GERENCIA}:${cuenta.id}` : GERENCIA });
+      const h = await verHoy(db, d.ahora(), { locales, gerencia: nivelDesdeReq(req) === 'ADMIN', destinoPush: cuenta ? `${GERENCIA}:${cuenta.id}` : GERENCIA });
       return responder([200, cuenta ? { ...h, cuenta: { nombre: cuenta.nombre, locales: cuenta.locales } } : h]);
     }
     if (req.method === 'POST' && q.accion === 'visto') {
@@ -1130,6 +1131,20 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder([200, informe]);
   }
 
+  if (q.modulo === 'horas') {
+    // Días en que lo fichado no cuadra con el horario: los decide gerencia (afecta a lo que se paga).
+    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    const por = cuentaDesdeReq(req)?.nombre || 'gerencia';
+    if (req.method === 'POST') return responder(await decidirDia(db, req.body || {}, por, req, d, d.ahora()));
+    if (req.method === 'DELETE') return responder(await quitarDecision(db, { empleado: q.empleado, fecha: q.fecha }, por, req));
+    if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
+    if (!/^\d{4}-\d{2}$/.test(String(q.mes || ''))) return responder([400, { error: 'Mes no válido (AAAA-MM)' }]);
+    const [y, m] = q.mes.split('-').map(Number);
+    const ultimo = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+    const hoy = fechaMadrid(d.ahora());
+    return responder([200, { dias: await diasPorRevisar(db, { desde: `${q.mes}-01`, hasta: hoy < ultimo ? hoy : ultimo, centro: String(q.centro || ''), ahora: d.ahora(), decididos: true }) }]);
+  }
+
   if (q.modulo === 'festivos') {
     // Bolsa de horas de festivos: la ven encargado, gerencia y cada uno la suya; la toca gerencia.
     const quien = await quienPide(db, req);
@@ -1140,11 +1155,16 @@ export async function atenderModulo(db, req, res, deps = {}) {
       if (quien.rol !== 'empleado') return responder([403, { error: 'Cada persona declara lo suyo, con su PIN.' }]);
       return responder(await declararFestivos(db, quien.nombre, req.body?.lineas, d, d.ahora()));
     }
+    if (req.method === 'DELETE' && q.accion === 'declaracion') {
+      if (quien.rol !== 'empleado') return responder([403, { error: 'Cada persona quita lo suyo; gerencia lo rechaza.' }]);
+      return responder(await retirarDeclaracion(db, quien.nombre, q.id, req));
+    }
     if (req.method !== 'GET') {
       if (!gerencia) return responder([403, { error: 'Solo gerencia cambia la bolsa de festivos.' }]);
       if (req.method === 'PUT' && q.accion === 'inicio') return responder(await guardarInicio(db, req.body || {}, req, d.ahora()));
       if (req.method === 'POST' && q.accion === 'movimiento') return responder(await apuntarMovimiento(db, req.body || {}, quien.nivel, req, d.ahora()));
       if (req.method === 'DELETE' && q.accion === 'movimiento') return responder(await borrarMovimiento(db, q.id, req));
+      if (req.method === 'POST' && q.accion === 'origen') return responder(await elegirOrigen(db, req.body || {}, quien.nivel, req, d.ahora()));
       if (req.method === 'POST' && q.accion === 'revisar') return responder(await revisarDeclaracion(db, req.body || {}, quien.nivel, req, d, d.ahora()));
       return responder([400, { error: 'Acción desconocida' }]);
     }

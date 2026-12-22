@@ -57,6 +57,30 @@ async function cargar() {
     if (!r.ok) { $('tabla').innerHTML = `<div class="vacio">${esc(datos.error || 'No se pudo cargar.')}</div>`; return; }
     ultimo = datos;
     pintar(datos);
+    cargarRaros();
+}
+
+/** Días del mes en que lo fichado no cuadra con el horario: los pendientes y los ya decididos. */
+async function cargarRaros() {
+    const card = $('rarosCard');
+    const pedido = `${mes}|${$('selCentro').value}`;
+    let dias = [];
+    if (ultimo?.por_horario) {
+        try {
+            const r = await fetch(`/api/horarios?modulo=horas&mes=${mes}&centro=${encodeURIComponent($('selCentro').value)}`);
+            if (r.ok) dias = (await r.json()).dias || [];
+        } catch { /* sin conexión: la tabla ya lo dice */ }
+    }
+    if (pedido !== `${mes}|${$('selCentro').value}`) return;
+    const pintarDia = (d) => {
+        const x = DiasHorario.describir(d);
+        return `<div class="raro"><div><b>${x.que}</b><span class="sub">${x.detalle}</span></div><div class="acciones">${x.acciones}</div></div>`;
+    };
+    const pendientes = dias.filter((d) => !d.ajuste), hechos = dias.filter((d) => d.ajuste);
+    card.classList.toggle('hidden', !dias.length);
+    $('rarosTitulo').textContent = pendientes.length ? `${pendientes.length} ${pendientes.length === 1 ? 'día no cuadra' : 'días no cuadran'} con el horario` : 'Todos los días revisados';
+    $('raros').innerHTML = pendientes.map(pintarDia).join('')
+        + (hechos.length ? `<details><summary>Ya decididos (${hechos.length})</summary>${hechos.map(pintarDia).join('')}</details>` : '');
 }
 
 /** Aviso de arriba del todo: fichajes sin conexión sin aprobar. Sin texto, se quita. */
@@ -99,7 +123,15 @@ function pintar(inf) {
     // Las visitas ya están en la fila de su local: no suman en los totales.
     const propias = filas.filter((f) => !f.visitante);
     const suma = (k, lista = propias) => lista.reduce((n, f) => n + f[k], 0);
-    const total = { esperado: suma('esperado_h'), horario: suma('horario_h'), trabajado: suma('trabajado_h') };
+    // Desde diciembre de 2026 lo trabajado es el horario: al lado se enseña lo fichado, para comparar.
+    const [otra, otraNombre] = inf.por_horario ? ['fichado_h', 'Fichadas'] : ['horario_h', 'Horario'];
+    $('notaCuenta').innerHTML = inf.por_horario
+        ? '<b>Trabajadas</b>: las horas del horario publicado, o lo que hayas decidido tú ese día. Quien no tiene horario, por lo fichado. <b>Fichadas</b>: entrada a salida, menos descansos; solo para comparar.'
+        : '<b>Horario</b>: lo que ponía el horario validado. <b>Trabajadas</b>: lo fichado (entrada a salida, menos descansos).';
+    $('abiertosNota').textContent = inf.por_horario
+        ? 'Sus horas cuentan por el horario, pero el registro de jornada se queda sin la salida. Arréglalo antes de mandar las horas.'
+        : 'Una entrada sin salida no suma horas. Arréglalo antes de mandar las horas.';
+    const total = { esperado: suma('esperado_h'), otra: suma(otra), trabajado: suma('trabajado_h') };
     // La diferencia solo tiene sentido con contrato: quien no tiene ficha no suma ni resta.
     const dif = suma('diferencia_h', propias.filter((f) => f.contrato_semanal_h));
     const fuera = filas.filter((f) => f.contrato_semanal_h && Math.abs(f.diferencia_h) >= 1).length;
@@ -132,18 +164,18 @@ function pintar(inf) {
     const hayEncima = filas.some((f) => f.por_encima_h > 0);
     const encima = (f) => (f.por_encima_h > 0 ? `<b>${num(f.por_encima_h)}</b> <small>${esc(f.por_encima_tipo)}</small>` : '—');
     $('tabla').innerHTML = `<table>
-        <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th>${hayEncima ? '<th title="Horas del horario validado por encima de su contrato, semana a semana. Jornada completa: extraordinarias. Media jornada: complementarias.">Por encima del contrato</th>' : ''}<th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
+        <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>${otraNombre}</th>${hayEncima ? '<th title="Horas del horario validado por encima de su contrato, semana a semana. Jornada completa: extraordinarias. Media jornada: complementarias.">Por encima del contrato</th>' : ''}<th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
         <tbody>${filas.map((f) => `<tr>
             <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button>${(f.otros_locales || []).map((o) => `<br><small>de ellas, ${num(o.trabajado_h)} h en ${esc(o.centro)}</small>`).join('')}</td>
             <td><b>${num(f.trabajado_h)}</b></td>
             <td>${num(f.esperado_h)}</td>
             <td>${celdaDif(f)}</td>
-            <td>${num(f.horario_h)}</td>${hayEncima ? `<td>${encima(f)}</td>` : ''}
+            <td>${num(f[otra])}</td>${hayEncima ? `<td>${encima(f)}</td>` : ''}
             <td>${f.contrato_semanal_h ? num(f.contrato_semanal_h) : '—'}</td>
             <td>${ausencias(f)}</td>
         </tr>`).join('')}</tbody>
         <tfoot><tr><td>Total</td><td>${num(total.trabajado)}</td><td>${num(total.esperado)}</td>
-            <td><span class="${dif >= 0 ? 'mas' : 'menos'}">${conSigno(dif)}</span></td><td>${num(total.horario)}</td>${hayEncima ? `<td>${num(suma('por_encima_h'))}</td>` : ''}<td></td><td></td></tr></tfoot>
+            <td><span class="${dif >= 0 ? 'mas' : 'menos'}">${conSigno(dif)}</span></td><td>${num(total.otra)}</td>${hayEncima ? `<td>${num(suma('por_encima_h'))}</td>` : ''}<td></td><td></td></tr></tfoot>
     </table>`;
     $('btnDescargar').disabled = false;
 }
@@ -200,5 +232,14 @@ $('btnDescargar').addEventListener('click', descargar);
 $('tabla').addEventListener('click', (e) => {
     const b = e.target.closest('[data-registro]');
     if (b) descargarRegistro(b.dataset.registro, b);
+});
+$('raros').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-accion]');
+    if (!b) return;
+    b.disabled = true;
+    const r = await DiasHorario.decidir(b, toast);
+    if (!r?.ok) { b.disabled = false; if (r) toast(r.datos.error || 'No se ha podido hacer.'); return; }
+    toast('Hecho');
+    cargar();
 });
 cargarCentros().then(cargar);

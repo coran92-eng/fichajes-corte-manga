@@ -2,7 +2,7 @@
  * «Mis horas»: el mes de una persona, visto por ella misma.
  *
  * Cada día que tocaba trabajar o en que fichó: su horario, lo fichado y las
- * horas, con lo que no cuadra marcado (sin fichar, sin cerrar, corregido o
+ * horas que cuentan (api/_horas-contadas.js: las del horario publicado), con lo que no cuadra marcado (sin fichar, sin cerrar, corregido o
  * con una corrección pedida). El registro de jornada tiene que estar a
  * disposición de cada trabajador (art. 34.9 ET), y es mejor que vea y pida
  * corregir un error antes del día 25 que cuando le llega la nómina.
@@ -13,6 +13,7 @@ import { horasDelMes, turnosPorAprobar, estaPorAprobar } from './_nominas.js';
 import { saldoDe } from './_vacaciones.js';
 import { bolsaDe } from './_festivos.js';
 import { propinasDe } from './_propinas.js';
+import { diasContados, CUENTA_HORARIO_DESDE } from './_horas-contadas.js';
 
 const minutosHorario = (e, s) => {
   const [he, me] = String(e).slice(0, 5).split(':').map(Number);
@@ -54,13 +55,29 @@ export async function misHoras(db, { nombre, mes, ahora = Date.now() }) {
   }
   // Lo fichado sin conexión y sin aprobar no suma en el día: va aparte.
   const finMes = new Date(Date.parse(`${ultimo}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
-  const apartados = await turnosPorAprobar(db, { nombre, desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(finMes, '00:00') });
+  const apartados = await turnosPorAprobar(db, { nombre, desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(finMes, '00:00'), ahora });
   for (const t of apartados) {
     const d = dia(fechaMadrid(t.ts));
     const min = Math.round(t.min);
     d.por_aprobar = true;
     d.por_aprobar_min = (d.por_aprobar_min || 0) + min;
     d.minutos = Math.max(0, d.minutos - min);
+  }
+  // Desde diciembre de 2026 cuentan las horas del horario, no las fichadas.
+  if (primero <= hasta && hasta >= CUENTA_HORARIO_DESDE) {
+    const contado = (await diasContados(db, { desde: primero, hasta, nombre, ahora })).get(nombre.trim().toLowerCase());
+    // Lo fichado que la app ha llevado al turno de la víspera (entró pasada la medianoche) no suma dos veces.
+    for (const d of porDia.values()) if (d.fecha >= CUENTA_HORARIO_DESDE && !contado?.dias.has(d.fecha)) d.minutos = 0;
+    for (const c of contado?.dias.values() || []) {
+      if (c.fecha < CUENTA_HORARIO_DESDE || c.por === 'fichado') continue;
+      const d = dia(c.fecha);
+      d.minutos = Math.round(c.min);
+      d.cuenta = c.por;                       // 'horario' o 'gerencia'
+      if (c.min > 0) { delete d.por_aprobar_min; }
+      if (c.en_marcha) d.en_marcha = true;
+      if (c.ajuste) d.ajuste = { minutos: c.ajuste.minutos, nota: c.ajuste.nota };
+      if (c.tipo === 'sin_turno' && !c.ajuste) d.sin_turno = true;
+    }
   }
   // Un día que tocaba trabajar sin ningún fichaje (hoy aún puede llegar).
   for (const d of porDia.values()) d.sin_fichar = d.horario_min > 0 && !d.tramos.length && d.fecha < hoy;

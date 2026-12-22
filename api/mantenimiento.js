@@ -53,6 +53,8 @@ export const COLUMNAS_CON_NOMBRE = [
   ['festivos_bolsa_inicio', 'empleado', []],
   ['festivos_declaraciones', 'empleado'],
   ['festivos_movimientos', 'empleado'],
+  ['festivos_origen', 'empleado', ['fecha']],
+  ['horas_ajustes', 'empleado', ['fecha']],
 ];
 export const TABLAS_SIN_FUSION = [];
 

@@ -182,6 +182,11 @@ function pintar(h) {
             `<button class="verde" data-accion="aprobar" data-id="${c.id}">Aprobar</button><button class="rojo" data-accion="rechazar" data-id="${c.id}">Rechazar</button>`);
     })));
 
+    bloques.push(tarjeta('Horas que no cuadran con el horario', (h.horasRaras || []).map((d) => {
+        const x = DiasHorario.describir(d);
+        return item(x.que, x.detalle, x.acciones);
+    })));
+
     const turnoTxt = (t) => t ? `${ddmm(t.fecha)} de ${esc(String(t.hora_entrada).slice(0, 5))} a ${esc(String(t.hora_salida).slice(0, 5))}` : '(ya no existe)';
     bloques.push(tarjeta('Cambios de turno', (h.cambios || []).map((c) => item(
         c.turno_companero
@@ -320,6 +325,9 @@ async function accion(b) {
         if (!motivo?.trim()) { if (motivo !== null) toast('Escribe el motivo para rechazarlo.'); b.disabled = false; return; }
         r = await api('PUT', '/api/fichajes', { id: Number(b.dataset.id), accion: 'rechazar', motivo: motivo.trim() });
         if (r.ok && r.datos.aviso) alert(r.datos.aviso);
+    } else if (a.startsWith('horas')) {
+        r = await DiasHorario.decidir(b, toast);
+        if (!r) { b.disabled = false; return; }
     } else if (a === 'validar') {
         if (!confirm(`¿Validar y publicar la semana del ${ddmm(b.dataset.lunes)}? A cada uno le llegará su horario.`)) { b.disabled = false; return; }
         const pedido = { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' };

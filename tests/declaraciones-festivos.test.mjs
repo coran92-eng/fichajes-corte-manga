@@ -31,6 +31,8 @@ const llamar = async (headers, { method = 'GET', query = {}, body = {} } = {}) =
 };
 const declarar = (h, lineas) => llamar(h, { method: 'POST', query: { accion: 'declarar' }, body: { lineas } });
 
+const T = (fecha, desde, hasta, nota = 'Turno de comidas en cocina con Maikel') => ({ tipo: 'trabajado', fecha, desde, hasta, nota });
+
 before(async () => {
   await crearEmpleados(db, [['Jecko', 'h1'], ['Paola', 'h2']]);
   await initSchema(db);
@@ -46,12 +48,14 @@ before(async () => {
 
 test('cada línea se comprueba: festivo de su local, no contado ya, fechas y horas con sentido', async () => {
   const r = await declarar(JECKO, [
-    { tipo: 'trabajado', fecha: '2025-12-25', horas: 8, nota: 'turno de comidas' },
-    { tipo: 'trabajado', fecha: '2025-12-24', horas: 8 },
-    { tipo: 'trabajado', fecha: '2026-12-08', horas: 8 },
-    { tipo: 'devuelto', fecha: '2025-03-10', horas: 8, nota: 'me lo dieron libre' },
-    { tipo: 'trabajado', fecha: '2024-12-25', horas: 8 },
-    { tipo: 'trabajado', fecha: '2025-12-26', horas: 20 },
+    { tipo: 'devuelto', fecha: '2026-01-12', horas: 8, origen: '2025-12-25' },   // sale de un festivo de este mismo envío
+    T('2025-12-25', '12:00', '20:00'),
+    T('2025-12-24', '12:00', '20:00'),
+    T('2026-12-08', '12:00', '20:00'),
+    T('2024-12-25', '12:00', '20:00'),
+    T('2025-12-26', '06:00', '23:00'),
+    T('2026-01-01', '12:00', '20:00', 'vine'),
+    { ...T('2026-01-06', '', '') },
   ]);
   assert.equal(r.statusCode, 200);
   assert.equal(r.body.aceptadas, 2);
@@ -60,10 +64,13 @@ test('cada línea se comprueba: festivo de su local, no contado ya, fechas y hor
   assert.match(err['2026-12-08'], /ya lo cuenta la app/);
   assert.match(err['2024-12-25'], /desde el 1 de enero de 2025/);
   assert.match(err['2025-12-26'], /horas/);
+  assert.match(err['2026-01-01'], /Explica qué turno/, 'sin justificar no entra');
+  assert.match(err['2026-01-06'], /qué hora a qué hora/);
+  assert.equal(r.body.errores.find((e) => e.fecha === '2025-12-24').linea, 2, 'qué línea del formulario falla');
   const aviso = (await db.execute("SELECT nivel, titulo FROM avisos_gerencia WHERE tipo = 'festivos_declarados'")).rows;
   assert.equal(aviso.length, 1);
   assert.match(aviso[0].titulo, /Jecko/);
-  const dup = await declarar(JECKO, [{ tipo: 'trabajado', fecha: '2025-12-25', horas: 8 }]);
+  const dup = await declarar(JECKO, [T('2025-12-25', '12:00', '20:00')]);
   assert.match(dup.body.errores[0].motivo, /ya lo has declarado/);
 });
 
@@ -79,22 +86,30 @@ test('lo declarado no cuenta hasta que gerencia lo revisa; «Hoy» lo enseña', 
 test('gerencia aprueba (pudiendo cambiar las horas) o rechaza; entra en la bolsa y se avisa', async () => {
   const b = await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA });
   const navidad = b.declaraciones.find((d) => d.fecha === '2025-12-25');
-  const devuelto = b.declaraciones.find((d) => d.fecha === '2025-03-10');
+  const devuelto = b.declaraciones.find((d) => d.fecha === '2026-01-12');
   assert.equal((await llamar(JECKO, { method: 'POST', query: { accion: 'revisar' }, body: { id: navidad.id, aprobar: true } })).statusCode, 403);
   assert.equal((await llamar(ENC, { method: 'POST', query: { accion: 'revisar' }, body: { id: navidad.id, aprobar: true } })).statusCode, 403);
+  const pronto = await llamar(ADMIN, { method: 'POST', query: { accion: 'revisar' }, body: { id: devuelto.id, aprobar: true } });
+  assert.equal(pronto.statusCode, 409);
+  assert.match(pronto.body.error, /no está aprobado/, 'no se recupera de un festivo sin aprobar');
   assert.equal((await llamar(ADMIN, { method: 'POST', query: { accion: 'revisar' }, body: { id: navidad.id, aprobar: true, horas: 7, nota: 'fueron 7' } })).statusCode, 200);
-  assert.equal((await llamar(ADMIN, { method: 'POST', query: { accion: 'revisar' }, body: { id: devuelto.id, aprobar: true } })).statusCode, 200);
+  const demas = await llamar(ADMIN, { method: 'POST', query: { accion: 'revisar' }, body: { id: devuelto.id, aprobar: true } });
+  assert.match(demas.body.error, /solo quedan 7 h/, 'ni más horas de las que generó');
+  assert.equal((await llamar(ADMIN, { method: 'POST', query: { accion: 'revisar' }, body: { id: devuelto.id, aprobar: true, horas: 6 } })).statusCode, 200);
   const despues = await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA });
   assert.deepEqual(despues.movimientos.filter((m) => m.tipo.startsWith('declarado')).map((m) => [m.fecha, m.tipo, m.horas]),
-    [['2025-03-10', 'declarado_devuelto', -8], ['2025-12-25', 'declarado', 7]]);
-  assert.equal(despues.saldo_h, 7);
+    [['2025-12-25', 'declarado', 7], ['2026-01-12', 'declarado_devuelto', -6]]);
+  assert.equal(despues.saldo_h, 9);
+  const g = despues.festivos_generados.find((x) => x.fecha === '2025-12-25');
+  assert.equal(g.queda_h, 1);
+  assert.deepEqual(g.usos.map((u) => [u.fecha, u.horas]), [['2026-01-12', 6]], 'cada hora recuperada, con el festivo que la generó');
   assert.ok(push.some((p) => p.a.includes('Jecko') && /festivos/i.test(p.titulo)));
   assert.equal((await verHoy(db, AHORA)).declaraciones.length, 0);
 });
 
 test('si gerencia ya metió un saldo de partida, no se puede declarar lo que ese saldo ya cubre', async () => {
   await llamar(ADMIN, { method: 'PUT', query: { accion: 'inicio' }, body: { empleado: 'Paola', inicio: '2026-11-03', saldo_inicial_h: 96 } });
-  const r = await declarar(PAOLA, [{ tipo: 'trabajado', fecha: '2025-12-25', horas: 8 }]);
+  const r = await declarar(PAOLA, [T('2025-12-25', '12:00', '20:00')]);
   assert.match(r.body.errores[0].motivo, /saldo de partida/);
 });
 
@@ -105,4 +120,26 @@ test('cada uno declara solo lo suyo y ve qué festivos puede declarar', async ()
   assert.ok(!r.body.festivos_declarables.some((f) => f.fecha === '2025-12-25'), 'ni el ya declarado');
   const ajeno = await llamar(ADMIN, { method: 'POST', query: { accion: 'declarar' }, body: { lineas: [{ tipo: 'trabajado', fecha: '2025-12-26', horas: 8 }] } });
   assert.equal(ajeno.statusCode, 403, 'se declara con el PIN de cada uno');
+});
+
+test('un día recuperado: hay que decir de qué festivo sale y no gastar más de lo que queda', async () => {
+  const D = (fecha, horas, origen) => ({ tipo: 'devuelto', fecha, horas, origen });
+  const r = await declarar(JECKO, [D('2026-02-02', 8, ''), D('2026-02-03', 8, '2025-11-01'), D('2026-02-04', 2, '2025-12-25'), D('2026-02-05', 1, '2025-12-25')]);
+  assert.deepEqual(r.body.errores.map((e) => e.linea), [0, 1, 2]);
+  assert.match(r.body.errores[0].motivo, /de qué festivo/);
+  assert.match(r.body.errores[1].motivo, /Declara antes el festivo/);
+  assert.match(r.body.errores[2].motivo, /solo te quedan 1 h/);
+  assert.equal(r.body.aceptadas, 1);
+  const otra = await declarar(JECKO, [D('2026-02-06', 1, '2025-12-25')]);
+  assert.match(otra.body.errores[0].motivo, /solo te quedan 0 h/, 'cuenta lo que ya tiene declarado sin revisar');
+});
+
+test('cada uno quita lo suyo mientras nadie lo haya revisado', async () => {
+  const b = (await llamar(JECKO, { query: { nombre: 'Jecko' } })).body;
+  const suya = b.declaraciones.find((d) => d.fecha === '2026-02-05'), revisada = b.declaraciones.find((d) => d.fecha === '2025-12-25');
+  const quitar = (h, id) => llamar(h, { method: 'DELETE', query: { accion: 'declaracion', id: String(id) } });
+  assert.equal((await quitar(PAOLA, suya.id)).statusCode, 404);
+  assert.equal((await quitar(JECKO, revisada.id)).statusCode, 409);
+  assert.equal((await quitar(JECKO, suya.id)).statusCode, 200);
+  assert.ok(!(await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA })).declaraciones.some((d) => d.fecha === '2026-02-05'));
 });

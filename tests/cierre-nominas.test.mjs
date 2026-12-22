@@ -61,21 +61,21 @@ const gestion = async (db, method, body = {}, query = {}) => {
 };
 
 // ── Un mes normal no cambia ────────────────────────────────────────────────
-test('quien solo trabaja en su local: la misma fila y la misma línea del CSV que antes', async () => {
+test('quien solo trabaja en su local: la misma fila y la misma línea del CSV que antes (hasta noviembre cuenta lo fichado)', async () => {
   const db = await nueva([['Paola']]);
-  for (const [t, f, h] of [['entrada', '2026-12-02', '10:00'], ['salida', '2026-12-02', '18:00'], ['entrada', '2026-12-05', '18:00'],
-    ['inicio_descanso', '2026-12-05', '21:00'], ['fin_descanso', '2026-12-05', '21:20'], ['salida', '2026-12-06', '01:30']]) await F(db, 'Paola', t, f, h);
-  await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Paola', ?, '2026-12-02', '10:00', '18:00', 'x', 'validado', 1)", args: [CM] });
-  await A(db, 'Paola', '2026-12-14', '2026-12-20', 'vacaciones');
-  const inf = await horasDelMes(db, { mes: '2026-12', centro: CM, ahora: ENERO });
+  for (const [t, f, h] of [['entrada', '2026-11-02', '10:00'], ['salida', '2026-11-02', '18:00'], ['entrada', '2026-11-05', '18:00'],
+    ['inicio_descanso', '2026-11-05', '21:00'], ['fin_descanso', '2026-11-05', '21:20'], ['salida', '2026-11-06', '01:30']]) await F(db, 'Paola', t, f, h);
+  await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Paola', ?, '2026-11-02', '10:00', '18:00', 'x', 'validado', 1)", args: [CM] });
+  await A(db, 'Paola', '2026-11-09', '2026-11-15', 'vacaciones');
+  const inf = await horasDelMes(db, { mes: '2026-11', centro: CM, ahora: ENERO });
   assert.deepEqual(inf.filas[0], {
-    nombre: 'Paola', rol: '', centro: CM, contrato_semanal_h: 40, contrato_mes_h: 177.1, esperado_h: 137.1, horario_h: 8,
-    trabajado_h: 15.2, diferencia_h: -121.9, turnos: 2, turnos_abiertos: 0, ausencias_dias: 7,
-    ausencias: [{ tipo: 'vacaciones', desde: '2026-12-14', hasta: '2026-12-20' }], sin_ficha: false, por_encima_h: 0, por_encima_tipo: 'extraordinarias',
+    nombre: 'Paola', rol: '', centro: CM, contrato_semanal_h: 40, contrato_mes_h: 171.4, esperado_h: 131.4, horario_h: 8,
+    trabajado_h: 15.2, fichado_h: 15.2, diferencia_h: -116.2, turnos: 2, turnos_abiertos: 0, ausencias_dias: 7,
+    ausencias: [{ tipo: 'vacaciones', desde: '2026-11-09', hasta: '2026-11-15' }], sin_ficha: false, por_encima_h: 0, por_encima_tipo: 'extraordinarias',
   });
   const [cab, linea] = aCsv(inf).split('\r\n');
   assert.ok(cab.endsWith(';Tipo;Local de origen'));
-  assert.equal(linea, 'Paola;Corte de Manga;40;137,1;8;15,2;-121,9;7;vacaciones 2026-12-14–2026-12-20;0;;;');
+  assert.equal(linea, 'Paola;Corte de Manga;40;131,4;8;15,2;-116,2;7;vacaciones 2026-11-09–2026-11-15;0;;;');
 });
 
 // ── 1. Cubrir un turno en otro local ───────────────────────────────────────
