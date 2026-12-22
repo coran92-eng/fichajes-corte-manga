@@ -183,14 +183,17 @@ async function ofrecerHorasMas(db, emp, ficha, body, d) {
     const a = minutosDeLaJornada(x.desde);
     const b = minutosDeLaJornada(x.hasta);
     if (a === null || b === null) return [400, { error: 'Hora no válida: van como HH:MM.' }];
+    // El generador va por medias horas: un tramo como 17:10–17:50 se quedaría en nada.
+    if (a % 30 || b % 30) return [400, { error: 'Las horas van en punto o y media (por ejemplo 17:00 o 17:30).' }];
     if (a >= 18 * 60) return [400, { error: 'Como pronto desde las 07:30.' }];
     if ((b === 0 ? 24 * 60 : b) > 18 * 60) return [400, { error: 'Como tarde hasta la 01:30.' }];
     if (b <= a) return [400, { error: '«Desde» tiene que ir antes que «hasta».' }];
   }
   let max = null;
   if (dias.length) {
-    max = body?.max == null || body.max === '' ? tope : Number(body.max);
-    if (!(max > 0)) return [400, { error: 'Di cuántas horas de más puedes hacer como mucho.' }];
+    // Sin valor por defecto: si no lo dice, no se le apunta el tope entero.
+    max = body?.max;
+    if (typeof max !== 'number' || !(max > 0) || !Number.isInteger(max * 2)) return [400, { error: 'Di cuántas horas de más puedes hacer como mucho.' }];
     if (max > tope) return [400, { error: `Como mucho ${tope} h esta semana.` }];
   }
   const libres = (await db.execute({
@@ -336,14 +339,16 @@ async function verGestion(db, q) {
       db.execute({ sql: `SELECT * FROM horario_huecos WHERE ${where} ORDER BY fecha, inicio`, args }),
       db.execute({ sql: `SELECT empleado, fecha, desde, hasta FROM horario_disponibilidad WHERE ${where} ORDER BY empleado, fecha`, args }),
       db.execute({ sql: `SELECT empleado, max_horas FROM horario_disponibilidad_semana WHERE ${where}`, args }),
-      db.execute('SELECT empleado, horas_contrato FROM horario_fichas'),
+      db.execute('SELECT empleado, horas_contrato, horas_mas_max FROM horario_fichas'),
     ]);
     // Quién se ofrece para hacer horas de más esa semana (Coran, 22 dic 2026).
     const clave = (n) => String(n).trim().toLowerCase();
     const contrato = new Map(fichas.rows.map((f) => [clave(f.empleado), f.horas_contrato]));
     const maxDe = new Map(maximos.rows.map((m) => [clave(m.empleado), m.max_horas == null ? null : Number(m.max_horas)]));
     const horasMas = [];
-    for (const x of disp.rows) {
+    // Si le han bajado el tope a 0, lo que ofreció ya no vale.
+    const conTope = new Set(fichas.rows.filter((f) => Number(f.horas_mas_max) > 0).map((f) => clave(f.empleado)));
+    for (const x of disp.rows.filter((r) => conTope.has(clave(r.empleado)))) {
       let fila = horasMas.find((o) => clave(o.empleado) === clave(x.empleado));
       if (!fila) {
         fila = { empleado: x.empleado, max: maxDe.get(clave(x.empleado)) ?? null, tipo: tipoHorasMas(contrato.get(clave(x.empleado))), dias: [] };

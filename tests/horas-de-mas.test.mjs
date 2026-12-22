@@ -162,6 +162,11 @@ test('cierre del mes: horas por encima del contrato en el horario, por semanas',
   // Niko (20 h): 23 h la semana del 1 de febrero, que acaba en un turno de noche.
   await H('Niko', '2027-02-01', '17:00', '23:00'); await H('Niko', '2027-02-02', '17:00', '23:00');
   await H('Niko', '2027-02-03', '17:00', '23:00'); await H('Niko', '2027-02-04', '19:00', '00:00');
+  // Carlos se había ofrecido esas dos semanas.
+  for (const lunes of ['2027-02-01', '2027-02-08']) await db.execute({
+    sql: "INSERT INTO horario_disponibilidad (centro, lunes, empleado, fecha, desde, hasta, creado_en) VALUES (?, ?, 'Carlos', ?, '07:30', '01:30', 1)",
+    args: [CENTRO, lunes, lunes],
+  });
   const inf = await horasDelMes(db, { mes: '2027-02', centro: CENTRO, ahora: Date.UTC(2027, 2, 2) });
   const de = (n) => inf.filas.find((f) => f.nombre === n);
   assert.deepEqual([de('Carlos').por_encima_h, de('Carlos').por_encima_tipo], [5, 'extraordinarias']);

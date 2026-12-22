@@ -73,6 +73,10 @@
         .mas-horas input, .mas-max input { font: inherit; padding: 7px 8px; border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #1f2937; }
         .mas-max { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; font-weight: 600; flex-wrap: wrap; }
         .mas-max input { width: 72px; }
+        /* 16px: con menos, el iPhone hace zoom al tocar la casilla. */
+        .mas-horas input, .mas-max input { font-size: 16px; }
+        .mas-dia .segmento button { min-height: 40px; }
+        .mas-max small.mas-error { color: #b91c1c; font-weight: 600; }
         .mas-max small { font-weight: 400; color: #6b7280; font-size: 12px; flex-basis: 100%; }
         .guia { font-size: 13px; line-height: 1.5; color: #374151; }
         .guia ol { padding-left: 18px; margin-top: 6px; }
@@ -98,6 +102,11 @@
         <div class="acciones"><button class="btn-principal" type="button" onclick="location.href='/'">Ir a entrar</button></div>
     </div>
 
+    <div class="card hidden" id="sinConexion">
+        <p class="sub">Sin conexión. Vuelve a intentarlo.</p>
+        <div class="acciones"><button class="btn-principal" type="button" id="btnReintentar">Reintentar</button></div>
+    </div>
+
     <div class="card hidden" id="semanaCard">
         <h2 id="semanaTitulo">Semana</h2>
         <div class="sub" id="semanaPlazo"></div>
@@ -115,10 +124,11 @@
         <p class="sub">Si esta semana quieres hacer horas de más, marca qué días puedes y a qué horas. Es voluntario: si no marcas nada, todo sigue igual.</p>
         <div id="masDias" style="margin-top:8px"></div>
         <label class="mas-max">Como mucho <input type="number" id="masMax" min="0.5" step="0.5" inputmode="decimal"> h esta semana
-            <small id="masTope"></small></label>
+            <small id="masTope"></small>
+            <small id="masError" class="mas-error hidden" role="alert"></small></label>
         <div class="acciones"><button class="btn-principal" id="btnGuardarMas" type="button" disabled>Guardar</button></div>
         <div class="reglas">
-            • Solo se te ponen si hacen falta, dentro de lo que marques. Se pagan.<br>
+            • Solo se te ponen si hacen falta. Como mínimo, esas horas caen dentro de lo que marques; el resto de la semana se reparte como siempre. Se pagan.<br>
             • Mañana: de 7:30 a 15:30. Tarde: desde las 15:30. Con «Horas» eliges tú el tramo.<br>
             • Tu descanso sigue igual: 12 h entre turnos, 2 días libres seguidos y 9 h al día como mucho.<br>
             • <span id="masTipo"></span>

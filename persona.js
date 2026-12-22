@@ -74,14 +74,25 @@ function pintar() {
         : '<div><span class="sub">Sin turnos publicados en las dos próximas semanas.</span></div>';
 }
 
+/** «9:00-17:00» → «09:00-17:00»; '' si está vacío y null si no es un turno (antes se guardaba vacío sin avisar). */
+function turnoFijo(texto) {
+    const t = String(texto || '').trim();
+    if (!t) return '';
+    const m = /^(\d{1,2}):([0-5]\d)\s*[-–]\s*(\d{1,2}):([0-5]\d)$/.exec(t);
+    if (!m || Number(m[1]) > 23 || Number(m[3]) > 23) return null;
+    return `${m[1].padStart(2, '0')}:${m[2]}-${m[3].padStart(2, '0')}:${m[4]}`;
+}
+
 async function guardarFicha() {
     const areas = [$('fSala').checked && 'sala', $('fCocina').checked && 'cocina'].filter(Boolean).join(',');
     if (!areas) return toast('Marca sala, cocina o las dos.');
     if ($('fHoras').value === '') return toast('Pon las horas de contrato.');
+    const fijo = turnoFijo($('fFijo').value);
+    if (fijo === null) return toast('Turno fijo no válido: pon algo como 10:00-18:00.');
     const r = await api('PUT', '/api/horarios?modulo=gestion&que=ficha', {
         empleado: p.nombre, centro: p.centro, areas, horas_contrato: Number($('fHoras').value),
         horas_max: $('fMax').value === '' ? null : Number($('fMax').value), produccion: $('fProd').checked,
-        puede_abrir: $('fAbre').checked, puede_cerrar: $('fCierra').checked, turno_fijo: $('fFijo').value.trim(),
+        puede_abrir: $('fAbre').checked, puede_cerrar: $('fCierra').checked, turno_fijo: fijo,
         preferencia: $('fPref').value, alta: $('fAlta').value, baja: $('fBaja').value,
     });
     toast(r.ok ? 'Contrato guardado.' : (r.datos.error || 'No se ha podido guardar.'));

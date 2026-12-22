@@ -65,6 +65,11 @@ function pintar(inf) {
     } else {
         $('periodo').textContent = `Del ${fechaCorta(inf.desde)} al ${fechaCorta(inf.hasta)}` +
             (inf.cerrado ? ' · mes cerrado' : ' · mes en curso, contado hasta ayer');
+        // La semana que aún no ha terminado no entra en «Por encima del contrato».
+        if (inf.semana_pendiente) {
+            const [, m, d] = inf.semana_pendiente.split('-');
+            $('periodo').textContent += `. Falta la semana del ${d}/${m}: aún no ha terminado.`;
+        }
     }
     const filas = inf.filas.filter((f) => f.contrato_semanal_h || f.trabajado_h || f.horario_h || f.ausencias_dias);
     const abiertos = filas.reduce((n, f) => n + f.turnos_abiertos, 0);

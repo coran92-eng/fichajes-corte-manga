@@ -54,13 +54,18 @@ def horas_objetivo(t: Trabajador, datos: DatosSemana) -> tuple[float, float]:
     return minimo, maximo
 
 
+def se_ofrecio(t: Trabajador, datos: DatosSemana) -> bool:
+    """Gerencia le ha puesto tope en la ficha y se ha ofrecido algún día esta semana."""
+    return t.horas_mas_max > 0 and any(x.trabajador_id == t.id for x in datos.disponibilidad)
+
+
 def horas_mas_permitidas(t: Trabajador, datos: DatosSemana) -> float:
     """Horas de más que puede hacer esta semana, por encima de su máximo de horas (Coran, 22 dic 2026).
 
     Solo si gerencia le ha puesto tope en la ficha y se ha ofrecido algún día. Como mucho lo que dijo esa
     semana. Jornada completa: no pasa de 80 extraordinarias en el año. Media jornada: contrato más
     complementarias tienen que quedar por debajo de la jornada completa (ET art. 12.5.c): 39,5 h."""
-    if t.horas_mas_max <= 0 or not any(x.trabajador_id == t.id for x in datos.disponibilidad):
+    if not se_ofrecio(t, datos):
         return 0.0
     tope = t.horas_mas_max
     if t.id in datos.horas_mas_pedidas:
@@ -107,7 +112,8 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
         if total > maximo + de_mas:
             inc.append(Incidencia("HORAS_EXCEDE", t.id, None, f"{total} h de {maximo} h"
                                   + (f" y {de_mas} h de más" if de_mas else "")))
-        if total > maximo:
+        # Turnos a mano de quien no se ofreció: se avisa con las reglas de siempre, no como horas de más.
+        if total > maximo and se_ofrecio(t, datos):
             fuera = sum(1 for x in propios for s in range(x.inicio, x.fin) if not datos.ofrecido(t.id, x.fecha, s)) / 2
             if fuera > maximo:
                 inc.append(Incidencia("HORAS_DE_MAS_FUERA", t.id, None,

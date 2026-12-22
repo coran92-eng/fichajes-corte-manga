@@ -14,7 +14,7 @@
  */
 import { msDeMadrid, fechaMadrid } from './_reloj.js';
 import { avisarGerencia, prepararAvisos } from './_avisos.js';
-import { horasQueTocan } from './_horas-ausencia.js';
+import { horasQueTocan, horasDeCompensacion, esCompensacion } from './_horas-ausencia.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
@@ -94,62 +94,90 @@ function diasSolapados(a, b, desde, hasta) {
   return ini > fin ? 0 : diasEntre(ini, fin) + 1;
 }
 
+const lunesDe = (f) => sumarDias(f, -((new Date(utc(f)).getUTCDay() + 6) % 7));
+const mediaHora = (x) => Math.floor(x * 2 + 0.5) / 2;
+
 /**
- * Informe de un mes ('2026-12') y un centro.
- * Si el mes no ha terminado, todo se cuenta hasta ayer.
+ * Horas que tocan en la semana con `semanal`, día a día y redondeando a media hora: la misma cuenta que
+ * horas_objetivo (motor/src/horarios/validador.py), para que el cierre no enseñe décimas que no existen.
+ * La compensación resta su jornada según el contrato, aunque `semanal` sea el máximo.
  */
+function objetivoSemana(semanal, ficha, lunes, ausencias) {
+  let naturales = 0;
+  let compensadas = 0;
+  for (let i = 0; i < 7; i++) {
+    const f = sumarDias(lunes, i);
+    if (f < (ficha.alta || '2000-01-01') || f > (ficha.baja || HASTA_ABIERTA)) { naturales++; continue; }
+    const delDia = ausencias.filter((a) => a.desde <= f && f <= (a.hasta || HASTA_ABIERTA));
+    const comp = delDia.find(esCompensacion);
+    if (comp) compensadas += horasDeCompensacion(comp, ficha.horas_contrato);
+    else if (delDia.length) naturales++;
+  }
+  return mediaHora(Math.max(0, semanal * (7 - naturales) / 7 - compensadas));
+}
+
 /**
  * Horas por encima del contrato en el horario validado (horas de más, 22 dic 2026), por semanas de lunes
- * a domingo: cuenta cada semana en el mes de su jueves, y solo si ya ha acabado (domingo ≤ «hasta»).
- * Lo esperado de cada semana descuenta vacaciones, bajas y compensaciones, como el resto del informe.
+ * a domingo: cuenta cada semana en el mes de su jueves, en cuanto pasa su domingo (aunque caiga en el mes
+ * siguiente). `pendiente`: el lunes de la semana empezada que aún no ha terminado y falta por contar.
  */
-async function porEncimaDelContrato(db, { centro, primero, ultimo, hasta, fichas, ausencias }) {
-  const lunesDe = (f) => sumarDias(f, -((new Date(utc(f)).getUTCDay() + 6) % 7));
+async function porEncimaDelContrato(db, { centro, primero, ultimo, ayer, fichas }) {
   const semanas = [];
+  let pendiente = '';
   for (let l = lunesDe(sumarDias(primero, -3)); l <= ultimo; l = sumarDias(l, 7)) {
     const jueves = sumarDias(l, 3);
-    if (jueves >= primero && jueves <= ultimo && sumarDias(l, 6) <= hasta) semanas.push(l);
+    if (jueves < primero || jueves > ultimo) continue;
+    if (sumarDias(l, 6) <= ayer) semanas.push(l);
+    else if (!pendiente && l <= ayer) pendiente = l;
   }
   const res = new Map();
-  if (!semanas.length) return res;
+  if (!semanas.length) return { porPersona: res, pendiente };
+  const desde = semanas[0];
+  const fin = sumarDias(semanas[semanas.length - 1], 6);
   const h = await db.execute({
     sql: `SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios
           WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) = 'validado'`,
-    args: [centro, semanas[0], sumarDias(semanas[semanas.length - 1], 6)],
+    args: [centro, desde, fin],
   });
   const porSemana = new Map();
   for (const x of h.rows) {
     const k = `${norm(x.empleado)}|${lunesDe(x.fecha)}`;
     porSemana.set(k, (porSemana.get(k) || 0) + minutosDeHorario(x) / 60);
   }
+  // Las ausencias de todas esas semanas, no solo las del mes natural.
+  const ausencias = (await db.execute({
+    sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [fin, desde],
+  })).rows;
   for (const [k, ficha] of fichas) {
     const semanal = Number(ficha.horas_contrato || 0);
     if (!semanal) continue;
+    const suyas = ausencias.filter((a) => norm(a.empleado) === k);
     let total = 0;
     for (const l of semanas) {
       const hechas = porSemana.get(`${k}|${l}`) || 0;
-      if (!hechas) continue;
-      const dom = sumarDias(l, 6);
-      const activos = diasSolapados(ficha.alta || '2000-01-01', ficha.baja || '9999-12-31', l, dom);
-      const suyas = (ausencias.get(k) || []).map((a) => ({ ...a, dias: diasSolapados(a.desde, a.hasta, l, dom) }));
-      total += Math.max(0, hechas - horasQueTocan(semanal, activos, suyas));
+      if (hechas) total += Math.max(0, hechas - objetivoSemana(semanal, ficha, l, suyas));
     }
     res.set(k, { horas: r1(total), tipo: semanal >= 40 ? 'extraordinarias' : 'complementarias' });
   }
-  return res;
+  return { porPersona: res, pendiente };
 }
 
 /**
  * Horas de más de una persona en una semana publicada: lo que pasa de su máximo de horas (el de su ficha
- * si tiene horas ajustables; si no, su contrato), descontando vacaciones, bajas y compensaciones.
+ * si tiene horas ajustables; si no, su contrato), descontando vacaciones, bajas y compensaciones. Solo si
+ * tiene tope de horas de más y se ofreció esa semana.
  */
 export async function horasDeMasSemana(db, { centro, lunes, empleado }) {
   const dom = sumarDias(lunes, 6);
   const ficha = (await db.execute({
-    sql: 'SELECT horas_contrato, horas_max, alta, baja FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [empleado],
+    sql: 'SELECT horas_contrato, horas_max, horas_mas_max, alta, baja FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [empleado],
   })).rows[0];
-  const base = Math.min(40, Number(ficha?.horas_max ?? ficha?.horas_contrato ?? 0));
-  if (!base) return 0;
+  const base = Math.min(40, Number(ficha?.horas_max || ficha?.horas_contrato || 0));
+  if (!base || !(Number(ficha.horas_mas_max) > 0)) return 0;
+  const oferta = await db.execute({
+    sql: 'SELECT 1 FROM horario_disponibilidad WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND lunes = ? LIMIT 1', args: [empleado, lunes],
+  });
+  if (!oferta.rows.length) return 0;
   const h = await db.execute({
     sql: `SELECT hora_entrada, hora_salida FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?
           AND LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND LOWER(TRIM(estado)) = 'validado'`,
@@ -159,11 +187,14 @@ export async function horasDeMasSemana(db, { centro, lunes, empleado }) {
   const aus = (await db.execute({
     sql: "SELECT * FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND desde <= ? AND (hasta = '' OR hasta >= ?)",
     args: [empleado, dom, lunes],
-  })).rows.map((a) => ({ ...a, dias: diasSolapados(a.desde, a.hasta || HASTA_ABIERTA, lunes, dom) }));
-  const activos = diasSolapados(ficha.alta || '2000-01-01', ficha.baja || '9999-12-31', lunes, dom);
-  return Math.max(0, Math.round((hechas - horasQueTocan(base, activos, aus)) * 2) / 2);
+  })).rows;
+  return Math.max(0, mediaHora(hechas - objetivoSemana(base, ficha, lunes, aus)));
 }
 
+/**
+ * Informe de un mes ('2026-12') y un centro.
+ * Si el mes no ha terminado, todo se cuenta hasta ayer.
+ */
 export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) throw new Error('Mes no válido (AAAA-MM)');
   const primero = `${mes}-01`;
@@ -205,7 +236,8 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
     ausencias.get(k).push({ ...a, hasta: a.hasta || HASTA_ABIERTA });
   }
 
-  const porEncima = dias_contados ? await porEncimaDelContrato(db, { centro, primero, ultimo, hasta, fichas, ausencias }) : new Map();
+  const encima = dias_contados ? await porEncimaDelContrato(db, { centro, primero, ultimo, ayer, fichas }) : { porPersona: new Map(), pendiente: '' };
+  const porEncima = encima.porPersona;
   const nombres = new Map(empleados.map((e) => [norm(e.nombre), { nombre: e.nombre, rol: e.rol || '' }]));
   for (const [k, t] of trabajado) if (!nombres.has(k)) nombres.set(k, { nombre: t.nombre, rol: '' });
 
@@ -242,7 +274,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
     });
   }
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  return { mes, centro, desde: primero, hasta, dias_mes, dias_contados, cerrado: hasta === ultimo, filas };
+  return { mes, centro, desde: primero, hasta, dias_mes, dias_contados, cerrado: hasta === ultimo, semana_pendiente: encima.pendiente, filas };
 }
 
 const coma = (x) => String(x).replace('.', ',');
@@ -265,6 +297,10 @@ export function aCsv(informe) {
       f.por_encima_h ? coma(f.por_encima_h) : '', f.por_encima_h ? f.por_encima_tipo : ''].map(celda).join(';'));
   }
   lineas.push('', celda(`Del ${informe.desde} al ${informe.hasta}${informe.cerrado ? '' : ' (mes sin cerrar)'}`));
+  if (informe.semana_pendiente) {
+    const [, m, d] = informe.semana_pendiente.split('-');
+    lineas.push(celda(`Falta la semana del ${d}/${m}: aún no ha terminado.`));
+  }
   return '﻿' + lineas.join('\r\n') + '\r\n';
 }
 

@@ -280,6 +280,15 @@ async function cargarFichas() {
     document.getElementById('rEmpleado').innerHTML = opciones;
 }
 
+/** «9:00-17:00» → «09:00-17:00»; '' si está vacío y null si no es un turno (antes se guardaba vacío sin avisar). */
+function turnoFijo(texto) {
+    const t = String(texto || '').trim();
+    if (!t) return '';
+    const m = /^(\d{1,2}):([0-5]\d)\s*[-–]\s*(\d{1,2}):([0-5]\d)$/.exec(t);
+    if (!m || Number(m[1]) > 23 || Number(m[3]) > 23) return null;
+    return `${m[1].padStart(2, '0')}:${m[2]}-${m[3].padStart(2, '0')}:${m[4]}`;
+}
+
 async function guardarFicha(i, boton) {
     const fila = document.querySelector(`#tablaFichas tr[data-i="${i}"]`);
     const v = (c) => fila.querySelector(`[data-c="${c}"]`);
@@ -288,10 +297,13 @@ async function guardarFicha(i, boton) {
         empleado: fichas[i].empleado, centro: CENTRO, areas, horas_contrato: Number(v('horas_contrato').value),
         horas_max: v('horas_max').value === '' ? null : Number(v('horas_max').value), produccion: v('produccion').checked,
         horas_mas_max: v('horas_mas_max').value === '' ? 0 : Number(v('horas_mas_max').value),
-        puede_abrir: v('puede_abrir').checked, puede_cerrar: v('puede_cerrar').checked, turno_fijo: v('turno_fijo').value.trim(),
+        puede_abrir: v('puede_abrir').checked, puede_cerrar: v('puede_cerrar').checked, turno_fijo: turnoFijo(v('turno_fijo').value),
         preferencia: v('preferencia').value, alta: v('alta').value, baja: v('baja').value,
     };
     if (!areas) { toast('Marca al menos sala o cocina'); return; }
+    // Una casilla vaciada no es un contrato de 0 h.
+    if (v('horas_contrato').value === '') { toast('Pon las horas de contrato.'); return; }
+    if (cuerpo.turno_fijo === null) { toast('Turno fijo no válido: pon algo como 10:00-18:00.'); return; }
     boton.disabled = true;
     const r = await api('PUT', { que: 'ficha' }, cuerpo, { salirSiNoAutorizado: false });
     toast(r.ok ? 'Guardado' : (r.datos.error || 'No se ha podido guardar'));

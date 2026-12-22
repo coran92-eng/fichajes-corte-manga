@@ -134,12 +134,28 @@ def test_el_informe_dice_las_horas_de_mas_y_de_que_tipo():
                dotacion())
     turnos = [Turno("a", LUNES + timedelta(i), 0, 18, ("sala",) * 18) for i in range(5)]
     turnos += [Turno("p", LUNES + timedelta(i), 0, 14, ("sala",) * 14) for i in range(5)]
+    d = _ofrece(_ofrece(d, [0], quien="a"), [0], quien="p")
     inf = informe_jornadas(Cuadrante(LUNES, tuple(turnos)), d)
     assert inf["horas_de_mas"] == {"a": {"horas": 5.0, "tipo": "extraordinarias"},
                                    "p": {"horas": 5.0, "tipo": "complementarias"}}
     # El contador del año es solo de jornada completa (las 80 h son de extraordinarias).
     con_anio = informe_jornadas(Cuadrante(LUNES, tuple(turnos)), replace(d, horas_mas_anio={"a": 12.0}))
     assert con_anio["extraordinarias_anio"] == {"a": {"horas": 17.0, "tope": 80.0}}
+
+
+def test_sin_haberse_ofrecido_los_turnos_a_mano_no_son_horas_de_mas():
+    # Turnos puestos a mano por encima de su máximo: se avisa como siempre, pero no «se ofrecieron».
+    turnos = tuple(Turno("a", LUNES + timedelta(i), 0, 18, ("sala",) * 18) for i in range(5))  # 45 h
+    sin_tope = _ofrece(_uno_que_no_llega(), [0])
+    sin_oferta = _uno_que_no_llega(horas_mas_max=8.0)
+    for d in (sin_tope, sin_oferta):
+        c = Cuadrante(LUNES, turnos)
+        cods = codigos(validar(c, d))
+        assert "HORAS_DE_MAS_FUERA" not in cods
+        assert "HORAS_EXCEDE" in cods
+        assert informe_jornadas(c, d)["horas_de_mas"] == {}
+        # Las extraordinarias del año sí las suman: se han hecho igual.
+        assert informe_jornadas(c, d)["extraordinarias_anio"]["a"]["horas"] == 5.0
 
 
 def test_la_ficha_de_la_app_trae_el_tope():

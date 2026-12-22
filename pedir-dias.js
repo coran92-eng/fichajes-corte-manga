@@ -20,6 +20,8 @@ const TRAMOS_MAS = { manana: ['07:30', '15:30'], tarde: ['15:30', '01:30'], todo
 const OPCIONES_MAS = [['no', 'No'], ['manana', 'Mañana'], ['tarde', 'Tarde'], ['todo', 'Todo'], ['horas', 'Horas']];
 let mas = {};
 let masSinGuardar = false;
+let edicionesMas = 0; // para no pisar lo que se toca mientras se está guardando
+const SIN_CONEXION = 'Sin conexión. Vuelve a intentarlo.';
 
 /** Sesión que el servidor ya no acepta (p. ej. le cambiaron el PIN): se olvida para que «entrar» pida el PIN otra vez. */
 function olvidarSesionCaducada() {
@@ -37,12 +39,17 @@ function sesion() {
 }
 
 async function api(metodo, query, cuerpo) {
-    const r = await fetch(`${API}?${new URLSearchParams(query)}`, {
-        method: metodo,
-        headers: { 'Content-Type': 'application/json', 'x-sesion-empleado': sesion()?.sesion || '' },
-        body: cuerpo ? JSON.stringify(cuerpo) : undefined,
-        cache: 'no-store',
-    });
+    let r;
+    try {
+        r = await fetch(`${API}?${new URLSearchParams(query)}`, {
+            method: metodo,
+            headers: { 'Content-Type': 'application/json', 'x-sesion-empleado': sesion()?.sesion || '' },
+            body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+            cache: 'no-store',
+        });
+    } catch {
+        return { ok: false, status: 0, datos: { error: SIN_CONEXION } };
+    }
     let datos = {};
     try { datos = await r.json(); } catch { /* sin cuerpo */ }
     return { ok: r.ok, status: r.status, datos };
@@ -157,7 +164,6 @@ function pintarHorasMas() {
         ? 'Cuentan como horas extraordinarias.' : 'Cuentan como horas complementarias.';
     const cont = document.getElementById('masDias');
     cont.innerHTML = '';
-    const tocado = () => { masSinGuardar = true; document.getElementById('btnGuardarMas').disabled = false; };
     for (const d of estado.dias) {
         const fila = document.createElement('div');
         fila.className = 'mas-dia';
@@ -208,14 +214,36 @@ function pintarHorasMas() {
     }
 }
 
+function tocado() {
+    masSinGuardar = true;
+    edicionesMas++;
+    errorMax('');
+    document.getElementById('btnGuardarMas').disabled = false;
+}
+
+/** El fallo de «Como mucho», junto a su casilla. */
+function errorMax(texto) {
+    const e = document.getElementById('masError');
+    e.textContent = texto;
+    e.classList.toggle('hidden', !texto);
+}
+
 async function guardarHorasMas() {
     const b = document.getElementById('btnGuardarMas');
     const dias = Object.entries(mas).map(([fecha, v]) => ({ fecha, desde: v.desde, hasta: v.hasta }));
+    const max = Number(String(document.getElementById('masMax').value).replace(',', '.'));
+    if (dias.length && !(max > 0 && max <= estado.horasMas.tope && Number.isInteger(max * 2))) {
+        errorMax('Di cuántas horas de más puedes hacer como mucho.');
+        return;
+    }
+    errorMax('');
     b.disabled = true;
-    const r = await api('PUT', { modulo: 'horas-mas' }, { dias, max: Number(String(document.getElementById('masMax').value).replace(',', '.')) || null });
+    const antes = edicionesMas;
+    const r = await api('PUT', { modulo: 'horas-mas' }, { dias, max });
     if (!r.ok) { toast(r.datos.error || 'No se ha podido guardar.'); b.disabled = false; return; }
     toast(dias.length ? 'Guardado. Te avisaremos con el horario.' : 'Guardado: esta semana no te ofreces.');
-    masSinGuardar = false;
+    // Si se ha tocado algo mientras se guardaba, sigue sin guardar: no se repinta encima.
+    if (edicionesMas === antes) masSinGuardar = false;
     await cargar();
 }
 
@@ -254,8 +282,13 @@ async function cargar() {
     if (!s) { mostrar('sinSesion', true); return; }
     document.getElementById('saludo').textContent = `Hola, ${s.nombre}`;
     const r = await api('GET', { modulo: 'mis-dias' });
+    mostrar('sinConexion', r.status === 0 && !estado);
     if (r.status === 401) { olvidarSesionCaducada(); mostrar('sinSesion', true); return; }
-    if (!r.ok) { toast(r.datos.error || 'No se ha podido cargar. Prueba otra vez.'); return; }
+    if (!r.ok) {
+        toast(r.datos.error || 'No se ha podido cargar. Prueba otra vez.');
+        if (estado) pintarSemana(); // devuelve los botones que se habían bloqueado al tocar
+        return;
+    }
     estado = r.datos;
     pintarSemana();
     pintarHorasMas();
@@ -317,7 +350,8 @@ async function prepararAvisos() {
         mostrar('btnProbarAviso', true);
         boton.textContent = 'Desactivar avisos';
         boton.onclick = async () => {
-            await api('DELETE', { modulo: 'push' }, { endpoint: sub.endpoint });
+            const r = await api('DELETE', { modulo: 'push' }, { endpoint: sub.endpoint });
+            if (r.status === 0) { toast(SIN_CONEXION); return; }
             await sub.unsubscribe();
             toast('Avisos desactivados');
             prepararAvisos();
@@ -358,6 +392,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnGuardarPrefs').addEventListener('click', guardarPreferencias);
     document.getElementById('btnProbarAviso').addEventListener('click', probarAviso);
     document.getElementById('btnGuardarMas').addEventListener('click', guardarHorasMas);
-    document.getElementById('masMax').addEventListener('input', () => { masSinGuardar = true; document.getElementById('btnGuardarMas').disabled = false; });
+    document.getElementById('masMax').addEventListener('input', tocado);
+    document.getElementById('btnReintentar').addEventListener('click', cargar);
     cargar();
 });

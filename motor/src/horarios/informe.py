@@ -3,7 +3,7 @@ faltan horas, para ajustar jornadas y optimizar nóminas)."""
 from __future__ import annotations
 
 from .modelo import Cuadrante, DatosSemana
-from .validador import MAX_HORAS_MAS_ANIO, MAX_SEMANA, horas_objetivo, tipo_horas_mas
+from .validador import MAX_HORAS_MAS_ANIO, MAX_SEMANA, horas_objetivo, se_ofrecio, tipo_horas_mas
 
 TOPE_SEMANAL = 40.0
 
@@ -31,16 +31,17 @@ def informe_jornadas(c: Cuadrante, datos: DatosSemana) -> dict:
                 podrian.append({"empleado": w.id, "area": area, "horas_hasta_40": libres})
     # Horas por encima de su máximo (Coran, 22 dic 2026): se pagan; extraordinarias o complementarias.
     de_mas = {}
+    excesos = {w.id: max(0.0, horas.get(w.id, 0.0) - horas_objetivo(w, datos)[1]) for w in datos.activos()}
     for w in datos.activos():
-        exceso = horas.get(w.id, 0.0) - horas_objetivo(w, datos)[1]
-        if exceso > 0:
+        exceso = excesos[w.id]
+        if exceso > 0 and se_ofrecio(w, datos):
             de_mas[w.id] = {"horas": exceso, "tipo": tipo_horas_mas(w)}
     # Extraordinarias que lleva en el año quien es de jornada completa, contando esta semana (tope: 80).
     anio = {}
     for w in datos.activos():
         if w.horas_contrato < MAX_SEMANA:
             continue
-        llevan = datos.horas_mas_anio.get(w.id, 0.0) + de_mas.get(w.id, {}).get("horas", 0.0)
+        llevan = datos.horas_mas_anio.get(w.id, 0.0) + excesos[w.id]
         if llevan > 0:
             anio[w.id] = {"horas": llevan, "tope": MAX_HORAS_MAS_ANIO}
     return {"horas": horas, "horas_sobrantes": sobrantes, "horas_que_faltan": faltan, "podrian_hacerlas": podrian,

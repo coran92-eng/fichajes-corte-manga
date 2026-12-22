@@ -19,6 +19,11 @@ pasar de 40 h; las horas se pagan (precio y forma, pendiente de la gestoría).
    qué tipo. En «Horas» (cierre del mes) sale la columna «Por encima del contrato», también en el CSV.
 5. **El empleado** ve en «Mi semana» sus horas de más de la semana publicada.
 
+**El cierre del mes compara contra las horas de CONTRATO** (no contra el máximo de la ficha), redondeadas
+a media hora como en el generador. Cada semana cuenta en el mes de su jueves en cuanto pasa su domingo;
+si aún no ha terminado, se avisa de que falta. En «Mi semana», en el informe de la semana y en el aviso
+«fuera de lo ofrecido» solo hay horas de más para quien tiene tope y se ofreció esa semana.
+
 ## Límites
 | Regla | Valor | De dónde sale |
 |---|---|---|
