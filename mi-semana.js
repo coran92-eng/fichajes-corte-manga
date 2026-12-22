@@ -16,8 +16,10 @@ const sesion = (() => { try { return JSON.parse(localStorage.getItem('sesionEmpl
 const params = new URLSearchParams(location.search);
 const fechaISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function lunesDe(d) { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return fechaISO(x); }
-const HOY = fechaISO(new Date());
-let lunes = /^\d{4}-\d{2}-\d{2}$/.test(params.get('lunes') || '') ? lunesDe(new Date(`${params.get('lunes')}T12:00:00`)) : lunesDe(new Date());
+// La jornada de hoy: hasta las 6:00 sigue siendo la de ayer, igual que «Tu día» (inicio-equipo.js).
+const jornadaDeHoy = new Date(Date.now() - 6 * 3600000);
+const HOY = fechaISO(jornadaDeHoy);
+let lunes = /^\d{4}-\d{2}-\d{2}$/.test(params.get('lunes') || '') ? lunesDe(new Date(`${params.get('lunes')}T12:00:00`)) : lunesDe(jornadaDeHoy);
 
 /** Minutos desde las 7:00 (lo de antes de las 7 es la madrugada del día siguiente), para ver quién coincide. */
 function op(hhmm) {
@@ -113,6 +115,7 @@ function moverSemana(n) {
     cargar();
 }
 
+$('btnVolver').style.minHeight = $('btnVolver').style.minWidth = '44px';
 $('btnVolver').addEventListener('click', () => { location.href = '/'; });
 $('btnAntes').addEventListener('click', () => moverSemana(-1));
 $('btnDespues').addEventListener('click', () => moverSemana(1));
