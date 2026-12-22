@@ -31,6 +31,10 @@ async function nueva(gente = [], { horas = 40 } = {}) {
   await crearEmpleados(db, gente.map(([n]) => [n, 'h']));
   for (const [n, c = CM] of gente) await db.execute({ sql: 'UPDATE empleados SET centro = ? WHERE nombre = ?', args: [c, n] });
   await initSchema(db);
+  // initSchema solo crea las tablas en la primera base de cada proceso: la de auditoría, a mano.
+  await db.execute(`CREATE TABLE IF NOT EXISTS evento_auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, tipo_evento TEXT NOT NULL, entidad TEXT NOT NULL DEFAULT '',
+    entidad_id TEXT NOT NULL DEFAULT '', empleado TEXT NOT NULL DEFAULT '', centro TEXT NOT NULL DEFAULT '', ts_servidor INTEGER NOT NULL,
+    ip TEXT NOT NULL DEFAULT '', device_id TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '')`);
   await prepararEsquemaHorarios(db, { forzar: true });
   await prepararAvisos(db);
   await db.execute(`CREATE TABLE IF NOT EXISTS fichajes (id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT NOT NULL, tipo TEXT NOT NULL,
@@ -268,22 +272,64 @@ async function conSaldo() {
 }
 const de = (db, anio, ahora = UNO, nombre = 'Paola') => saldoDe(db, { nombre, anio, ahora });
 
-test('8: lo pendiente de 2026 está en 2027, también mirándolo en diciembre', async () => {
+const confirmar = (db, datos) => guardarSaldo(db, { empleado: 'Paola', anio: 2027, ...datos });
+
+test('8: las vacaciones de 2026 se proponen y no cuentan hasta confirmarlas; los festivos a favor pasan solos', async () => {
   const db = await conSaldo();
   for (const ahora of [NOCHEVIEJA, UNO]) {
     const s = await de(db, 2027, ahora);
-    assert.deepEqual([s.vacaciones.tocan, s.vacaciones.arrastre, s.vacaciones.quedan], [30, 3, 33]);
-    assert.deepEqual([s.festivos.arrastre, s.festivos.pendientes, s.festivos.origen], [6, 6, 'automático']);
+    assert.deepEqual([s.vacaciones.arrastre, s.vacaciones.quedan, s.vacaciones.arrastre_propuesto, s.vacaciones.arrastre_sin_confirmar, s.vacaciones.dias_registrados_2026],
+      [0, 30, 3, true, 27]);
+    assert.deepEqual([s.festivos.arrastre, s.festivos.pendientes, s.festivos.origen, s.festivos.arrastre_sin_confirmar], [6, 6, 'automático', undefined]);
   }
-  assert.deepEqual([(await de(db, 2028, UNO)).vacaciones.quedan, (await de(db, 2028, UNO)).festivos.pendientes], [63, 6]);
+  await confirmar(db, { arrastre_vacaciones: '3' });
+  const s = await de(db, 2027);
+  assert.deepEqual([s.vacaciones.arrastre, s.vacaciones.quedan, s.vacaciones.arrastre_sin_confirmar], [3, 33, undefined]);
+  // Años siguientes: automático, y un número puesto lo sustituye.
+  assert.equal((await de(db, 2028)).vacaciones.quedan, 63);
+  await guardarSaldo(db, { empleado: 'Paola', anio: 2028, arrastre_vacaciones: 5 });
+  assert.equal((await de(db, 2028)).vacaciones.quedan, 35);
+  await guardarSaldo(db, { empleado: 'Paola', anio: 2028, arrastre_vacaciones: '' });
+  assert.equal((await de(db, 2028)).vacaciones.quedan, 63);
 });
 
-test('8: un cambio en una ausencia de 2026 actualiza 2027; los negativos también pasan', async () => {
+test('8: confirmar 0 vale', async () => {
   const db = await conSaldo();
-  await A(db, 'Paola', '2026-12-01', '2026-12-05', 'vacaciones'); // 32 cogidos: debe 2
-  await A(db, 'Paola', '2026-12-07', '2026-12-11', 'compensacion'); await A(db, 'Paola', '2026-12-14', '2026-12-15', 'compensacion'); // 7: debe 1 festivo
-  const s = await de(db, 2027);
-  assert.deepEqual([s.vacaciones.arrastre, s.vacaciones.quedan, s.festivos.arrastre, s.festivos.pendientes], [-2, 28, -1, -1]);
+  await confirmar(db, { arrastre_vacaciones: 0 });
+  const v = (await de(db, 2027)).vacaciones;
+  assert.deepEqual([v.quedan, v.arrastre_sin_confirmar], [30, undefined]);
+});
+
+test('8: festivos en negativo sin saldo de partida en 2026 son un dato que falta, no una deuda', async () => {
+  const db = await conSaldo();
+  await A(db, 'Nuevo', '2026-12-07', '2026-12-08', 'compensacion');
+  let f = (await de(db, 2027, UNO, 'Nuevo')).festivos;
+  assert.deepEqual([f.arrastre, f.pendientes, f.arrastre_propuesto, f.arrastre_sin_confirmar], [0, 0, -2, true]);
+  await guardarSaldo(db, { empleado: 'Nuevo', anio: 2027, festivos_previos: -2 });
+  f = (await de(db, 2027, UNO, 'Nuevo')).festivos;
+  assert.deepEqual([f.pendientes, f.arrastre_sin_confirmar], [-2, undefined]);
+  // Con saldo de partida en 2026 la deuda es real y pasa sola; un cambio en 2026 actualiza 2027.
+  await A(db, 'Paola', '2026-12-07', '2026-12-11', 'compensacion'); await A(db, 'Paola', '2026-12-14', '2026-12-15', 'compensacion');
+  assert.equal((await de(db, 2027)).festivos.pendientes, -1);
+  await A(db, 'Paola', '2026-12-01', '2026-12-05', 'vacaciones');
+  assert.equal((await de(db, 2027)).vacaciones.arrastre_propuesto, -2);
+});
+
+test('8: la lista por confirmar trae a la gente en activo y se vacía al confirmar; queda auditado', async () => {
+  const db = await conSaldo();
+  const lista = async () => (await saldosDelAnio(db, { anio: 2026, centro: CM, ahora: NOCHEVIEJA })).por_confirmar;
+  assert.deepEqual((await lista()).find((p) => p.nombre === 'Paola'),
+    { nombre: 'Paola', dias_2026: 27, vacaciones: 3, festivos: 6, festivos_sin_confirmar: false });
+  assert.equal((await saldosDelAnio(db, { anio: 2026, centro: CM, ahora: msDeMadrid('2026-11-30', '12:00') })).por_confirmar.length, 0);
+  await db.execute("UPDATE horario_fichas SET activo = 0 WHERE empleado = 'Nuevo'");
+  const res = respuesta();
+  await atenderModulo(db, peticion({ method: 'PUT', query: { modulo: 'vacaciones', accion: 'saldo' }, body: { empleado: 'Paola', anio: 2027, arrastre_vacaciones: '2' }, headers: ADMIN }), res, { ahora: () => NOCHEVIEJA });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(await lista(), []);
+  const a = (await db.execute("SELECT * FROM evento_auditoria WHERE tipo_evento = 'SALDO_ARRASTRE'")).rows;
+  assert.equal(a.length, 1);
+  assert.ok(a[0].ts_servidor > 0);
+  assert.deepEqual(JSON.parse(a[0].payload), { anio: 2027, por: 'gerencia', antes: { arrastre_vacaciones: null, festivos: null }, despues: { arrastre_vacaciones: 2, festivos: null } });
 });
 
 test('8: lo puesto a mano para 2027 sustituye al arrastre de festivos; al vaciarlo vuelve', async () => {
