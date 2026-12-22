@@ -938,7 +938,47 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 setInterval(() => { if (colaFichajes().length) enviarPendientes(); }, 30000);
 document.addEventListener('DOMContentLoaded', () => { pintarCola(); enviarPendientes(); });
 
-async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '', motivo = '', ubicacion = null) {
+// Mientras un fichaje está en marcha no se puede lanzar otro: con mala cobertura, un segundo
+// toque creaba un segundo registro. `serieFichaje` cambia al empezar y al acabar, para descartar
+// las respuestas del historial pedidas antes.
+let fichajeEnCurso = null;   // tipo que se está enviando
+let serieFichaje = 0;
+const ESPERA_FICHAJE_MS = 12000;   // pasado esto, el fichaje va a la cola sin conexión
+
+async function conFichajeEnCurso(tipo, tarea) {
+    if (fichajeEnCurso) return;
+    fichajeEnCurso = tipo;
+    serieFichaje++;
+    actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
+    try {
+        await tarea();
+    } finally {
+        fichajeEnCurso = null;
+        serieFichaje++;
+        actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
+    }
+}
+
+function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '', motivo = '') {
+    return conFichajeEnCurso(tipo, () => enviarFichaje(tipo, horaPrevista, passwordResponsable, motivo));
+}
+
+/** Los cuatro botones de fichar apagados, y «Enviando…» en el que se ha tocado. */
+function pintarEnviando() {
+    const botones = [
+        ['btnEntrada', 'entrada', 'Entrada'], ['btnSalida', 'salida', 'Salida'],
+        ['btnDescansoIni', 'inicio_descanso', 'Inicio Descanso'], ['btnDescansoFin', 'fin_descanso', 'Fin Descanso'],
+    ];
+    for (const [id, tipo, texto] of botones) {
+        const b = document.getElementById(id);
+        if (!b) continue;
+        if (fichajeEnCurso) b.disabled = true;
+        b.textContent = fichajeEnCurso === tipo ? 'Enviando…' : texto;
+    }
+}
+
+/** El envío en sí. Se llama siempre desde dentro de conFichajeEnCurso. */
+async function enviarFichaje(tipo, horaPrevista = '', passwordResponsable = '', motivo = '', ubicacion = null) {
     const empleado = document.getElementById('empleado').value;
     const btnElements = document.querySelectorAll('button');
 
@@ -949,6 +989,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
     // Sin código reciente de la tablet: se abre la cámara aquí y, leído, se sigue.
     if (hayQueLeerCodigo() && !(await leerCodigoDelBar())) return;
 
+    let corte = null;
     try {
         btnElements.forEach(btn => btn.disabled = true);
 
@@ -971,8 +1012,13 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
         if (ubicacion) fichaje.ubicacion = ubicacion;
 
         let response;
+        // Con señal mala la petición puede quedarse colgada: se corta y se guarda con el mismo
+        // id_cliente, así que si al final había llegado no se duplica.
+        const ctrl = new AbortController();
+        corte = setTimeout(() => ctrl.abort(), ESPERA_FICHAJE_MS);
         try {
             response = await fetch('/api/fichajes', {
+                signal: ctrl.signal,
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -1006,7 +1052,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
             // estar delante del iPad.
             if (data.motivo === 'qr') {
                 olvidarCodigo();
-                if (!esIpadDelLocal() && await leerCodigoDelBar()) return registrarFichaje(tipo, horaPrevista, passwordResponsable, motivo);
+                if (!esIpadDelLocal() && await leerCodigoDelBar()) return enviarFichaje(tipo, horaPrevista, passwordResponsable, motivo);
                 return;
             }
 
@@ -1015,7 +1061,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
                 if (data.pedir_ubicacion && !ubicacion) {
                     mostrarMensaje('📍 No estás en la wifi del local: comprobando tu ubicación…', 'info');
                     const u = await ubicacionDelMovil();
-                    return registrarFichaje(tipo, horaPrevista, passwordResponsable, motivo, u);
+                    return enviarFichaje(tipo, horaPrevista, passwordResponsable, motivo, u);
                 }
                 const clave = await pedirClaveResponsable({
                     titulo: 'Fuera del local',
@@ -1023,7 +1069,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
                     error: passwordResponsable ? 'Contraseña incorrecta. Prueba otra vez.' : '',
                 });
                 if (!clave) return;
-                return registrarFichaje(tipo, horaPrevista, clave, motivo, ubicacion);
+                return enviarFichaje(tipo, horaPrevista, clave, motivo, ubicacion);
             }
 
             // Sin sesión válida no se ficha, ni con contraseña de encargado:
@@ -1085,6 +1131,7 @@ async function registrarFichaje(tipo, horaPrevista = '', passwordResponsable = '
         console.error('Error al registrar:', error);
         mostrarMensaje('✗ Error al guardar. Intenta de nuevo.', 'error');
     } finally {
+        clearTimeout(corte);
         btnElements.forEach(btn => btn.disabled = false);
         actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
     }
@@ -1242,20 +1289,28 @@ function actualizarUltimaAccion() {
 
     const fetchUltimaAccion = async () => {
         try {
+            const serie = serieFichaje;
             const response = await fetch(`/api/fichajes?empleado=${encodeURIComponent(empleado)}&limit=1`);
             if (!response.ok) throw new Error();
             const data = await response.json();
+            // Pedido antes o durante un fichaje: es viejo y volvería a encender botones.
+            if (serie !== serieFichaje) return;
 
-            if (data.length > 0) {
+            // Un fichaje guardado en el móvil, más nuevo que lo que sabe el servidor, manda.
+            const pendiente = colaFichajes().map((x) => x.fichaje).filter((f) => f.empleado === empleado).pop();
+            const ultimo = pendiente && !(data[0]?.timestamp >= pendiente.timestamp)
+                ? { ...pendiente, enCola: true } : data[0];
+
+            if (ultimo) {
                 const tipos = {
                     'entrada': 'Entrada',
                     'salida': 'Salida',
                     'inicio_descanso': 'Inicio de Descanso',
                     'fin_descanso': 'Fin de Descanso'
                 };
-                lastActionEl.innerHTML = `<strong>Último registro:</strong><br>${tipos[data[0].tipo]}<br>${data[0].hora}`;
+                lastActionEl.innerHTML = `<strong>Último registro:</strong><br>${tipos[ultimo.tipo]}<br>${ultimo.hora}`;
                 lastActionEl.className = 'last-action has-data';
-                actualizarEstadoBotones(data[0].tipo, data[0]);
+                actualizarEstadoBotones(ultimo.tipo, ultimo);
                 cargarHorarioHoy(empleado);
             } else {
                 lastActionEl.innerHTML = 'No tienes registros aún';
@@ -2046,6 +2101,7 @@ function actualizarEstadoBotones(tipo, ultimo = null) {
             badge.textContent = '● Turno sin cerrar';
             badge.style.display = 'inline-block';
         }
+        pintarEnviando();
         return;
     }
 
@@ -2091,6 +2147,7 @@ function actualizarEstadoBotones(tipo, ultimo = null) {
             btnDescansoFin.disabled = true;
             if (badge) badge.style.display = 'none';
     }
+    pintarEnviando();
 }
 
 // ── Tareas operativas ─────────────────────────────────────────
@@ -2201,7 +2258,11 @@ async function confirmarSalida() {
         mostrarMensaje('Por favor selecciona tu nombre', 'error');
         return;
     }
+    // Apagados desde el primer toque: las comprobaciones de abajo tardan con mala cobertura.
+    await conFichajeEnCurso('salida', () => salidaConControles(empleado));
+}
 
+async function salidaConControles(empleado) {
     // El cuadrante manda: si aún no ha terminado su turno no se ficha, y si se
     // queda más allá de su hora tiene que explicar por qué.
     const control = await controlarSalidaConHorario(empleado);
@@ -2225,7 +2286,10 @@ async function confirmarSalida() {
 
         // Queda constancia de la salida con pendientes; el encargado lo verá.
         try {
+            const ctrl = new AbortController();
+            setTimeout(() => ctrl.abort(), 2500);
             await fetch('/api/tareas?accion=evento-salida', {
+                signal: ctrl.signal,
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -2241,7 +2305,7 @@ async function confirmarSalida() {
     // El motivo viaja con el fichaje y aparece en el panel de gerencia. No se
     // publica en el parte del turno: el relevo necesita saber que se ha
     // acabado el vermut, no a qué hora salió cada compañero.
-    await registrarFichaje('salida', control.horaPrevista, '', control.motivo);
+    await enviarFichaje('salida', control.horaPrevista, '', control.motivo);
 }
 
 // ── Panel de tareas en la pantalla de fichaje ─────────────────
@@ -3000,7 +3064,10 @@ function cerrarSalModal() {
 
 /** El turno del cuadrante al que corresponde esta salida, o null. */
 async function turnoDeLaSalida(empleado) {
-    if (!horariosCerca.length) await cargarHorarioHoy(empleado, true);
+    // Con tope: si el cuadrante no llega, la salida no puede quedarse esperando.
+    if (!horariosCerca.length) {
+        await Promise.race([cargarHorarioHoy(empleado, true), new Promise((ok) => setTimeout(ok, 6000))]);
+    }
     if (!horariosCerca.length) return null;
 
     // Si sabemos a qué hora entró, el turno es el que empezaba cerca de esa

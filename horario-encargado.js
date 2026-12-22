@@ -6,6 +6,8 @@ import { leeXlsx } from './horario-xlsx.js';
 let centroActual = '';
 let semanaActual = '';
 let empleadosList = []; // [{ nombre, rol }]
+let semanaPublicada = false;   // la semana en pantalla ya está validada
+let cargaSerie = 0;            // para descartar la carga de una semana que ya no se mira
 
 // El servidor ahora exige sesión de verdad para dar de alta/validar/borrar
 // horarios (antes no comprobaba nada). Encargado o gerencia, cualquiera vale.
@@ -268,10 +270,12 @@ function configurarEventos() {
 
 async function onCentroChange(e) {
     centroActual = e.target.value;
+    // Hasta que cargue la semana del centro nuevo no se puede enviar.
+    document.getElementById('btnEnviar').disabled = true;
+    cargaSerie++;
     if (!centroActual) {
         empleadosList = [];
         mostrarTablaVacia('Selecciona un centro para cargar los empleados');
-        document.getElementById('btnEnviar').disabled = true;
         return;
     }
     await cargarEmpleados(centroActual);
@@ -320,41 +324,49 @@ async function cargarEmpleados(centro) {
 
 // ── Carga de horario existente ────────────────────────────────
 
-async function cargarHorarioExistente() {
-    if (!centroActual || !semanaActual) return;
+async function leerSemana(centro, semana) {
+    const url = `/api/horarios?centro=${encodeURIComponent(centro)}&semana=${encodeURIComponent(semana)}`;
+    const res = await fetch(url);
+    if (res.status === 404) return [];
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+}
 
+const estaPublicada = (filas) => filas.some(h => (h.estado || '').toLowerCase() === 'validado');
+
+/** Carga y pinta la semana guardada. «Enviar» solo se enciende si la carga sale bien. */
+async function cargarHorarioExistente() {
+    if (!centroActual || !semanaActual) return false;
+
+    const serie = ++cargaSerie;
+    const btnEnviar = document.getElementById('btnEnviar');
+    btnEnviar.disabled = true;
     mostrarMensaje('Cargando horario existente...', 'info');
     try {
-        const url = `/api/horarios?centro=${encodeURIComponent(centroActual)}&semana=${encodeURIComponent(semanaActual)}`;
-        const res = await fetch(url);
-
-        let horarioExistente = [];
-        if (res.ok) {
-            horarioExistente = await res.json();
-        } else if (res.status !== 404) {
-            throw new Error(`HTTP ${res.status}`);
-        }
+        const horarioExistente = await leerSemana(centroActual, semanaActual);
+        if (serie !== cargaSerie) return false;
 
         renderTabla(horarioExistente);
-
-        // Detect validated week
-        const estaValidada = horarioExistente.some(
-            h => (h.estado || '').toLowerCase() === 'validado'
-        );
-
+        semanaPublicada = estaPublicada(horarioExistente);
         mostrarEstadoSemana(horarioExistente);
 
-        if (estaValidada) {
-            document.getElementById('btnEnviar').disabled = true;
+        if (semanaPublicada) {
             mostrarMensaje('Esta semana ya fue validada. No se puede modificar.', 'warning');
         } else {
-            document.getElementById('btnEnviar').disabled = false;
+            btnEnviar.disabled = !empleadosList.length;
             mostrarMensaje('', '');
         }
+        return true;
     } catch (err) {
+        if (serie !== cargaSerie) return false;
         console.error('Error cargando horario existente:', err);
-        renderTabla([]);
+        // Nada de tabla vacía: enviarla machacaría la semana guardada (quizá ya publicada).
+        mostrarTablaVacia('No se pudo cargar el horario guardado.<br><button type="button" id="btnReintentar" class="btn-enviar" style="margin-top:10px">Reintentar</button>');
+        document.getElementById('btnReintentar').addEventListener('click', cargarHorarioExistente);
+        document.getElementById('estadoSemanaWrapper').style.display = 'none';
+        document.getElementById('resumenSemana').style.display = 'none';
         mostrarMensaje('No se pudo cargar el horario guardado', 'error');
+        return false;
     }
 }
 
@@ -609,7 +621,6 @@ function renderTabla(horarioExistente = []) {
     renderResumenSemana();
 
     document.getElementById('leyendaRoles').style.display = 'flex';
-    document.getElementById('btnEnviar').disabled = false;
     if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
@@ -817,31 +828,47 @@ function renderResumenSemana() {
 }
 
 async function onLibreToggle(e) {
-    const cell = e.target.closest('.horario-cell');
+    const chk = e.target;
+    const cell = chk.closest('.horario-cell');
     if (!cell) return;
-    if (e.target.checked) {
-        cell.classList.add('es-libre');
-        // Si ya había un turno guardado para este día, marcarlo "Libre" no
-        // basta con dejar de enviarlo: ese turno viejo se queda tal cual en
-        // la base y "El equipo de hoy" lo seguiría contando como en horario.
-        // Se borra aquí mismo, no al pulsar "Enviar" el resto de la semana.
-        const id = cell.dataset.id;
-        if (id) {
-            try {
-                const r = await fetch(`/api/horarios?id=${encodeURIComponent(id)}`, {
-                    method: 'DELETE', headers: { 'X-Auth-Token': tokenAuth() },
-                });
-                if (siNoAutorizado(r, 'login-encargado.html')) return;
-                cell.dataset.id = '';
-            } catch {
-                mostrarMensaje('No se pudo borrar el turno existente de este día; inténtalo de nuevo.', 'error');
-            }
-        }
-    } else {
-        cell.classList.remove('es-libre');
-    }
+    cell.classList.toggle('es-libre', chk.checked);
     calcularTotalFila(cell.closest('tr'));
     renderResumenSemana();
+
+    // Si ya había un turno guardado para este día, marcarlo "Libre" no
+    // basta con dejar de enviarlo: ese turno viejo se queda tal cual en
+    // la base y "El equipo de hoy" lo seguiría contando como en horario.
+    // Se borra aquí mismo, no al pulsar "Enviar" el resto de la semana.
+    const id = cell.dataset.id;
+    if (!chk.checked || !id) return;
+
+    const deshacer = () => {
+        chk.checked = false;
+        cell.classList.remove('es-libre');
+        calcularTotalFila(cell.closest('tr'));
+        renderResumenSemana();
+    };
+    const dia = cell.dataset.fecha.split('-').reverse().slice(0, 2).join('/');
+    const pregunta = `¿Borrar el turno guardado de ${cell.dataset.empleado} del ${dia}?`;
+    const aviso = semanaPublicada
+        ? 'Esta semana ya está publicada: el equipo dejará de verlo y desde esta tabla no podrás volver a ponerlo.\n\n'
+        : '';
+    if (!confirm(aviso + pregunta)) { deshacer(); return; }
+
+    chk.disabled = true;
+    try {
+        const r = await fetch(`/api/horarios?id=${encodeURIComponent(id)}`, {
+            method: 'DELETE', headers: { 'X-Auth-Token': tokenAuth() },
+        });
+        if (siNoAutorizado(r, 'login-encargado.html')) return;
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        cell.dataset.id = '';
+    } catch {
+        deshacer();
+        mostrarMensaje('No se pudo borrar el turno de este día; inténtalo de nuevo.', 'error');
+    } finally {
+        chk.disabled = false;
+    }
 }
 
 // ── Envío del horario ─────────────────────────────────────────
@@ -937,11 +964,14 @@ async function enviarHorario() {
         }
 
         turnos.push({
-            empleado, centro: centroActual, fecha,
-            hora_entrada: entrada, hora_salida: salida,
-            semana: semanaActual,
-            rol_primera, hora_cambio, rol_segunda,
-            hora_descanso
+            cell,
+            datos: {
+                empleado, centro: centroActual, fecha,
+                hora_entrada: entrada, hora_salida: salida,
+                semana: semanaActual,
+                rol_primera, hora_cambio, rol_segunda,
+                hora_descanso
+            },
         });
     });
 
@@ -962,7 +992,7 @@ async function enviarHorario() {
     let enviados = 0;
     const total = turnos.length;
 
-    for (const turno of turnos) {
+    for (const { cell, datos: turno } of turnos) {
         mostrarMensaje(`Enviando ${enviados + 1} de ${total}...`, 'info');
 
         try {
@@ -979,6 +1009,9 @@ async function enviarHorario() {
                 errores.push(`${turno.empleado} (${turno.fecha}): ${msg}`);
             } else {
                 enviados++;
+                // El turno se guarda con id nuevo: sin él, «Libre» no borraría nada.
+                const data = await res.json().catch(() => ({}));
+                if (data.id) cell.dataset.id = data.id;
             }
         } catch (err) {
             errores.push(`${turno.empleado} (${turno.fecha}): Error de red`);
@@ -988,6 +1021,8 @@ async function enviarHorario() {
     btnEnviar.disabled = false;
 
     if (errores.length === 0) {
+        // Con fallos no se recarga: se perdería lo escrito y sin guardar.
+        if (!(await cargarHorarioExistente())) return;
         mostrarMensaje(`✓ Horario enviado para validación (${enviados} turnos)`, 'success');
     } else if (enviados > 0) {
         mostrarMensaje(
@@ -1220,6 +1255,27 @@ async function confirmarImportacion() {
     }
 
     btn.disabled = true;
+
+    // Guardar encima de una semana publicada la devuelve a «pendiente»: se avisa antes.
+    mostrarMensaje('Comprobando si la semana está publicada...', 'info');
+    let publicadas = [];
+    try {
+        for (const semana of new Set(aGuardar.map(t => t.semana))) {
+            if (estaPublicada(await leerSemana(centroActual, semana))) publicadas.push(semana.split('-W')[1]);
+        }
+    } catch {
+        btn.disabled = false;
+        mostrarMensaje('No se pudo comprobar si la semana ya está publicada. No se ha guardado nada.', 'error');
+        return;
+    }
+    if (publicadas.length && !confirm(
+        `Esta semana ya está publicada (semana ${publicadas.join(', ')}). Si guardas, los turnos del Excel `
+        + 'sustituyen a los publicados y habrá que publicarla otra vez.\n\n¿Guardar igualmente?')) {
+        btn.disabled = false;
+        mostrarMensaje('No se ha guardado nada', 'warning');
+        return;
+    }
+
     const errores = [];
     let hechos = 0;
 
@@ -1244,10 +1300,12 @@ async function confirmarImportacion() {
 
     btn.disabled = false;
     if (!errores.length) {
-        mostrarMensaje(`✓ Horario guardado: ${hechos} turnos`, 'success');
         cerrarImportacion();
-        if (semanaActual) cargarHorarioExistente();
+        if (semanaActual) await cargarHorarioExistente();
+        mostrarMensaje(`✓ Horario guardado: ${hechos} turnos`, 'success');
     } else {
+        // La tabla se pone al día con lo que sí se guardó (cambian los id).
+        if (hechos && semanaActual) await cargarHorarioExistente();
         mostrarMensaje(`${hechos} guardados. Fallaron ${errores.length}: ${errores.slice(0, 3).join(' | ')}`, 'warning');
     }
 }
