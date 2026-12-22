@@ -183,7 +183,7 @@ test('la pasada del motor queda apuntada al llamar al reloj (aunque el reloj aca
 });
 
 test('solo se despierta al motor para los locales que ya lleva (nunca empieza uno nuevo)', async () => {
-  await db.execute({ sql: "INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola', 'La Sastrería', 'sala', 40)" });
+  await db.execute("INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola', 'La Sastrería', 'sala', 40)");
   await reloj();                       // sin semanas: solo Corte de Manga
   assert.deepEqual(llamadas.map((l) => l[1].inputs.centro), [CM]);
 });
