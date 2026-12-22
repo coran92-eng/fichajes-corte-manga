@@ -31,7 +31,7 @@ const llamar = async (headers, { method = 'GET', query = {}, body = {} } = {}) =
 };
 const declarar = (h, lineas) => llamar(h, { method: 'POST', query: { accion: 'declarar' }, body: { lineas } });
 
-const T = (fecha, desde, hasta, nota = 'Turno de comidas en cocina con Maikel') => ({ tipo: 'trabajado', fecha, desde, hasta, nota });
+const T = (fecha, desde, hasta, nota = 'Turno de comidas en cocina') => ({ tipo: 'trabajado', fecha, desde, hasta, nota });
 
 before(async () => {
   await crearEmpleados(db, [['Jecko', 'h1'], ['Paola', 'h2']]);

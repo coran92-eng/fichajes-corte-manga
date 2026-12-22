@@ -508,7 +508,7 @@ export async function declararFestivos(db, nombre, lineas, deps = {}, ahora = Da
     if (tipo === 'trabajado' && !(HORA_VALIDA.test(desde) && HORA_VALIDA.test(hasta) && desde !== hasta)) { mal('Pon de qué hora a qué hora trabajaste.'); continue; }
     const horas = r2(tipo === 'trabajado' ? minutosTurno(desde, hasta) / 60 : Number(l?.horas));
     if (!(horas >= 0.5 && horas <= 16)) { mal('Las horas tienen que ser entre 0,5 y 16.'); continue; }
-    if (tipo === 'trabajado' && nota.length < NOTA_MIN) { mal('Explica qué turno hiciste (con quién estabas, qué pasó…): sin eso no se puede comprobar.'); continue; }
+    if (tipo === 'trabajado' && nota.length < NOTA_MIN) { mal('Explica qué turno hiciste y en qué puesto: sin eso no se puede comprobar.'); continue; }
     if (tipo === 'devuelto') {
       if (!origen) { mal('Elige de qué festivo salen esas horas.'); continue; }
       if (fecha <= origen) { mal('Ese día es anterior al festivo del que dices que sale.'); continue; }

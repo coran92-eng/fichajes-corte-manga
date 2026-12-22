@@ -227,7 +227,7 @@ function prepararDeclarar(cont, b, alCambiar, aviso) {
             <label>De<input type="time" data-c="desde"></label>
             <label>A<input type="time" data-c="hasta"></label>
             <small class="todo" data-total style="color:#047857;font-weight:600;font-size:13px"></small>
-            <label class="todo">Explícalo: qué turno hiciste y con quién estabas<textarea data-c="nota" rows="2" maxlength="300" placeholder="Turno de noche en sala con Maikel. Cerré yo."></textarea></label>`
+            <label class="todo">Explícalo: qué turno hiciste y en qué puesto<textarea data-c="nota" rows="2" maxlength="300" placeholder="Turno de noche en sala. Me quedé a cerrar."></textarea></label>`
             : `${cab('Día que ya recuperé')}
             <label>Qué día libraste<input type="date" data-c="fecha"></label>
             <label>Cuántas horas<input type="number" data-c="horas" min="0.5" max="16" step="0.25" inputmode="decimal" placeholder="8"></label>
