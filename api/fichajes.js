@@ -854,10 +854,17 @@ export default async function handler(req, res) {
         conditions.push("timestamp < ?");
         args.push(hasta);
       }
+      // Página siguiente: lo que va después de la última fila recibida (su timestamp y su id, que
+      // desempata a los que ficharon en el mismo instante).
+      const antes = entero(req.query.antes_de), antesId = entero(req.query.antes_id);
+      if (antes !== undefined && antesId !== undefined) {
+        conditions.push("(timestamp < ? OR (timestamp = ? AND id < ?))");
+        args.push(antes, antes, antesId);
+      }
 
       let query = "SELECT * FROM fichajes";
       if (conditions.length) query += " WHERE " + conditions.join(" AND ");
-      query += " ORDER BY timestamp DESC";
+      query += " ORDER BY timestamp DESC, id DESC";
 
       // Techo siempre presente: sin él, una llamada sin filtros se traía la
       // tabla entera y crecía con el uso hasta colgar la pantalla. Va inline

@@ -10,6 +10,7 @@
     <title>Horario de Turno - Fichaje</title>
     <script src="/vendor/lucide.js" defer></script>
     <script src="auth-cliente.js"></script>
+    <script src="/sesion-volver.js"></script>
     <script>
         // Auth check — encargado token O admin token (el dueño también puede acceder)
         exigirSesion('login-encargado.html');
@@ -142,7 +143,7 @@
             padding: 10px 14px;
             border: 2px solid #e5e7eb;
             border-radius: 8px;
-            font-size: 14px;
+            font-size: 16px;
             font-family: inherit;
             background: white;
             color: #1f2937;
@@ -363,7 +364,8 @@
         .rol1-lbl { font-weight: 600; }
         .rol1-row .sel-rol1 {
             padding: 2px 4px;
-            font-size: 12px;
+            /* 16px o más: con menos, iOS amplía la pantalla al tocar el campo. */
+            font-size: 16px;
             border: 1px solid #d1d5db;
             border-radius: 5px;
             background: white;
@@ -488,6 +490,8 @@
             background: #fef3c7; color: #92400e;
         }
         .import-aviso.error { background: #fee2e2; color: #7f1d1d; }
+        .import-ausente { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+        .import-ausente select { font-size: 16px; padding: 4px 8px; border-radius: 6px; border: 1px solid #d1d5db; background: white; color: #1f2937; }
         .import-aviso.ok { background: #d1fae5; color: #065f46; }
         @media (prefers-color-scheme: dark) {
             .import-titulo { color: #e5e7eb; }
@@ -519,12 +523,12 @@
         .descanso-panel .desc-lbl { font-size: 12px; }
         .descanso-panel .desc-suf { color: #9ca3af; }
         .descanso-panel .inp-descanso {
-            width: 80px;
+            width: 100px;
             padding: 3px 5px;
             border: 1px solid #d1d5db;
             border-radius: 5px;
             font-family: 'Courier New', monospace;
-            font-size: 12px;
+            font-size: 16px;
             background: white;
             color: #1f2937;
         }
@@ -559,12 +563,12 @@
         }
         .cambio-panel .cambio-lbl { font-weight: 700; color: #9ca3af; }
         .cambio-panel .inp-cambio {
-            width: 80px;
+            width: 100px;
             padding: 3px 5px;
             border: 1px solid #d1d5db;
             border-radius: 5px;
             font-family: 'Courier New', monospace;
-            font-size: 12px;
+            font-size: 16px;
             background: white;
             color: #1f2937;
         }
@@ -572,7 +576,7 @@
             padding: 3px 4px;
             border: 1px solid #d1d5db;
             border-radius: 5px;
-            font-size: 12px;
+            font-size: 16px;
             background: white;
             color: #1f2937;
             cursor: pointer;
@@ -587,6 +591,10 @@
             cursor: pointer;
             line-height: 1;
         }
+        /* «display: flex» gana al atributo hidden: sin esto, los campos «ocultos» se veían y lo escrito
+           en ellos se perdía al enviar. */
+        .cambio-panel[hidden], .descanso-panel[hidden] { display: none; }
+
         tr.rol-cocina .td-empleado { border-left: 4px solid #f97316; }
         tr.rol-sala   .td-empleado { border-left: 4px solid #3b82f6; }
         tr.rol-mixto  .td-empleado { border-left: 4px solid #a855f7; }
@@ -862,6 +870,8 @@
 
             .filtros {
                 flex-direction: column;
+                flex-wrap: nowrap;      /* si no, las listas se salen de la pantalla */
+                align-items: stretch;
                 gap: 12px;
             }
 
@@ -943,6 +953,7 @@
                 </div>
             </div>
             <div id="importAvisos"></div>
+            <div id="importCambios"></div>
             <div class="tabla-import-wrapper"><div id="importTabla"></div></div>
         </div>
 
