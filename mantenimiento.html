@@ -192,6 +192,33 @@
             <div id="centrosResumen"><div class="vacio">Comprobando…</div></div>
         </div>
 
+        <div class="bloque">
+            <h2><i data-lucide="file-spreadsheet" style="width:17px;height:17px"></i>Registro de jornada</h2>
+            <p class="ayuda">
+                Las entradas, salidas y descansos de toda la plantilla en un archivo para Excel,
+                y otro con cada cambio hecho después de fichar. Es lo que se entrega a Inspección
+                si lo pide. Hasta 4 años de una vez.
+            </p>
+            <div class="fila-fusion">
+                <div class="campo"><label for="regDesde">Desde</label><input type="date" id="regDesde"></div>
+                <div class="campo"><label for="regHasta">Hasta</label><input type="date" id="regHasta"></div>
+                <div class="campo"><label for="regLocal">Local</label><select id="regLocal"><option value="">Todos</option></select></div>
+                <button class="btn-fusion" id="btnRegistro">Preparar</button>
+            </div>
+            <div id="regSalida" style="margin-top:12px;display:flex;gap:10px;flex-wrap:wrap;font-size:14px"></div>
+        </div>
+
+        <div class="bloque">
+            <h2><i data-lucide="hard-drive-download" style="width:17px;height:17px"></i>Copia de seguridad</h2>
+            <p class="ayuda">
+                Guarda en este aparato una copia de todos los datos de la app. Hazla una vez al mes.
+                Lleva datos personales de la plantilla: guárdala en un sitio privado y no la envíes
+                por chat. No incluye los PIN ni las llaves.
+            </p>
+            <button class="btn-ok" id="btnCopia">Descargar copia de seguridad</button>
+            <div id="copiaSalida" style="margin-top:12px;font-size:14px"></div>
+        </div>
+
         <p class="nota-final">
             Todo lo que se hace aquí queda registrado en la auditoría con la fecha y el detalle.
         </p>
@@ -604,7 +631,104 @@
             }
         }
 
+        // ── registro de jornada y copia de seguridad (api/_copia.js) ──
+        async function leer(query) {
+            const r = await fetch(`/api/mantenimiento?${new URLSearchParams(query)}`, { headers: { 'X-Auth-Token': TOKEN_ADMIN } });
+            if (siNoAutorizado(r, 'login.html')) throw new Error('Vuelve a entrar.');
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || 'No se ha podido leer. Prueba otra vez.');
+            return d;
+        }
+
+        /** Un enlace para guardar el archivo (y se pulsa solo si es uno). */
+        function enlace(caja, nombre, texto, tipo, pulsar) {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([texto], { type: tipo }));
+            a.download = nombre;
+            a.textContent = `Guardar ${nombre}`;
+            caja.appendChild(a);
+            if (pulsar) a.click();
+        }
+
+        const diaDeHoy = () => new Date().toLocaleDateString('sv-SE');
+
+        async function prepararRegistroCsv() {
+            const desde = document.getElementById('regDesde').value;
+            const hasta = document.getElementById('regHasta').value;
+            const local = document.getElementById('regLocal').value;
+            const caja = document.getElementById('regSalida');
+            if (!desde || !hasta || desde > hasta) { caja.textContent = 'Elige las dos fechas, en orden.'; return; }
+            const limite = new Date(`${desde}T00:00:00Z`);
+            limite.setUTCFullYear(limite.getUTCFullYear() + 4);
+            if (new Date(`${hasta}T00:00:00Z`) >= limite) { caja.textContent = 'Como mucho 4 años de una vez.'; return; }
+
+            const btn = document.getElementById('btnRegistro');
+            btn.disabled = true;
+            try {
+                const filas = [], cambios = new Set();   // un cambio a caballo de dos meses llega dos veces
+                let cabecera = '', cabeceraCambios = '';
+                for (let ini = desde; ini <= hasta;) {
+                    const [a, m] = ini.split('-').map(Number);
+                    const finMes = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+                    const fin = finMes < hasta ? finMes : hasta;
+                    caja.textContent = `Preparando ${String(m).padStart(2, '0')}/${a}…`;
+                    const d = await leer({ accion: 'registro-csv', desde: ini, hasta: fin, centro: local });
+                    cabecera = d.cabecera; cabeceraCambios = d.cabecera_cambios;
+                    filas.push(...d.filas);
+                    d.cambios.forEach(c => cambios.add(c));
+                    ini = new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 10);
+                }
+                caja.textContent = `${filas.length} turnos y ${cambios.size} cambios. `;
+                const csv = lineas => '\uFEFF' + lineas.join('\r\n') + '\r\n';   // la marca BOM: Excel lee bien los acentos
+                const sufijo = `${desde}_a_${hasta}.csv`;
+                enlace(caja, `registro-jornada_${sufijo}`, csv([cabecera, ...filas]), 'text/csv;charset=utf-8');
+                enlace(caja, `registro-cambios_${sufijo}`, csv([cabeceraCambios, ...cambios]), 'text/csv;charset=utf-8');
+            } catch (e) {
+                caja.textContent = e.message || 'Error de conexión';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function descargarCopia() {
+            const btn = document.getElementById('btnCopia');
+            const caja = document.getElementById('copiaSalida');
+            btn.disabled = true;
+            try {
+                const copia = await leer({ accion: 'copia-indice' });
+                for (const [i, t] of copia.tablas.entries()) {
+                    caja.textContent = `Copiando ${i + 1} de ${copia.tablas.length}…`;
+                    t.filas = [];
+                    for (let desde = 0; desde !== null;) {
+                        const d = await leer({ accion: 'copia-tabla', tabla: t.nombre, desde });
+                        t.columnas = d.columnas;
+                        t.filas.push(...d.filas);
+                        desde = d.siguiente;
+                    }
+                }
+                caja.textContent = 'Copia lista. ';
+                enlace(caja, `copia-fichajes-${diaDeHoy()}.json`, JSON.stringify(copia), 'application/json', true);
+            } catch (e) {
+                caja.textContent = `La copia no está completa: ${e.message || 'error de conexión'}`;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function cargarLocales() {
+            try {
+                const cfg = await (await fetch('/config.json')).json();
+                document.getElementById('regLocal').insertAdjacentHTML('beforeend',
+                    (cfg.centros || []).map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join(''));
+            } catch { /* sin lista: se exportan todos */ }
+        }
+
         document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('btnRegistro').addEventListener('click', prepararRegistroCsv);
+            document.getElementById('btnCopia').addEventListener('click', descargarCopia);
+            document.getElementById('regDesde').value = `${diaDeHoy().slice(0, 8)}01`;
+            document.getElementById('regHasta').value = diaDeHoy();
+            cargarLocales();
             if (typeof lucide !== 'undefined') lucide.createIcons();
             document.getElementById('btnVolver').addEventListener('click', () => {
                 window.location.href = 'admin.html';

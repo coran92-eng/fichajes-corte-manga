@@ -1,14 +1,13 @@
 # Creador de horarios automático: cómo está montado
 
-**No hay que configurar nada.** Todo se pone en marcha solo al juntar esta rama con `main`.
-Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
+**No hay que configurar nada** para que funcione. Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 
 ## Cómo funciona
-1. **Cada hora** (a y 7), GitHub ejecuta el motor (`.github/workflows/horarios.yml`): abre los plazos que tocan, cierra los vencidos, genera y avisa.
+1. **Cada 15 minutos** (GitHub no garantiza la hora), GitHub ejecuta el motor (`.github/workflows/horarios.yml`): abre los plazos que tocan, cierra los vencidos, genera y avisa.
 2. El plazo de la semana del lunes S abre el **lunes S − 4 semanas a las 10:00** y cierra el **domingo siguiente a las 23:59**. Al abrir, aviso a todo el equipo; al generar, aviso a gerencia por Telegram con el informe de horas.
-3. El horario generado aparece en **Horario de turno** como pendiente (el encargado lo puede retocar). Gerencia lo valida en **Administración → Horarios**, como siempre, y a cada uno le llega «Ya está tu horario».
-4. Gerencia y encargado: **Horario de turno → Automático**. Empleados: **Pedir días y preferencias** en la pantalla principal.
-5. «Abrir plazo ya» y «Generar ahora» se hacen en la siguiente pasada del motor (como mucho, una hora).
+3. El horario generado aparece en **Horario de turno** como pendiente (el encargado lo puede retocar). Gerencia lo valida en **Horarios**, como siempre, y a cada uno le llega «Ya está tu horario».
+4. Gerencia y encargado: **Horario de turno → Automático**. Empleados: **Pedir días** en la pantalla principal.
+5. «Abrir plazo ya» y «Generar ahora» se hacen en la siguiente pasada del motor (al momento si está `GITHUB_DISPATCH_TOKEN`).
 
 ## Por qué no hacen falta secretos
 - **Base de datos:** el motor no tiene la llave de Turso. Habla con la app (`/api/horarios?modulo=motor`) con el token que GitHub da a cada ejecución; la app comprueba la firma de GitHub y solo acepta este workflow en `main` de este repositorio, y solo le deja tocar las tablas de horarios (`api/_horarios-motor.js`).
@@ -28,7 +27,7 @@ Diseño y plan: `docs/superpowers/specs/` y `docs/superpowers/plans/`.
 
 ## Al equipo
 1. Abrir la app de Fichajes en el móvil y **añadirla a la pantalla de inicio** (en iPhone: Safari → Compartir → Añadir a pantalla de inicio).
-2. Entrar con su PIN → **Pedir días y preferencias** → rellenar **Mis preferencias** y tocar **Activar avisos**.
+2. Entrar con su PIN → **Pedir días** → rellenar **Lo que te suele ir mejor** y tocar **Activar avisos**.
 
 ## Si algo falla
 - Registro de cada pasada: GitHub → **Actions** → **Horarios automáticos**. Si la app rechaza el token, sale «No autorizado» con el motivo.
