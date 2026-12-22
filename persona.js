@@ -64,7 +64,7 @@ function pintar() {
 
     const v = p.saldo?.vacaciones;
     $('saldo').innerHTML = v ? [
-        ['Vacaciones quedan', `${num(v.quedan)} de ${num(v.tocan)}`], ['Cogidas · planificadas', `${v.cogidas} · ${v.planificadas}`],
+        ['Vacaciones quedan', `${num(v.quedan)} de ${num(v.tocan)}${v.arrastre ? ` <small>(de ${new Date().getFullYear() - 1}: ${num(v.arrastre)} días)</small>` : ''}`], ['Cogidas · planificadas', `${v.cogidas} · ${v.planificadas}`],
         ['Semanas · sueltos', `${v.semanas_completas} · ${v.sueltos}`],
     ].map(([t, x]) => `<div class="dato"><span>${t}</span><b>${x}</b></div>`).join('') : '<div class="vacio">Sin datos.</div>';
 

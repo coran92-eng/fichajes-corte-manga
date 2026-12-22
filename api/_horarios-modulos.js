@@ -482,6 +482,14 @@ function refuerzoEnFranjas(r = {}) {
   return { desde, hasta, area, personas };
 }
 
+const NOMBRE_AUSENCIA = {
+  vacaciones: { apuntada: 'vacaciones apuntadas', suya: 'sus vacaciones' },
+  baja: { apuntada: 'una baja apuntada', suya: 'su baja' },
+  compensacion: { apuntada: 'una compensación apuntada', suya: 'su compensación' },
+};
+const fechaCortaEs = (f) => new Date(`${f}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '');
+const tramoAusencia = (a) => (a.hasta ? `del ${fechaCortaEs(a.desde)} al ${fechaCortaEs(a.hasta)}` : `desde el ${fechaCortaEs(a.desde)}, sin fecha de vuelta`);
+
 async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   const q = req.query || {};
   const b = req.body || {};
@@ -569,10 +577,22 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     // Compensación de festivo: horas que gasta cada día (vacío = las de su turno ese día, o su contrato ÷ 5).
     const horasDia = tipo === 'compensacion' && b.horas_dia !== '' && b.horas_dia != null && Number(b.horas_dia) > 0 ? Number(b.horas_dia) : null;
     await prepararBolsa(db);
+    const pisadas = (await db.execute({
+      sql: `SELECT tipo, desde, hasta FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
+            AND desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde`,
+      args: [b.empleado, b.hasta || '9999-12-31', b.desde],
+    })).rows;
+    const repetida = pisadas.find((a) => a.tipo === tipo);
+    if (repetida) return [409, { error: `${String(b.empleado).trim()} ya tiene ${NOMBRE_AUSENCIA[tipo].apuntada} ${tramoAusencia(repetida)}. Quítala antes si quieres cambiar las fechas.` }];
     await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo, horas_dia) VALUES (?, ?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo, horasDia] });
     // La norma es que no libren dos a la vez: se apunta igual, pero se dice con quién coincide.
     let avisos = [];
     try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
+    // Encima de otra de distinto tipo: vale, pero cada día cuenta una sola vez (baja, luego compensación, luego vacaciones).
+    for (const a of pisadas) {
+      const gana = [tipo, a.tipo].includes('baja') ? 'baja' : 'compensación';
+      avisos.push(`Se pisa con ${NOMBRE_AUSENCIA[a.tipo]?.suya || 'otra ausencia'} ${tramoAusencia(a)}: esos días cuentan como ${gana}.`);
+    }
     if (tipo === 'compensacion') {
       try { avisos.push(...await avisoSaldoCompensacion(db, { empleado: b.empleado }, d.ahora())); } catch { /* sin datos */ }
     }

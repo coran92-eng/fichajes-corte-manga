@@ -63,7 +63,7 @@ test('cada local tiene sus festivos oficiales; lo que ya estaba apuntado se resp
   assert.ok(cm.some((f) => f.fecha === '2026-09-24') && !mdr.some((f) => f.fecha === '2026-09-24'), 'la Mercè, solo Barcelona');
   assert.ok(mdr.some((f) => f.fecha === '2026-05-15') && !cm.some((f) => f.fecha === '2026-05-15'), 'San Isidro, solo Madrid');
   assert.ok(cm.some((f) => f.fecha === '2026-12-08') && mdr.some((f) => f.fecha === '2026-12-08'), 'la Inmaculada, los dos');
-  assert.equal(cm.length, 14 + 12, '14 en 2026 y los 12 ya oficiales de 2027');
+  assert.equal(cm.length, 14 + 14, '14 en 2026 y 14 en 2027 (con los dos locales)');
   const navidad = (await db.execute("SELECT nombre, modo, centros FROM horario_festivos WHERE fecha = '2026-12-25'")).rows[0];
   assert.deepEqual([navidad.nombre, navidad.modo, navidad.centros], ['Navidad', 'normal', '']);
   const antes = (await db.execute('SELECT COUNT(*) AS n FROM horario_festivos')).rows[0].n;
@@ -103,7 +103,7 @@ test('en Madrid cuentan los festivos de Madrid, no los de Barcelona', async () =
 });
 
 test('al apuntar una compensación que no le llega con su saldo, se avisa', async () => {
-  const r = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Jecko', desde: '2027-02-01', hasta: '2027-02-14', tipo: 'compensacion' } }, 'gestion');
+  const r = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Jecko', desde: '2027-02-01', hasta: '2027-02-21', tipo: 'compensacion' } }, 'gestion'); // 3 semanas = 15 días
   assert.equal(r.statusCode, 200);
   assert.ok(r.body.avisos.some((a) => /no le llega/i.test(a)), JSON.stringify(r.body.avisos));
 });

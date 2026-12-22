@@ -591,7 +591,9 @@
                 if (siNoAutorizado(r, 'login.html')) return;
                 const d = await r.json().catch(() => ({}));
                 if (!r.ok) { mostrar(d.error || 'No se ha podido unir', 'error'); return; }
-                mostrar(`✓ ${d.total} registros movidos de "${origen}" a "${d.destino}"`, 'ok');
+                const sinUnir = (d.no_fusionado || []).map(x => `${x.tabla} (${x.filas})`).join(', ');
+                mostrar(`✓ ${d.total} registros movidos de "${origen}" a "${d.destino}"`
+                    + (sinUnir ? `. "${d.destino}" ya tenía lo suyo y se ha quedado eso: ${sinUnir}. Lo descartado queda en el registro de auditoría.` : ''), 'ok');
                 document.getElementById('fusionOrigen').value = '';
                 cargarEmpleados();
                 cargarAbiertos();
