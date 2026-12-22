@@ -726,7 +726,7 @@ export function hashArchivo(base64) {
  * así la pantalla de tareas deja de pedir el PIN cada minuto y medio.
  * Devuelve {ok, motivo, sinPin}.
  */
-export async function verificarPin(db, nombre, pin, sesion = '') {
+export async function verificarPin(db, nombre, pin, sesion = '', req = { headers: {} }) {
   if (!nombre) return { ok: false, motivo: 'Falta el empleado' };
 
   if (sesion) {
@@ -746,7 +746,20 @@ export async function verificarPin(db, nombre, pin, sesion = '') {
   if (!hash) return { ok: true, sinPin: true };
 
   if (!pin) return { ok: false, motivo: 'Falta el PIN' };
-  if (!igualSeguro(hash, hashPin(r.rows[0].nombre, pin))) return { ok: false, motivo: 'PIN incorrecto' };
+
+  // Sin tope, los seis dígitos se prueban enteros sin tener sesión. Se cuenta por persona, así los
+  // fallos de uno no bloquean a los demás ni al iPad, y aparte del tope de entrada de la red.
+  const persona = r.rows[0].nombre;
+  if ((await fallosDePinRecientes(db, req, 'PIN_FALLIDO_PERSONA', persona)).bloqueado) {
+    return { ok: false, bloqueado: true, motivo: 'Demasiados intentos fallidos con este PIN. Espera unos minutos y vuelve a probar.' };
+  }
+  if (!igualSeguro(hash, hashPin(persona, pin))) {
+    await auditar(db, req, {
+      tipo_evento: 'PIN_FALLIDO_PERSONA', entidad: 'empleados', empleado: persona,
+      device_id: idDispositivo(req), ip: huellaRed(ipDeReq(req)),
+    }).catch(() => {});
+    return { ok: false, motivo: 'PIN incorrecto' };
+  }
   return { ok: true, sinPin: false };
 }
 
@@ -970,7 +983,7 @@ export async function validarSesionEmpleado(db, testigo) {
  * login de encargado/gerencia (`LOGIN_FALLIDO`), que antes no tenía ningún
  * límite de intentos.
  */
-export async function fallosDePinRecientes(db, req, tipoEvento = 'PIN_FALLIDO') {
+export async function fallosDePinRecientes(db, req, tipoEvento = 'PIN_FALLIDO', empleado = '') {
   const desde = Date.now() - FALLOS_VENTANA_MS;
   const red = huellaRed(ipDeReq(req));
   const aparato = idDispositivo(req);
@@ -978,17 +991,20 @@ export async function fallosDePinRecientes(db, req, tipoEvento = 'PIN_FALLIDO') 
   const r = await db.execute({
     sql: `SELECT
             SUM(CASE WHEN ? <> '' AND device_id = ? THEN 1 ELSE 0 END) AS aparato,
-            SUM(CASE WHEN ? <> '' AND ip = ?        THEN 1 ELSE 0 END) AS red
+            SUM(CASE WHEN ? <> '' AND ip = ?        THEN 1 ELSE 0 END) AS red,
+            COUNT(*) AS total
           FROM evento_auditoria
-          WHERE tipo_evento = ? AND ts_servidor >= ?`,
-    args: [aparato, aparato, red, red, tipoEvento, desde],
+          WHERE tipo_evento = ? AND ts_servidor >= ? AND (? = '' OR empleado = ?)`,
+    args: [aparato, aparato, red, red, tipoEvento, desde, empleado, empleado],
   });
 
   const nAparato = Number(r.rows[0]?.aparato || 0);
   const nRed = Number(r.rows[0]?.red || 0);
   return {
     n: nAparato,
-    bloqueado: nAparato >= FALLOS_MAX_APARATO || nRed >= FALLOS_MAX_RED,
+    // Por persona cuenta además el total: cambiar de aparato y de red en cada intento no sirve.
+    bloqueado: nAparato >= FALLOS_MAX_APARATO || nRed >= FALLOS_MAX_RED
+      || (!!empleado && Number(r.rows[0]?.total || 0) >= FALLOS_MAX_RED),
     esperaMs: FALLOS_VENTANA_MS,
   };
 }

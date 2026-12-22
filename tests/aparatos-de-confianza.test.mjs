@@ -41,7 +41,7 @@ before(async () => {
 });
 
 test('la pantalla de la red lista cada aparato de confianza del local, con cuándo se marcó', async () => {
-  const r = await red({ headers: { 'x-device-id': 'dev_movilcoran' } });
+  const r = await red({ headers: { ...ADMIN(), 'x-device-id': 'dev_movilcoran' } });
   assert.equal(r.statusCode, 200);
   assert.deepEqual(r.body.dispositivos, ['dev_ipadbueno', 'dev_ipadmalo']);
   const info = r.body.dispositivos_info;

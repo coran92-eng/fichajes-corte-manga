@@ -232,6 +232,12 @@ window.cargarEstadoRed = async function() {
         // así no pide código ni recuerda a ningún dueño.
         try { localStorage.setItem('dispositivoDeConfianza', d.es_de_confianza ? '1' : '0'); } catch {}
 
+        // Sin sesión de gerencia válida el servidor no manda ni redes ni aparatos.
+        if (!Array.isArray(d.autorizadas)) {
+            estado.textContent = 'Tu sesión de gerencia ha caducado. Vuelve a entrar.';
+            return;
+        }
+
         if (d.sin_configurar) {
             estado.innerHTML = `<span style="color:#b45309">⚠ Sin configurar: ahora mismo se puede fichar desde cualquier sitio.</span>`;
         } else if (d.estas_dentro) {
@@ -798,18 +804,18 @@ function escHtml(s) {
 function crearContenidoCronologico(fichajes) {
     const filas = fichajes
         .map(f => `
-            <tr data-centro="${f.centro || ''}">
-                <td class="fecha">${f.fecha}</td>
-                <td class="hora">${f.hora}</td>
-                <td><strong>${f.empleado}</strong></td>
+            <tr data-centro="${escHtml(f.centro)}">
+                <td class="fecha">${escHtml(f.fecha)}</td>
+                <td class="hora">${escHtml(f.hora)}</td>
+                <td><strong>${escHtml(f.empleado)}</strong></td>
                 <td>
-                    <span class="tipo ${f.tipo}">
-                        ${getTipoLabel(f.tipo)}
+                    <span class="tipo ${escHtml(f.tipo)}">
+                        ${escHtml(getTipoLabel(f.tipo))}
                     </span>
                     ${f.hora_prevista ? `<div style="font-size:11px;color:#9ca3af;margin-top:3px">previsto ${escHtml(String(f.hora_prevista).slice(0, 5))}</div>` : ''}
                     ${f.motivo ? `<div style="font-size:12px;color:#b45309;margin-top:3px">${escHtml(f.motivo)}</div>` : ''}
                 </td>
-                ${f.centro ? `<td style="font-size:12px;color:#6b7280">${f.centro}</td>` : '<td></td>'}
+                ${f.centro ? `<td style="font-size:12px;color:#6b7280">${escHtml(f.centro)}</td>` : '<td></td>'}
             </tr>
         `)
         .join('');
@@ -861,8 +867,8 @@ function detectarDescansosLargos(porEmpleado) {
                         const minutos = Math.round(duracion);
                         contenidoAvisos += `
                             <div class="aviso-detalle">
-                                <strong>${empleado}</strong>:
-                                ${actual.hora} - ${siguiente.hora}
+                                <strong>${escHtml(empleado)}</strong>:
+                                ${escHtml(actual.hora)} - ${escHtml(siguiente.hora)}
                                 (<span class="duracion-descanso">${minutos} min</span>)
                             </div>
                         `;
@@ -903,8 +909,8 @@ function mostrarEstadisticas(fichajes, empleados) {
 function crearPestanas(empleadosConCronologico) {
     const tabsHtml = empleadosConCronologico
         .map((emp, idx) =>
-            `<button class="tab-btn ${idx === 0 ? 'active' : ''}" data-empleado="${emp}">
-                ${emp === 'Cronológico' ? '📅 Cronológico' : emp}
+            `<button class="tab-btn ${idx === 0 ? 'active' : ''}" data-empleado="${escHtml(emp)}">
+                ${emp === 'Cronológico' ? '📅 Cronológico' : escHtml(emp)}
             </button>`
         )
         .join('');
@@ -917,7 +923,7 @@ function crearPestanas(empleadosConCronologico) {
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
             document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
             e.target.classList.add('active');
-            document.querySelector(`[data-tab="${e.target.dataset.empleado}"]`).classList.add('active');
+            document.querySelector(`[data-tab="${CSS.escape(e.target.dataset.empleado)}"]`).classList.add('active');
         });
     });
 }
@@ -929,11 +935,11 @@ function crearContenidoPestanas(porEmpleado, empleados) {
             const filas = fichajes
                 .map(f => `
                     <tr>
-                        <td class="fecha">${f.fecha}</td>
-                        <td class="hora">${f.hora}</td>
+                        <td class="fecha">${escHtml(f.fecha)}</td>
+                        <td class="hora">${escHtml(f.hora)}</td>
                         <td>
-                            <span class="tipo ${f.tipo}">
-                                ${getTipoLabel(f.tipo)}
+                            <span class="tipo ${escHtml(f.tipo)}">
+                                ${escHtml(getTipoLabel(f.tipo))}
                             </span>
                         </td>
                     </tr>
@@ -941,7 +947,7 @@ function crearContenidoPestanas(porEmpleado, empleados) {
                 .join('');
 
             return `
-                <div class="tab-content" data-tab="${emp}">
+                <div class="tab-content" data-tab="${escHtml(emp)}">
                     <table>
                         <thead>
                             <tr>
@@ -1358,9 +1364,9 @@ const SOL_TIPO_LABEL = {
 };
 
 function describirCambio(s) {
-    const tipoFichaje = getTipoLabel(s.tipo_fichaje);
-    const orig = s.hora_original || '—';
-    const prop = s.hora_propuesta || '—';
+    const tipoFichaje = escHtml(getTipoLabel(s.tipo_fichaje));
+    const orig = escHtml(s.hora_original || '—');
+    const prop = escHtml(s.hora_propuesta || '—');
     if (s.tipo_solicitud === 'crear') {
         return `Añadir <strong>${tipoFichaje}</strong> a las <ins>${prop}</ins>`;
     }
@@ -1382,22 +1388,22 @@ async function cargarSolicitudes() {
         const solicitudes = await res.json();
 
         if (solicitudes.length === 0) {
-            contenido.innerHTML = `<p style="color:#9ca3af;font-size:13px">No hay solicitudes con estado "${estado}".</p>`;
+            contenido.innerHTML = `<p style="color:#9ca3af;font-size:13px">No hay solicitudes con estado "${escHtml(estado)}".</p>`;
             return;
         }
 
         const filas = solicitudes.map(s => {
             const acciones = s.estado === 'pendiente' ? `
                 <div class="horario-grupo-acciones">
-                    <button class="btn-validar" onclick="resolverSolicitud(${s.id},'aprobada')">✓ Aprobar</button>
-                    <button class="btn-rechazar" onclick="resolverSolicitud(${s.id},'rechazada')">✗ Rechazar</button>
-                </div>` : `<span class="badge-estado badge-${s.estado}">${s.estado}</span>`;
-            const nota = s.nota_admin ? `<div class="sol-motivo">Nota: ${s.nota_admin}</div>` : '';
+                    <button class="btn-validar" onclick="resolverSolicitud(${Number(s.id)},'aprobada')">✓ Aprobar</button>
+                    <button class="btn-rechazar" onclick="resolverSolicitud(${Number(s.id)},'rechazada')">✗ Rechazar</button>
+                </div>` : `<span class="badge-estado badge-${escHtml(s.estado)}">${escHtml(s.estado)}</span>`;
+            const nota = s.nota_admin ? `<div class="sol-motivo">Nota: ${escHtml(s.nota_admin)}</div>` : '';
             return `<tr>
-                <td><strong>${s.empleado}</strong><div class="fecha">${s.fecha}</div></td>
-                <td><span class="badge-estado badge-pendiente">${SOL_TIPO_LABEL[s.tipo_solicitud] || s.tipo_solicitud}</span></td>
+                <td><strong>${escHtml(s.empleado)}</strong><div class="fecha">${escHtml(s.fecha)}</div></td>
+                <td><span class="badge-estado badge-pendiente">${escHtml(SOL_TIPO_LABEL[s.tipo_solicitud] || s.tipo_solicitud)}</span></td>
                 <td class="sol-cambio">${describirCambio(s)}</td>
-                <td><div>${s.motivo}</div>${nota}</td>
+                <td><div>${escHtml(s.motivo)}</div>${nota}</td>
                 <td>${acciones}</td>
             </tr>`;
         }).join('');
