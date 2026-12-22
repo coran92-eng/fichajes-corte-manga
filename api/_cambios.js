@@ -68,6 +68,19 @@ async function empleado(db, nombre) {
  * `sale` es el turno que esa persona entrega a cambio, si lo hay.
  */
 async function comprobarQuienRecibe(db, nombre, recibe, sale) {
+  const ficha = (await db.execute({ sql: 'SELECT horas_max, alta, baja FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [nombre] })).rows[0];
+  if ((ficha?.alta && recibe.fecha < ficha.alta) || (ficha?.baja && recibe.fecha > ficha.baja)) {
+    return { error: `${nombre} no está de alta el ${diaBonito(recibe.fecha)}.` };
+  }
+  const ausencia = (await db.execute({
+    sql: "SELECT tipo FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND desde <= ? AND (hasta = '' OR hasta >= ?)",
+    args: [nombre, recibe.fecha, recibe.fecha],
+  })).rows[0];
+  // El mensaje lo ve el compañero: solo se nombran las vacaciones, nunca una baja.
+  if (ausencia) {
+    const que = norm(ausencia.tipo) === 'vacaciones' ? 'está de vacaciones' : 'no está disponible';
+    return { error: `${nombre} ${que} el ${diaBonito(recibe.fecha)}.` };
+  }
   const r = tramo(recibe);
   const suyos = (await db.execute({
     sql: `SELECT id, fecha, hora_entrada, hora_salida FROM horarios
@@ -86,7 +99,6 @@ async function comprobarQuienRecibe(db, nombre, recibe, sale) {
       avisos.push(`${nombre} tendría un descanso de ${Math.round(hueco / HORA)} h entre jornadas (el mínimo son 12 h).`);
     }
   }
-  const ficha = (await db.execute({ sql: 'SELECT horas_max FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [nombre] })).rows[0];
   const max = Number(ficha?.horas_max || 0);
   if (max) {
     // Semana (lunes a domingo) del turno que recibe.

@@ -246,12 +246,15 @@
             const fin = new Date(y, m, 1); // primer día del mes siguiente
             const desde = inicio.getTime();
             const hasta = fin.getTime();
+            // La salida del turno de la última noche cae ya en el mes siguiente.
+            const TURNO_MAX_MS = 16 * 3600000;
+            const ultimo = ymd(new Date(y, m, 0));
 
             try {
                 const [empleadosRes, horariosRes, fichajesRes] = await Promise.all([
                     fetch(`/api/empleados?centro=${encodeURIComponent(centro)}`),
-                    fetch(`/api/horarios?centro=${encodeURIComponent(centro)}&estado=validado`),
-                    fetch(`/api/fichajes?centro=${encodeURIComponent(centro)}&desde=${desde}&hasta=${hasta}`),
+                    fetch(`/api/horarios?centro=${encodeURIComponent(centro)}&estado=validado&fecha_desde=${ymd(inicio)}&fecha_hasta=${ultimo}`),
+                    fetch(`/api/fichajes?centro=${encodeURIComponent(centro)}&desde=${desde}&hasta=${hasta + TURNO_MAX_MS}`),
                 ]);
                 if (!empleadosRes.ok || !horariosRes.ok || !fichajesRes.ok) {
                     throw new Error('Error de red');
@@ -277,25 +280,29 @@
                 Object.entries(porEmp).forEach(([nombre, regs]) => {
                     // API devuelve DESC; ordenar por timestamp asc
                     regs.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+                    // Cada turno es del mes de su entrada (como api/_nominas.js).
                     let entradaTs = null;
                     let descIni = null;
+                    let descansoMs = 0;
                     let trabajadoMs = 0;
                     for (const r of regs) {
                         const ts = Number(r.timestamp);
+                        if (entradaTs != null && ts - entradaTs > TURNO_MAX_MS) entradaTs = null;
                         if (r.tipo === 'entrada') {
                             entradaTs = ts;
+                            descIni = null;
+                            descansoMs = 0;
+                        } else if (entradaTs == null) {
+                            continue;
                         } else if (r.tipo === 'salida') {
-                            if (entradaTs != null) {
-                                trabajadoMs += (ts - entradaTs);
-                                entradaTs = null;
-                            }
+                            if (descIni != null) descansoMs += ts - descIni;
+                            if (entradaTs >= desde && entradaTs < hasta) trabajadoMs += Math.max(0, ts - entradaTs - descansoMs);
+                            entradaTs = null;
                         } else if (r.tipo === 'inicio_descanso') {
                             descIni = ts;
-                        } else if (r.tipo === 'fin_descanso') {
-                            if (descIni != null) {
-                                trabajadoMs -= (ts - descIni);
-                                descIni = null;
-                            }
+                        } else if (r.tipo === 'fin_descanso' && descIni != null) {
+                            descansoMs += ts - descIni;
+                            descIni = null;
                         }
                     }
                     realMin[nombre] = Math.max(0, Math.round(trabajadoMs / 60000));
