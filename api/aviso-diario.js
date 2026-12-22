@@ -7,6 +7,7 @@ import { avisarEmpleado, hayBotEmpleadosConfigurado } from "./_telegram-empleado
 import { GERENCIA, pendientesDeResumen, marcarResumidos } from "./_avisos.js";
 import { enviarPush } from "./_push.js";
 import { lineasSemana } from "./_nominas.js";
+import { msDeMadrid } from "./_reloj.js";
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const norm = s => String(s || '').trim().toLowerCase();
@@ -255,7 +256,10 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
 
   // Horas de cada uno frente a su contrato: lo que luego va a la nómina.
   try {
-    const porPersona = await lineasSemana(db, { desde: inicioSemanaTs, hasta: finSemanaTs, centro });
+    // Días de calendario (lunes a domingo): con el corte de las 07:00 salían 8 días de horas esperadas.
+    const porPersona = await lineasSemana(db, {
+      desde: msDeMadrid(inicioSemana, '00:00'), hasta: msDeMadrid(sumarDiasLocal(ayer, 1), '00:00'), centro,
+    });
     if (porPersona.length) lineas.push('', '👥 <b>Horas por persona</b>', ...porPersona.map(escTelegram));
   } catch (e) { console.error('Horas por persona en el resumen semanal:', e); }
 

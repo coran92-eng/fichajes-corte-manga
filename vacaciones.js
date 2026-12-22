@@ -136,8 +136,17 @@ async function guardarSaldo(e) {
 
 $('anioAntes').addEventListener('click', () => { anio--; cargar(); });
 $('anioDespues').addEventListener('click', () => { anio++; cargar(); });
-$('mesAntes').addEventListener('click', () => { mes = (mes + 11) % 12; if (datos) pintarCalendario(); });
-$('mesDespues').addEventListener('click', () => { mes = (mes + 1) % 12; if (datos) pintarCalendario(); });
+// De diciembre a enero (o al revés) cambia el año, y con él los datos.
+function cambiarMes(paso) {
+    const d = new Date(anio, mes + paso, 1);
+    const otroAnio = d.getFullYear() !== anio;
+    anio = d.getFullYear();
+    mes = d.getMonth();
+    if (otroAnio) cargar();
+    else if (datos) pintarCalendario();
+}
+$('mesAntes').addEventListener('click', () => cambiarMes(-1));
+$('mesDespues').addEventListener('click', () => cambiarMes(1));
 $('selCentro').addEventListener('change', () => { localStorage.setItem('vacacionesCentro', $('selCentro').value); cargar(); });
 $('btnApuntar').addEventListener('click', apuntar);
 $('tabla').addEventListener('click', (e) => {
