@@ -182,6 +182,22 @@ def _franja(hhmm: str, hacia_arriba: bool) -> int:
     return max(0, min(N_FRANJAS, f))
 
 
+def _franja_entrada(hhmm: str) -> int:
+    """Como `_franja` para una hora de entrada: quien entra antes de las 07:30 (a partir de la 01:30, cuando
+    ya se ha cerrado) cuenta desde las 07:30; si no, caería al final del día y el turno se perdería."""
+    h, m = (int(x) for x in str(hhmm)[:5].split(":"))
+    return 0 if 90 <= h * 60 + m < 7 * 60 + 30 else _franja(hhmm, False)
+
+
+def _rango(entrada: str, salida: str) -> tuple[int, int]:
+    """Franjas [inicio, fin) de un turno guardado. Si acaba antes de las 07:30 sin haber pasado por la
+    rejilla (05:00-07:00), queda vacío."""
+    ini = _franja_entrada(entrada)
+    if ini == 0 and str(entrada)[:5] < str(salida)[:5] <= "07:30":
+        return 0, 0
+    return ini, _franja(salida, True)
+
+
 def _area(rol: str) -> str:
     return "cocina" if str(rol).strip().lower() == "cocina" else "sala"
 
@@ -289,10 +305,10 @@ def _turnos_de_filas(filas: list[dict], ids: dict[str, str]) -> list[Turno]:
         wid = ids.get(_norm(f["empleado"]))
         if wid is None:
             continue
-        ini, fin = _franja(f["hora_entrada"], False), _franja(f["hora_salida"], True)
+        ini, fin = _rango(f["hora_entrada"], f["hora_salida"])
         if fin <= ini:
             continue
-        cambio = _franja(f["hora_cambio"], False) if f.get("hora_cambio") and f.get("rol_segunda") else fin
+        cambio = _franja_entrada(f["hora_cambio"]) if f.get("hora_cambio") and f.get("rol_segunda") else fin
         cambio = max(ini, min(fin, cambio))
         areas = tuple(_area(f.get("rol_primera")) for _ in range(ini, cambio)) + \
             tuple(_area(f.get("rol_segunda")) for _ in range(cambio, fin))
@@ -301,12 +317,14 @@ def _turnos_de_filas(filas: list[dict], ids: dict[str, str]) -> list[Turno]:
 
 
 def _historial(bd: Bd, centro: str, lunes: date, ids: dict[str, str]) -> Historial:
-    """Semana anterior (descanso de 12 h) y fines de semana y domingos de las 4 anteriores."""
+    """Semana anterior (descanso de 12 h) y fines de semana y domingos de las 4 anteriores. La semana anterior
+    cuenta aunque siga sin publicar: se genera con semanas de antelación y el descanso tiene que salir igual."""
     desde = lunes - timedelta(28)
     filas = bd.ejecutar(
         "SELECT empleado, fecha, hora_entrada, hora_salida, rol_primera, hora_cambio, rol_segunda FROM horarios"
-        " WHERE estado = 'validado' AND LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha < ?",
-        (centro, desde.isoformat(), lunes.isoformat()))
+        " WHERE (estado = 'validado' OR (estado = 'pendiente' AND fecha >= ?))"
+        " AND LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha < ?",
+        ((lunes - timedelta(7)).isoformat(), centro, desde.isoformat(), lunes.isoformat()))
     turnos = _turnos_de_filas(filas, ids)
     anterior = tuple(t for t in turnos if t.fecha >= lunes - timedelta(7))
     if not turnos:
@@ -394,7 +412,7 @@ def _extraordinarias_del_anio(bd: Bd, centro: str, datos: DatosSemana, ids: dict
         wid = ids.get(_norm(f["empleado"]))
         if wid is None:
             continue
-        ini, fin = _franja(f["hora_entrada"], False), _franja(f["hora_salida"], True)
+        ini, fin = _rango(f["hora_entrada"], f["hora_salida"])
         if fin > ini:
             d = date.fromisoformat(f["fecha"])
             semana = d - timedelta(d.weekday())
@@ -453,6 +471,11 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
 
 
 # --- escribir el resultado ------------------------------------------------------------------
+class SinSolucion(RuntimeError):
+    """El generador no ha encontrado horario: no hay nada que guardar."""
+
+
+
 def _fila_de_turno(t: Turno) -> tuple[str, str, str, str, str]:
     cambio = next((k for k in range(1, len(t.areas)) if t.areas[k] != t.areas[0]), None)
     if cambio is None:
@@ -473,11 +496,16 @@ def resumen_resultado(resultado, datos: DatosSemana, conflictos: list[str]) -> d
 
 def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: DatosSemana,
                          extra_resumen: dict | None = None) -> dict:
+    if any(i.codigo == "SIN_SOLUCION" for i in resultado.incidencias):
+        # Guardarlo dejaría la semana sin ningún turno: se queda lo que había (ciclo.py avisa).
+        raise SinSolucion("no se ha encontrado horario en el tiempo dado; no se ha cambiado nada. Vuelve a generar")
     domingo = lunes + timedelta(6)
     rango = (lunes.isoformat(), domingo.isoformat())
-    a_mano = {(_norm(f["empleado"]), f["fecha"]) for f in bd.ejecutar(
-        "SELECT empleado, fecha FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
-        " AND NOT (estado = 'pendiente' AND notas = 'auto')", (centro,) + rango)}
+    quedan = bd.ejecutar(
+        "SELECT empleado, fecha, hora_entrada, hora_salida, estado, rol_primera, hora_cambio, rol_segunda FROM horarios"
+        " WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
+        " AND NOT (estado = 'pendiente' AND notas = 'auto')", (centro,) + rango)
+    a_mano = {(_norm(f["empleado"]), f["fecha"]) for f in quedan}
     semana = semana_iso(lunes)
     ahora = int(_time.time() * 1000)
     sentencias: list[tuple[str, Sequence]] = [
@@ -486,11 +514,12 @@ def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: Dat
         ("DELETE FROM horario_huecos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?",
          (centro, lunes.isoformat())),
     ]
-    conflictos = []
+    conflictos, nuevos = [], []
     for t in sorted(resultado.cuadrante.turnos, key=lambda t: (t.fecha, t.inicio, t.trabajador_id)):
         if (_norm(t.trabajador_id), t.fecha.isoformat()) in a_mano:
             conflictos.append(f"{t.trabajador_id.strip()} {t.fecha.isoformat()}: ya tenía un turno puesto a mano")
             continue
+        nuevos.append(t)
         entrada, salida, rol1, cambio, rol2 = _fila_de_turno(t)
         sentencias.append((
             "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en,"
@@ -499,7 +528,13 @@ def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: Dat
     for h in resultado.cuadrante.huecos:
         sentencias.append(("INSERT INTO horario_huecos (centro, lunes, fecha, area, inicio, fin) VALUES (?,?,?,?,?,?)",
                            (centro, lunes.isoformat(), h.fecha.isoformat(), h.area, _hhmm(h.inicio), _hhmm(h.fin))))
-    resumen = resumen_resultado(resultado, datos, conflictos) | (extra_resumen or {})
+    # El informe y las reglas van sobre la semana entera tal como queda (lo que se queda más lo nuevo): el
+    # generador no ve los turnos puestos a mano o ya validados, y una semana así no puede salir como limpia.
+    fijos = _turnos_de_filas([f for f in quedan if f["estado"] != "rechazado"],
+                             {_norm(t.id): t.id for t in datos.trabajadores})
+    completa = replace(resultado, incidencias=[],
+                       cuadrante=replace(resultado.cuadrante, turnos=tuple(fijos + nuevos)))
+    resumen = resumen_resultado(completa, datos, conflictos) | (extra_resumen or {})
     sentencias.append((
         "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen, actualizado_en)"
         " VALUES (?, ?, 0, 0, 'generada', ?, ?) ON CONFLICT (centro, lunes) DO UPDATE SET estado = 'generada',"
@@ -523,4 +558,4 @@ def cuadrante_de_bd(bd: Bd, centro: str, lunes: date) -> Cuadrante:
 
 
 __all__ = ["Bd", "BdSqlite", "BdTurso", "BdApp", "token_oidc", "asegurar_plantilla", "semana_iso", "sembrar", "cargar_datos_bd", "guardar_resultado_bd",
-           "cuadrante_de_bd", "resumen_resultado"]
+           "cuadrante_de_bd", "resumen_resultado", "SinSolucion"]
