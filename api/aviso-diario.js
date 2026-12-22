@@ -288,10 +288,8 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
     if (diff <= MARGEN_ENTRADA_MIN) puntuales++; else tardePuntualidad++;
   }
 
-  const horas = (minutosTotales / 60).toFixed(1).replace('.', ',');
   const lineas = [
     `📊 <b>Resumen de la semana</b> (${inicioSemana} a ${ayer}) — ${escTelegram(centro)}`,
-    `🕐 ${horas} horas trabajadas`,
   ];
   if (totalTareas) {
     lineas.push(`✅ ${hechasTareas}/${totalTareas} tareas hechas${tardiasTareas ? ` (${tardiasTareas} tarde)` : ''}`);
@@ -300,17 +298,20 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
     lineas.push(`🎯 ${puntuales} entradas puntuales, ${tardePuntualidad} tarde`);
   }
 
-  // Horas de cada uno frente a su contrato: lo que luego va a la nómina.
+  // Horas de cada uno frente a su contrato: lo que luego va a la nómina. El total es su suma.
+  let total = minutosTotales / 60;
   try {
     // Días de calendario (lunes a domingo): con el corte de las 07:00 salían 8 días de horas esperadas.
     const porPersona = await lineasSemana(db, {
       desde: msDeMadrid(inicioSemana, '00:00'), hasta: msDeMadrid(sumarDiasLocal(ayer, 1), '00:00'), centro,
     });
+    if (porPersona.length) total = porPersona.total_h;
     if (porPersona.length) lineas.push('', '👥 <b>Horas por persona</b>', ...porPersona.map(escTelegram));
   } catch (e) {
     console.error('Horas por persona en el resumen semanal:', e);
     await registrarFallo(db, 'el resumen semanal', e);
   }
+  lineas.splice(1, 0, `🕐 ${total.toFixed(1).replace('.', ',')} horas trabajadas`);
 
   const enviado = await avisarTelegram(conEnlacePanel(lineas.join('\n'), centro), { reply_markup: TECLADO_DUENO });
   return !!enviado?.ok;

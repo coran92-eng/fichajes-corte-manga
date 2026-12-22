@@ -196,21 +196,12 @@ async function cambiosDelRegistro(db, { desde, hasta }) {
   return cambios.sort((a, b) => a.fecha.localeCompare(b.fecha) || a.cuando - b.cuando);
 }
 
-/** Días, tramos y correcciones de una persona entre dos fechas (inclusive). */
-export async function registroDeJornada(db, { empleado, desde, hasta }) {
+/** Los días de [desde, hasta] a partir de los fichajes de UNA persona, en orden. */
+export function diasDeJornada(eventos, desde, hasta) {
   const ini = msDeMadrid(desde, '00:00');
   const fin = msDeMadrid(sumarDias(hasta, 1), '00:00');
-  const emp = (await db.execute({ sql: 'SELECT nombre, centro FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))', args: [empleado] })).rows[0];
-  const nombre = emp?.nombre || empleado;
-  const eventos = (await db.execute({
-    sql: `SELECT * FROM fichajes
-          WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND timestamp >= ? AND timestamp < ? ORDER BY timestamp`,
-    args: [empleado, ini - TURNO_MAX_MS, fin + TURNO_MAX_MS],
-  })).rows;
-  const tramos = tramosDe(eventos);
-
   const porDia = new Map();
-  for (const x of tramos) {
+  for (const x of tramosDe(eventos.filter((e) => Number(e.timestamp) >= ini - TURNO_MAX_MS && Number(e.timestamp) < fin + TURNO_MAX_MS))) {
     const base = x.entrada ?? x.salida;
     if (base < ini || base >= fin) continue;
     const fecha = fechaMadrid(base);
@@ -223,7 +214,21 @@ export async function registroDeJornada(db, { empleado, desde, hasta }) {
     d.corregido ||= x.corregido;
     d.sin_cerrar ||= x.entrada == null || x.salida == null;
   }
-  const dias = [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  return [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+/** Días, tramos y correcciones de una persona entre dos fechas (inclusive). */
+export async function registroDeJornada(db, { empleado, desde, hasta }) {
+  const ini = msDeMadrid(desde, '00:00');
+  const fin = msDeMadrid(sumarDias(hasta, 1), '00:00');
+  const emp = (await db.execute({ sql: 'SELECT nombre, centro FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))', args: [empleado] })).rows[0];
+  const nombre = emp?.nombre || empleado;
+  const eventos = (await db.execute({
+    sql: `SELECT * FROM fichajes
+          WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND timestamp >= ? AND timestamp < ? ORDER BY timestamp`,
+    args: [empleado, ini - TURNO_MAX_MS, fin + TURNO_MAX_MS],
+  })).rows;
+  const dias = diasDeJornada(eventos, desde, hasta);
 
   let filasCorr = [];
   try {

@@ -63,7 +63,7 @@ test('con red, todo igual: ni pendiente ni columna puesta', async () => {
 });
 
 test('sin conexión sin código: queda pendiente, cuenta como último estado y el aviso lleva a Hoy', async () => {
-  const cuerpo = { id_cliente: 'pend-1', tipo: 'salida', timestamp: Date.now() };
+  const cuerpo = { id_cliente: 'pend-1', tipo: 'salida', timestamp: Date.now() - 1 }; // llegado_en, siempre después
   const r = await sinRed(cuerpo);
   assert.equal(r.statusCode, 201);
   assert.equal(r.body.por_aprobar, true);

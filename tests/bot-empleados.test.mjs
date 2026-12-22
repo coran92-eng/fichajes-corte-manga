@@ -89,3 +89,15 @@ test('fichar: no vale reenviada, elegida a mano, sin precisión, imprecisa, de u
   assert.equal(await cuenta('fichajes'), 1);
   assert.ok(dicho(/Registrado: tu entrada/));
 });
+
+test('/horas cuenta lo mismo que «Mis horas»: también lo hecho en otro local', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 2, 17, 12) });
+  const { msDeMadrid } = await import('../api/_reloj.js');
+  for (const [fecha, centro] of [['2027-03-15', CM], ['2027-03-16', 'La Sastreria BCN']]) {
+    for (const [tipo, hora] of [['entrada', '10:00'], ['salida', '18:00']]) {
+      await db.execute({ sql: 'INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES (?, ?, ?, ?, ?, ?)', args: ['Jecko', tipo, fecha, hora, msDeMadrid(fecha, hora), centro] });
+    }
+  }
+  await mandar(t, texto('/horas'));
+  assert.ok(dicho(/Esta semana: 16,0 h\nEste mes: 16,0 h/), JSON.stringify(llamadas.map((l) => l.text)));
+});
