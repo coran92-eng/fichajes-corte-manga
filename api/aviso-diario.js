@@ -4,16 +4,56 @@ import {
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, hayTelegramConfigurado, conEnlacePanel, TECLADO_DUENO } from "./_telegram.js";
 import { avisarEmpleado, hayBotEmpleadosConfigurado } from "./_telegram-empleados.js";
-import { GERENCIA, pendientesDeResumen, marcarResumidos } from "./_avisos.js";
+import { GERENCIA, pendientesDeResumen, marcarResumidos, avisarGerencia } from "./_avisos.js";
 import { enviarPush } from "./_push.js";
 import { lineasSemana } from "./_nominas.js";
 import { msDeMadrid } from "./_reloj.js";
+import { claveIgual, registrarFallo, apuntarLatido, leerLatido } from "./_vigilancia.js";
 
 const DIA_MS = 24 * 60 * 60 * 1000;
 const norm = s => String(s || '').trim().toLowerCase();
 
 // Mismo margen que fichajes.js usa para decidir si una entrada es puntual.
 const MARGEN_ENTRADA_MIN = 5;
+
+// Vercel corta a los 30 s: a partir de aquí no se empieza otro envío (se reintenta en la siguiente pasada).
+const TIEMPO_MAX_MS = 22_000;
+
+/**
+ * Cada aviso se reclama antes de mandarlo: dos pasadas no lo repiten y el que se quedó a medias
+ * ('fallido', o 'enviando' de una función que murió) se puede volver a intentar.
+ */
+async function prepararEnvios(db) {
+  await db.execute(`CREATE TABLE IF NOT EXISTS avisos_diarios (clave TEXT PRIMARY KEY, estado TEXT NOT NULL,
+    reclamado_en INTEGER NOT NULL)`);
+}
+
+const estadoEnvio = async (db, clave) =>
+  (await db.execute({ sql: 'SELECT estado FROM avisos_diarios WHERE clave = ?', args: [clave] })).rows[0]?.estado || '';
+
+/** Devuelve 'enviado' (ahora), 'ya' (antes, o lo está mandando otra pasada) o 'fallido'. */
+async function unaVez(db, inicio, clave, enviar) {
+  if (Date.now() - inicio > TIEMPO_MAX_MS) return 'fallido';
+  const nuevo = await db.execute({
+    sql: "INSERT OR IGNORE INTO avisos_diarios (clave, estado, reclamado_en) VALUES (?, 'enviando', ?)",
+    args: [clave, Date.now()],
+  });
+  if (!nuevo.rowsAffected) {
+    const otra = await db.execute({
+      sql: `UPDATE avisos_diarios SET estado = 'enviando', reclamado_en = ? WHERE clave = ?
+            AND (estado = 'fallido' OR (estado = 'enviando' AND reclamado_en < ?))`,
+      args: [Date.now(), clave, Date.now() - 60_000],
+    });
+    if (!otra.rowsAffected) return 'ya';
+  }
+  let ok = false;
+  try {
+    ok = await enviar();
+  } finally {
+    await db.execute({ sql: 'UPDATE avisos_diarios SET estado = ? WHERE clave = ?', args: [ok ? 'hecho' : 'fallido', clave] });
+  }
+  return ok ? 'enviado' : 'fallido';
+}
 
 /** Suma (o resta) días a una fecha YYYY-MM-DD, en aritmética de calendario pura. */
 function sumarDiasLocal(fecha, dias) {
@@ -43,7 +83,7 @@ function fechaHoyLocal(tz, ts = Date.now()) {
  * Vercel no deja un segundo cron para mandarlo la tarde antes: no llega tan
  * pronto como se querría, pero llega antes de que empiece el turno.
  */
-async function avisarTurnosDeHoy(db, centro, cfg) {
+async function avisarTurnosDeHoy(db, inicio, centro, cfg) {
   const hoy = fechaHoyLocal(cfg.zona_horaria);
   const r = await db.execute({
     sql: `SELECT h.hora_entrada, h.hora_salida, h.rol_segunda, h.hora_cambio, emp.telegram_chat_id AS chat_id
@@ -55,11 +95,15 @@ async function avisarTurnosDeHoy(db, centro, cfg) {
     args: [centro, hoy],
   });
 
-  for (const t of r.rows) {
+  // A la vez: en fila, con Telegram lento, no daba tiempo a todos.
+  const hechos = await Promise.all(r.rows.map((t) => unaVez(db, inicio, `turno|${hoy}|${centro}|${t.chat_id}|${t.hora_entrada}`, async () => {
     let texto = `⏰ Hoy tienes turno: ${String(t.hora_entrada).slice(0, 5)}–${String(t.hora_salida).slice(0, 5)}`;
     if (t.rol_segunda) texto += ` (partido, vuelves a las ${String(t.hora_cambio).slice(0, 5)})`;
-    await avisarEmpleado(t.chat_id, texto);
-  }
+    const res = await avisarEmpleado(t.chat_id, texto);
+    // Un 4xx (bloqueó el bot) no se arregla reintentando.
+    return !!res?.ok || (res?.error_code >= 400 && res.error_code < 500 && res.error_code !== 429);
+  })));
+  return !hechos.includes('fallido');
 }
 
 const VERBO_TIPO = {
@@ -120,7 +164,7 @@ async function sinFicharTeniendoHorario(db, centro, ayer, inicioTs, finTs) {
 }
 
 /** Resumen de ayer para un centro: tareas + turnos abiertos + ausencias con horario. */
-async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs, paraRevisar = []) {
+async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs, paraRevisar = [], faltoAyer = false) {
   const r = await db.execute({
     sql: `SELECT i.estado, p.nombre, p.criticidad
           FROM tarea_instancias i
@@ -135,9 +179,10 @@ async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerT
 
   // Nada que contar ese día: ni tareas dadas de alta, ni incidencias de
   // fichaje. No vale la pena avisar de un centro sin nada que resumir.
-  if (!r.rows.length && !abiertos.length && !sinFichar.length && !paraRevisar.length) return;
+  if (!r.rows.length && !abiertos.length && !sinFichar.length && !paraRevisar.length && !faltoAyer) return true;
 
   const lineas = [`📋 <b>Resumen de ayer</b> (${ayer}) — ${escTelegram(centro)}`];
+  if (faltoAyer) lineas.push('⚠️ El envío diario de ayer no se completó.');
 
   if (r.rows.length) {
     const total = r.rows.length;
@@ -180,7 +225,8 @@ async function enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerT
   // mañana, así que es donde el dueño lo ve aparecer sin tener que escribir
   // nada primero (a diferencia del bot de empleados, aquí no hay un paso de
   // "vincular" del que colgarlo).
-  await avisarTelegram(conEnlacePanel(lineas.join('\n'), centro), { reply_markup: TECLADO_DUENO });
+  const enviado = await avisarTelegram(conEnlacePanel(lineas.join('\n'), centro), { reply_markup: TECLADO_DUENO });
+  return !!enviado?.ok;
 }
 
 /** Resumen de los últimos 7 días (horas + tareas + puntualidad), solo los lunes. */
@@ -216,7 +262,7 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
   const tardiasTareas = tareas.rows.filter(t => t.estado === 'COMPLETADA_TARDIA').length;
 
   // Nada que resumir esta semana: ni fichajes ni tareas dadas de alta.
-  if (!fichajes.rows.length && !totalTareas) return;
+  if (!fichajes.rows.length && !totalTareas) return true;
 
   // Puntualidad de las entradas: se compara cada fichaje de entrada con el
   // horario de ese día, si lo había. Es aproximado a propósito —no hace falta
@@ -261,20 +307,64 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
       desde: msDeMadrid(inicioSemana, '00:00'), hasta: msDeMadrid(sumarDiasLocal(ayer, 1), '00:00'), centro,
     });
     if (porPersona.length) lineas.push('', '👥 <b>Horas por persona</b>', ...porPersona.map(escTelegram));
-  } catch (e) { console.error('Horas por persona en el resumen semanal:', e); }
+  } catch (e) {
+    console.error('Horas por persona en el resumen semanal:', e);
+    await registrarFallo(db, 'el resumen semanal', e);
+  }
 
-  await avisarTelegram(conEnlacePanel(lineas.join('\n'), centro), { reply_markup: TECLADO_DUENO });
+  const enviado = await avisarTelegram(conEnlacePanel(lineas.join('\n'), centro), { reply_markup: TECLADO_DUENO });
+  return !!enviado?.ok;
 }
 
 /**
- * Resumen de ayer, una vez al día. Lo dispara el cron de Vercel (vercel.json);
- * nadie más debería poder llamarlo, así que exige el secreto que Vercel
- * manda solo. Sin él configurado, se acepta igualmente para no romper el cron
- * en el primer despliegue —hay un aviso en los logs, no un 401 a ciegas.
+ * Los lunes, la semana anterior. Otro día solo si la del lunes falló o no hubo pasada: un resumen
+ * semanal sigue sirviendo tarde (lo de «hoy tienes turno», no, y por eso no se recupera).
+ */
+async function semanalPendiente(db, inicio, centro, cfg, anterior) {
+  const hoy = fechaHoyLocal(cfg.zona_horaria);
+  const dia = new Date(`${hoy}T12:00:00Z`).getUTCDay();
+  const lunes = sumarDiasLocal(hoy, -((dia + 6) % 7));
+  const clave = `semanal|${centro}|${lunes}`;
+  const estado = await estadoEnvio(db, clave);
+  const perdido = !estado && anterior && fechaHoyLocal(cfg.zona_horaria, anterior) < lunes;
+  if (!(esLunes(cfg.zona_horaria) || estado || perdido)) return true;
+  const fin = epochDesdeLocal(lunes, cfg.inicio_jornada, cfg.zona_horaria);
+  return await unaVez(db, inicio, clave, () => enviarResumenSemanal(db, centro, cfg, sumarDiasLocal(lunes, -1), fin)) !== 'fallido';
+}
+
+/** Semanas con el plazo vencido sin generar, o colgadas en «generando», más de 3 h: se dice una vez. */
+async function vigilarHorarios(db, ahora) {
+  const hay = await db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'horario_semanas'");
+  if (!hay.rows.length) return;
+  const limite = ahora - 3 * 3600_000;
+  const r = await db.execute({
+    sql: `SELECT centro, lunes FROM horario_semanas WHERE lunes >= ? AND (
+            (estado IN ('programada','abierta','cerrada') AND cierra_en > 0 AND cierra_en <= ?)
+            OR (estado = 'generando' AND actualizado_en <= ?))`,
+    args: [sumarDiasLocal(fechaHoyLocal('Europe/Madrid', ahora), -6), limite, limite],
+  });
+  for (const s of r.rows) {
+    const [, mes, dia] = String(s.lunes).split('-');
+    await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'motor_parado', centro: s.centro,
+      titulo: `La semana del ${dia}/${mes} sigue sin generar`,
+      texto: `El plazo de ${s.centro} ya pasó y el horario no está hecho. Revísalo en Administración → Horarios.`,
+      url: '/horarios-gestion.html', clave: `motor_parado|${s.centro}|${s.lunes}`,
+    });
+  }
+}
+
+/**
+ * Resumen de ayer, una vez al día. Lo dispara el cron de Vercel (vercel.json), que manda solo
+ * CRON_SECRET. Sin él configurado no se hace nada: si no, cualquiera podía dispararlo.
  */
 export default async function handler(req, res) {
   const secreto = process.env.CRON_SECRET;
-  if (secreto && req.headers.authorization !== `Bearer ${secreto}`) {
+  if (!secreto) {
+    console.error('aviso-diario: falta CRON_SECRET en Vercel; no se envía ningún resumen.');
+    return res.status(503).json({ error: "Sin configurar" });
+  }
+  if (!claveIgual(req.headers.authorization, `Bearer ${secreto}`)) {
     return res.status(401).json({ error: "No autorizado" });
   }
 
@@ -284,10 +374,17 @@ export default async function handler(req, res) {
   const avisosGerencia = hayTelegramConfigurado();
   const avisosEmpleados = hayBotEmpleadosConfigurado();
 
+  let db = null;
   try {
-    const db = getDbClient();
+    const inicio = Date.now();
+    db = getDbClient();
     await initSchema(db);
-    const paraRevisar = await pendientesDeResumen(db, Date.now() - 36 * 3600_000);
+    await prepararEnvios(db);
+    const anterior = await leerLatido(db, 'aviso-diario');
+    const faltoAyer = !!anterior && inicio - anterior > 30 * 3600_000;
+    // Si se saltó una pasada, lo que quedó para revisar no se pierde (hasta una semana).
+    const desde = Math.max(inicio - 7 * DIA_MS, Math.min(inicio - 36 * 3600_000, anterior || inicio));
+    const paraRevisar = await pendientesDeResumen(db, desde);
     const mismo = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
     // Un resumen por centro: cada uno tiene su propia jornada operativa.
@@ -296,9 +393,10 @@ export default async function handler(req, res) {
     // Cada centro va en su propio try: este resumen es la red de seguridad de
     // todo lo demás (lo que no se vio en el momento aparece aquí al día
     // siguiente), así que un centro con datos raros no puede dejar sin resumen
-    // a los demás. El cron no lo mira nadie: si falla en silencio, nadie se
-    // entera, por eso el fallo se cuenta en la respuesta y se registra.
+    // a los demás.
     const fallos = [];
+    const sinContar = new Set(); // centros cuyo resumen no ha salido en esta pasada
+    const turnos = [];
     for (const { centro } of centros.rows) {
       try {
         const cfg = await getCentroCfg(db, centro);
@@ -308,41 +406,69 @@ export default async function handler(req, res) {
         const finAyerTs = epochDesdeLocal(hoyOperativo, cfg.inicio_jornada, cfg.zona_horaria);
 
         if (avisosGerencia) {
-          await enviarResumenDiario(db, centro, cfg, ayer, inicioAyerTs, finAyerTs,
-            paraRevisar.filter((a) => mismo(a.centro, centro)));
-
-          // El resumen semanal solo se manda los lunes; el cron sigue
-          // corriendo todos los días a las 06:00 UTC (§vercel.json), esto es
-          // una decisión dentro del propio handler, no un cron aparte.
-          if (esLunes(cfg.zona_horaria)) {
-            await enviarResumenSemanal(db, centro, cfg, ayer, finAyerTs);
-          }
+          const diario = await unaVez(db, inicio, `diario|${centro}|${ayer}`, () => enviarResumenDiario(db, centro, cfg, ayer,
+            inicioAyerTs, finAyerTs, paraRevisar.filter((a) => mismo(a.centro, centro)), faltoAyer));
+          if (diario !== 'enviado') sinContar.add(String(centro).trim().toLowerCase());
+          const semanal = await semanalPendiente(db, inicio, centro, cfg, anterior);
+          if (diario === 'fallido' || !semanal) fallos.push(centro);
         }
-
-        if (avisosEmpleados) {
-          await avisarTurnosDeHoy(db, centro, cfg);
-        }
+        turnos.push({ centro, cfg });
       } catch (error) {
         console.error(`Resumen diario falló en ${centro}:`, error);
+        await registrarFallo(db, 'el resumen diario', error);
+        sinContar.add(String(centro).trim().toLowerCase());
         fallos.push(centro);
       }
     }
 
-    // Push corto a gerencia con lo que hay para revisar, y se da por resumido.
-    if (paraRevisar.length) {
-      try {
-        await enviarPush(db, [GERENCIA], {
-          titulo: 'Resumen de ayer',
-          cuerpo: `${paraRevisar.length} ${paraRevisar.length === 1 ? 'cosa' : 'cosas'} para revisar.`,
-          url: '/hoy.html',
-        });
-      } catch (e) { console.error('Push del resumen:', e); }
-      await marcarResumidos(db, paraRevisar.map((a) => a.id));
+    // Después de los resúmenes de todos: son lo que no puede quedarse fuera por tiempo.
+    if (avisosEmpleados) {
+      for (const { centro, cfg } of turnos) {
+        try {
+          if (!await avisarTurnosDeHoy(db, inicio, centro, cfg)) fallos.push(centro);
+        } catch (error) {
+          console.error(`Aviso de turnos falló en ${centro}:`, error);
+          await registrarFallo(db, 'el aviso de turnos', error);
+          fallos.push(centro);
+        }
+      }
     }
 
-    return res.status(200).json({ ok: true, fallos, para_revisar: paraRevisar.length });
+    // Push corto a gerencia con lo que hay para revisar, y se da por resumido lo que ha salido.
+    if (paraRevisar.length) {
+      let push = '';
+      try {
+        push = await unaVez(db, inicio, `push|${fechaHoyLocal('Europe/Madrid')}`, async () => {
+          await enviarPush(db, [GERENCIA], {
+            titulo: 'Resumen de ayer',
+            cuerpo: `${paraRevisar.length} ${paraRevisar.length === 1 ? 'cosa' : 'cosas'} para revisar.`,
+            url: '/hoy.html',
+          });
+          return true;
+        });
+      } catch (e) {
+        console.error('Push del resumen:', e);
+        await registrarFallo(db, 'el resumen diario', e);
+      }
+      const contados = paraRevisar.filter((a) => {
+        const suyo = centros.rows.some((c) => mismo(c.centro, a.centro));
+        return avisosGerencia && suyo ? !sinContar.has(String(a.centro).trim().toLowerCase()) : push === 'enviado';
+      });
+      await marcarResumidos(db, contados.map((a) => a.id));
+    }
+
+    try { await vigilarHorarios(db, inicio); } catch (e) {
+      console.error('Vigilar horarios:', e);
+      await registrarFallo(db, 'la vigilancia de horarios', e);
+    }
+
+    if (!fallos.length) await apuntarLatido(db, 'aviso-diario', inicio);
+    else await registrarFallo(db, 'el envío del resumen diario', new Error('No se pudo enviar algún aviso'));
+
+    return res.status(200).json({ ok: true, fallos: [...new Set(fallos)], para_revisar: paraRevisar.length });
   } catch (error) {
     console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    await registrarFallo(db, 'el resumen diario', error);
+    return res.status(500).json({ error: "Internal Server Error" });
   }
 }

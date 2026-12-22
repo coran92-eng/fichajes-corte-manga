@@ -104,7 +104,7 @@ test('entradas y salidas: solo a las cuentas que siguen a esa persona', async ()
 });
 
 test('el móvil de Dani se apunta a sus avisos, no a los de gerencia', async () => {
-  const sub = { endpoint: 'https://push.example/dani', keys: { p256dh: 'p', auth: 'a' } };
+  const sub = { endpoint: 'https://fcm.googleapis.com/dani', keys: { p256dh: 'p', auth: 'a' } };
   const r = await modulo('POST', { modulo: 'push-gerencia' }, { 'x-auth-token': dani.token }, { suscripcion: sub });
   assert.equal(r.statusCode, 200, JSON.stringify(r.body));
   const f = (await db.execute({ sql: 'SELECT empleado FROM push_suscripciones WHERE endpoint = ?', args: [sub.endpoint] })).rows[0];

@@ -43,7 +43,8 @@ import {
   responderCallbackTelegram, editarBotonesTelegram,
 } from "./_telegram.js";
 import { turnosAbiertos, dispositivosCompartidos } from "./mantenimiento.js";
-import { resolverSolicitud } from "./solicitudes.js";
+import { resolverSolicitud, prepararSolicitudes } from "./solicitudes.js";
+import { claveIgual, registrarFallo, leerLatido } from "./_vigilancia.js";
 import { listarTurnos as cajaListarTurnos, hoyEnCentro } from "./caja.js";
 
 const MOTIVO_TELEGRAM = 'Marcado desde Telegram por el dueño';
@@ -206,7 +207,18 @@ async function resumenHoy() {
     bloques.push(lineas.join('\n\n'));
   }
 
+  const parado = await resumenParado(db);
+  if (parado) bloques.unshift(parado);
   return bloques;
+}
+
+/** El cron no lo mira nadie: si deja de terminar bien, se dice aquí. */
+async function resumenParado(db) {
+  if (!process.env.CRON_SECRET) return '⚠️ El resumen diario está parado: falta la clave CRON_SECRET en Vercel.';
+  const ultimo = await leerLatido(db, 'aviso-diario');
+  if (!ultimo || Date.now() - ultimo <= 26 * 3600_000) return '';
+  const cuando = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(ultimo);
+  return `⚠️ El resumen diario no se completa desde el ${cuando}.`;
 }
 
 // Tope defensivo por centro: en la práctica nunca hay tantos turnos subidos
@@ -282,24 +294,7 @@ const TIPOS_FICHAJE_LARGO = {
 async function responderSolicitudesPendientes() {
   const db = getDbClient();
   await initSchema(db);
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS solicitudes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      empleado TEXT NOT NULL,
-      centro TEXT NOT NULL DEFAULT '',
-      tipo_solicitud TEXT NOT NULL,
-      fichaje_id INTEGER,
-      tipo_fichaje TEXT NOT NULL,
-      fecha TEXT NOT NULL,
-      hora_original TEXT NOT NULL DEFAULT '',
-      hora_propuesta TEXT NOT NULL DEFAULT '',
-      motivo TEXT NOT NULL,
-      estado TEXT NOT NULL DEFAULT 'pendiente',
-      nota_admin TEXT NOT NULL DEFAULT '',
-      creado_en INTEGER NOT NULL,
-      resuelto_en INTEGER
-    )
-  `);
+  await prepararSolicitudes(db);
 
   const r = await db.execute("SELECT * FROM solicitudes WHERE estado = 'pendiente' ORDER BY creado_en ASC LIMIT 30");
   if (!r.rows.length) {
@@ -570,10 +565,13 @@ async function resolverSolicitudCallback(callbackQuery, estado) {
   await initSchema(db);
 
   const r = await resolverSolicitud(db, id, estado, 'Resuelta desde Telegram', 'TELEGRAM');
-  if (chatId && messageId) await editarBotonesTelegram(chatId, messageId, { inline_keyboard: [] });
+  // Si falla, la solicitud sigue pendiente: los botones se quedan. Solo sobran si ya no hay nada que resolver.
+  const sobran = r.ok || r.status === 404 || r.error === 'Ya estaba resuelta';
+  if (sobran && chatId && messageId) await editarBotonesTelegram(chatId, messageId, { inline_keyboard: [] });
 
   if (!r.ok) {
-    await responderCallbackTelegram(callbackQuery.id, r.error || 'No se pudo resolver');
+    // Telegram no admite más de 200 caracteres en la contestación.
+    await responderCallbackTelegram(callbackQuery.id, String(r.error || 'No se pudo resolver').slice(0, 200));
     return;
   }
 
@@ -605,11 +603,13 @@ async function manejarCallback(req, callbackQuery) {
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
-  // Mismo criterio que CRON_SECRET en aviso-diario.js: sin el secreto puesto
-  // se acepta igual, para no bloquear el despliegue antes de haber corrido
-  // setWebhook (que es cuando se le dice a Telegram qué secreto mandar).
+  // Sin secreto no hay forma de saber que es Telegram: no se atiende a nadie.
   const secreto = process.env.TELEGRAM_WEBHOOK_SECRET;
-  if (secreto && req.headers['x-telegram-bot-api-secret-token'] !== secreto) {
+  if (!secreto) {
+    console.error('telegram-webhook: falta TELEGRAM_WEBHOOK_SECRET en Vercel; no se atiende.');
+    return res.status(503).json({ error: "Sin configurar" });
+  }
+  if (!claveIgual(req.headers['x-telegram-bot-api-secret-token'], secreto)) {
     return res.status(401).json({ error: "No autorizado" });
   }
 
@@ -631,6 +631,11 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   } catch (error) {
     console.error("API Error:", error);
+    try {
+      await registrarFallo(getDbClient(), 'el bot de gerencia', error);
+      // Sin contestar, el botón se queda «cargando».
+      if (update.callback_query) await responderCallbackTelegram(update.callback_query.id, 'Ha fallado. Prueba otra vez.');
+    } catch {}
     return res.status(200).json({ ok: true });
   }
 }

@@ -73,6 +73,8 @@ export const TECLADO_DUENO = {
   is_persistent: true,
 };
 
+const ESPERA_TELEGRAM_MS = 3500;
+
 /**
  * Bajo nivel: llama a un método cualquiera de la Bot API
  * (https://core.telegram.org/bots/api#available-methods) sin lanzar si algo
@@ -87,6 +89,8 @@ async function llamarApiTelegram(metodo, payload) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      // Telegram colgado no puede dejar colgado un fichaje.
+      signal: AbortSignal.timeout(ESPERA_TELEGRAM_MS),
     });
     const json = await r.json();
     // Telegram contesta 200 con {ok:false} para cosas como "mensaje demasiado
@@ -119,7 +123,8 @@ export async function avisarTelegram(texto, opciones = {}) {
   if (!hayTelegramConfigurado()) return;
   const chatId = process.env.TELEGRAM_CHAT_ID;
   const reply_markup = 'reply_markup' in opciones ? opciones.reply_markup : TECLADO_DUENO;
-  await llamarApiTelegram('sendMessage', {
+  // Devuelve la respuesta de Telegram (null si no llegó): el cron la mira para reintentar.
+  return llamarApiTelegram('sendMessage', {
     chat_id: chatId,
     text: texto,
     parse_mode: 'HTML',
@@ -200,6 +205,7 @@ export async function avisarTelegramConFoto(texto, fotoBase64, mime = 'image/jpe
     const r = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
       method: 'POST',
       body: form,
+      signal: AbortSignal.timeout(ESPERA_TELEGRAM_MS * 2),
     });
     if (!r.ok) {
       console.error('Telegram rechazó sendPhoto:', await r.text().catch(() => r.status));

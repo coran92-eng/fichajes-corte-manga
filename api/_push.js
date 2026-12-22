@@ -7,6 +7,17 @@
  */
 import webpush from 'web-push';
 import { obtenerConfig } from './_horarios-esquema.js';
+import { registrarFallo } from './_vigilancia.js';
+
+// Sin esto, cualquiera con sesión hacía que el servidor llamara a la dirección que quisiera.
+const SERVICIOS_PUSH = [/^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /\.push\.apple\.com$/, /\.notify\.windows\.com$/];
+
+function endpointAdmitido(endpoint) {
+  try {
+    const u = new URL(endpoint);
+    return u.protocol === 'https:' && !u.port && !u.username && !u.password && SERVICIOS_PUSH.some((r) => r.test(u.hostname));
+  } catch { return false; }
+}
 
 export async function llavesVapid(db) {
   if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
@@ -20,6 +31,7 @@ export async function llavesVapid(db) {
 
 export async function guardarSuscripcion(db, empleado, sub) {
   if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) throw new Error('Suscripción incompleta');
+  if (!endpointAdmitido(sub.endpoint)) throw Object.assign(new Error('Servicio de avisos no admitido'), { status: 400 });
   await db.execute({
     sql: `INSERT INTO push_suscripciones (endpoint, empleado, p256dh, auth, creado_en) VALUES (?, ?, ?, ?, ?)
           ON CONFLICT(endpoint) DO UPDATE SET empleado = excluded.empleado, p256dh = excluded.p256dh,
@@ -33,10 +45,12 @@ export async function borrarSuscripcion(db, endpoint) {
 }
 
 function envioReal(llaves) {
-  return (sub, carga) => webpush.sendNotification(sub, carga, {
+  // Las guardadas antes del filtro tampoco se llaman.
+  return async (sub, carga) => endpointAdmitido(sub.endpoint) ? webpush.sendNotification(sub, carga, {
     TTL: 60 * 60 * 24,
+    timeout: 3500, // un servicio de avisos colgado no puede retrasar un fichaje
     vapidDetails: { subject: process.env.VAPID_SUBJECT || 'mailto:gerencia@cortedemanga.es', publicKey: llaves.publica, privateKey: llaves.privada },
-  });
+  }) : Promise.reject(Object.assign(new Error('Servicio de avisos no admitido'), { statusCode: 400 }));
 }
 
 /**
@@ -61,7 +75,9 @@ export async function enviarPush(db, destinatarios, { titulo, cuerpo = '', url =
   const carga = JSON.stringify({ titulo, cuerpo, url });
   let enviados = 0;
   let borrados = 0;
-  for (const f of filas) {
+  let fallo = null;
+  // A la vez: con varios móviles, las esperas no se suman.
+  await Promise.all(filas.map(async (f) => {
     try {
       await mandar({ endpoint: f.endpoint, keys: { p256dh: f.p256dh, auth: f.auth } }, carga);
       enviados++;
@@ -69,8 +85,9 @@ export async function enviarPush(db, destinatarios, { titulo, cuerpo = '', url =
       if (e?.statusCode === 404 || e?.statusCode === 410) {
         await borrarSuscripcion(db, f.endpoint);
         borrados++;
-      }
+      } else fallo = e;
     }
-  }
+  }));
+  if (fallo) await registrarFallo(db, 'los avisos al móvil', fallo);
   return { enviados, borrados };
 }
