@@ -257,6 +257,9 @@ window.cargarEstadoRed = async function() {
                 </div>`).join('')
             : '<div style="font-size:13px;color:#9ca3af">Ninguna red autorizada todavía.</div>';
 
+        // Marcado antes del 22 dic 2026 en un local sin wifi autorizada: no se puede pasar solo a testigo.
+        const volverAMarcar = (d.dispositivos_info || []).some((a) => a.este && a.volver_a_marcar);
+
         // ── El código del bar y este aparato ──
         const qrTxt = !d.qr_configurado
             ? '<span style="color:#b45309">⚠ El código del bar no está activado (falta <code>QR_SECRET</code> en el servidor). De momento se ficha sin él.</span>'
@@ -271,7 +274,7 @@ window.cargarEstadoRed = async function() {
                 <div style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:5px">CÓDIGO DEL BAR</div>
                 <div style="font-size:13px;line-height:1.5;margin-bottom:10px">${qrTxt}</div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap">
-                    ${d.es_de_confianza
+                    ${d.es_de_confianza && !volverAMarcar
                         ? `<button type="button" onclick="window.quitarConfianza()" style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Quitar la confianza a este aparato</button>`
                         : `<button type="button" onclick="window.marcarConfianza()" style="border:none;background:#10b981;color:white;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-weight:600">Este es el iPad del local</button>`}
                     ${d.qr_configurado
@@ -286,7 +289,7 @@ window.cargarEstadoRed = async function() {
                               timeZone: 'Europe/Madrid', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
                           return `<div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #e5e7eb">
                               <span style="flex:1">${a.este ? '<b>Este aparato</b>' : 'Otro aparato'}
-                                  <span style="color:#9ca3af">· …${id.slice(-4)}${cuando ? ` · marcado el ${cuando}` : ''}</span></span>
+                                  <span style="color:#9ca3af">· …${id.slice(-4)}${cuando ? ` · marcado el ${cuando}` : ''}</span>${a.volver_a_marcar ? ' <span style="color:#b45309;font-weight:600">· Vuelve a marcarlo</span>' : ''}</span>
                               <button type="button" onclick="window.quitarAparato('${id}', ${a.este ? 'true' : 'false'})"
                                   style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;font-weight:600">Quitar</button>
                           </div>`;

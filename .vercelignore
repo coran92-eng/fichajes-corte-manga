@@ -3,3 +3,8 @@ docs/
 tests/
 .superpowers/
 .github/
+# Documentos internos y ficheros de desarrollo: no hacen falta para funcionar
+*.md
+.env.example
+netlify.toml
+.claude/

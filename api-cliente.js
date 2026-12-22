@@ -6,7 +6,9 @@
  * pantalla, esto añade a toda llamada a /api/ lo que el navegador ya sabe:
  *  - X-Auth-Token: sesión de encargado o gerencia (sessionStorage).
  *  - X-Sesion-Empleado: sesión del empleado en este móvil (localStorage).
- *  - X-Device-Id: el aparato (así el iPad del bar se reconoce como «el local»).
+ *  - X-Device-Id y X-Aparato: el aparato y su testigo firmado (así el iPad del bar se reconoce como «el
+ *    local»). El testigo llega en la cabecera X-Aparato-Nuevo de una respuesta y se guarda aquí.
+ * La sesión del empleado caduca si no se usa: con más de 7 días, aquí se cambia por una nueva.
  * Si una pantalla ya pone alguna de estas cabeceras, se respeta la suya.
  * Se carga en el <head> de todas las páginas, antes que sus propios scripts.
  */
@@ -104,9 +106,47 @@
         } catch { return false; }
     };
 
+    // Solo se le pide testigo al servidor si aquí se puede guardar.
+    const puedeGuardar = () => {
+        try { localStorage.setItem('aparato_prueba', '1'); localStorage.removeItem('aparato_prueba'); return true; } catch { return false; }
+    };
+
+    /** Uno por local: el nuevo sustituye al que hubiera de ese mismo. */
+    function guardarTestigo(t) {
+        if (!t) return;
+        const local = (x) => x.split('.')[0];
+        const otros = leer(localStorage, 'aparato').split(',').filter((x) => x && local(x) !== local(t));
+        try {
+            localStorage.setItem('aparato', otros.concat(t).join(','));
+            // El identificador pasa a ser el nuevo: si hubiera que volver a la versión anterior de la app,
+            // que solo mira X-Device-Id, el iPad seguiría reconocido. Aquí, sin testigo, no vale nada.
+            localStorage.setItem('device_id', t.split('.')[1]);
+        } catch { /* se pedirá otra vez */ }
+    }
+
+    const SESION_SIN_FECHA = Date.parse('2026-12-22T00:00:00Z');   // las de antes no caducaban
+    let ultimoIntento = 0;
+    function renovarSesion() {
+        const vieja = sesionEmpleado();
+        const emitida = Number(vieja.split('.')[1]) || 0;
+        if (!vieja || (emitida >= SESION_SIN_FECHA && Date.now() - emitida <= 7 * 86400000)) return;
+        if (Date.now() - ultimoIntento < 10 * 60000) return;
+        ultimoIntento = Date.now();
+        original('/api/auth?rol=renovar', { headers: { 'X-Sesion-Empleado': vieja }, cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+                if (!d || !d.sesion) return;
+                // Solo si sigue siendo la misma: entretanto puede haber salido o entrado otra persona.
+                const g = JSON.parse(leer(localStorage, 'sesionEmpleado') || 'null');
+                if (g && g.sesion === vieja) localStorage.setItem('sesionEmpleado', JSON.stringify(Object.assign(g, { sesion: d.sesion })));
+            })
+            .catch(() => { /* sin red: otro día */ });
+    }
+
     window.fetch = function (recurso, opciones) {
         const url = typeof recurso === 'string' ? recurso : (recurso && recurso.url) || String(recurso);
         if (!esDeLaApi(url)) return original(recurso, opciones);
+        renovarSesion();
         const op = Object.assign({}, opciones || {});
         const cab = new Headers(op.headers || (recurso instanceof Request ? recurso.headers : undefined));
         const token = leer(sessionStorage, 'adminToken') || leer(sessionStorage, 'encargadoToken');
@@ -115,7 +155,13 @@
         if (sesion && !cab.has('X-Sesion-Empleado')) cab.set('X-Sesion-Empleado', sesion);
         const aparato = leer(localStorage, 'device_id');
         if (aparato && !cab.has('X-Device-Id')) cab.set('X-Device-Id', aparato);
+        const testigos = leer(localStorage, 'aparato');
+        if (testigos && !cab.has('X-Aparato')) cab.set('X-Aparato', testigos);
+        if (puedeGuardar()) cab.set('X-Aparato-Acepta', '1');
         op.headers = cab;
-        return original(recurso, op);
+        return original(recurso, op).then((r) => {
+            guardarTestigo(r && r.headers && r.headers.get('X-Aparato-Nuevo'));
+            return r;
+        });
     };
 })();
