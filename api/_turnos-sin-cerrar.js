@@ -82,7 +82,7 @@ const mismo = (a, b) => String(a || '').trim().toLowerCase() === String(b || '')
  */
 export async function olvidadosDelLocal(db, centro, ahora = Date.now()) {
   const delLocal = new Set();
-  const r = await db.execute({ sql: 'SELECT nombre, centro FROM empleados' });
+  const r = await db.execute('SELECT nombre, centro FROM empleados');
   for (const e of r.rows) if (mismo(e.centro, centro)) delLocal.add(String(e.nombre).trim().toLowerCase());
   return (await turnosSinCerrar(db, ahora))
     .filter((t) => esTurnoOlvidado(t.timestamp, ahora))

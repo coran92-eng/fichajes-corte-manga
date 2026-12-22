@@ -4,7 +4,7 @@
   "description": "App de fichajes con Turso y Vercel",
   "main": "index.js",
   "scripts": {
-    "test": "node --test \"tests/*.test.mjs\"",
+    "test": "node --import ./tests/base-estricta.mjs --test \"tests/*.test.mjs\"",
     "arranca": "node scripts/arranca-como-vercel.cjs"
   },
   "dependencies": {
