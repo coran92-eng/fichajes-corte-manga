@@ -18,7 +18,7 @@ const deps = {
   avisarTelegram: async (html, opciones) => { telegrams.push({ html, opciones }); },
 };
 let hayGerencia = false;
-const sub = (n) => ({ endpoint: `https://push.example/${n}`, keys: { p256dh: 'p', auth: 'a' } });
+const sub = (n) => ({ endpoint: `https://fcm.googleapis.com/${n}`, keys: { p256dh: 'p', auth: 'a' } });
 
 before(async () => {
   await prepararEsquemaHorarios(db);
@@ -90,7 +90,7 @@ test("los avisos a 'todos' no le llegan a gerencia", async () => {
   await guardarSuscripcion(db, 'Paola', sub('p'));
   const vistos = [];
   await enviarPush(db, 'todos', { titulo: 't' }, { enviar: async (s) => { vistos.push(s.endpoint); } });
-  assert.deepEqual(vistos, ['https://push.example/p']);
+  assert.deepEqual(vistos, ['https://fcm.googleapis.com/p']);
 });
 
 // ── reloj ─────────────────────────────────────────────────────────────────────
