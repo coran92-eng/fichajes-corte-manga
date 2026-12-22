@@ -4,6 +4,7 @@ import {
   initSchema, getCentroCfg, epochDesdeLocal, auditar, nivelDesdeReq,
   centroCanonico, prepararSesion,
 } from "./_tareas-lib.js";
+import { atenderCopia } from "./_copia.js";
 
 /** La traza no debe tumbar un arreglo que ya se ha aplicado. */
 async function auditarSuave(db, req, datos) {
@@ -246,6 +247,9 @@ export default async function handler(req, res) {
     }
 
     const accion = req.query?.accion || req.body?.accion || '';
+
+    // Copia de seguridad y exportación del registro de jornada (api/_copia.js).
+    if (await atenderCopia(db, req, res, accion)) return;
 
     if (req.method === 'GET' && accion === 'turnos-abiertos') {
       return res.status(200).json(await turnosAbiertos(db, req.query.centro || ''));

@@ -2,7 +2,7 @@ name: Pruebas
 
 on:
   push:
-    branches: [horarios-automaticos]
+    branches: [main]
   pull_request:
 
 jobs:
@@ -16,6 +16,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Que cada función arranque como en Vercel (CommonJS): el fallo que tumbó «fichar» el 22 dic 2026.
+      - run: npm run arranca
 
   motor:
     runs-on: ubuntu-latest
