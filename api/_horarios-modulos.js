@@ -37,7 +37,7 @@ import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovim
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
-import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
+import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, borrarAusencia, MAX_DIAS_REGISTRO } from './_registro.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
 const RELOJ_CADA_MS = 4 * 60_000;
@@ -577,7 +577,7 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   }
   if (q.que === 'restriccion') return guardarRestriccion(db, req, d);
   if (q.que === 'ausencia') {
-    if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_ausencias WHERE id = ?', args: [Number(q.id) || 0] }); return [200, { ok: true }]; }
+    if (req.method === 'DELETE') { await borrarAusencia(db, req, q.id); return [200, { ok: true }]; }
     if (!b.empleado || !/^\d{4}-\d{2}-\d{2}$/.test(b.desde || '')) return [400, { error: 'Falta la persona o la fecha de inicio.' }];
     if (b.hasta && (!/^\d{4}-\d{2}-\d{2}$/.test(b.hasta) || b.hasta < b.desde)) return [400, { error: '«Hasta» no puede ser antes que «Desde».' }];
     const tipo = ['vacaciones', 'baja', 'compensacion'].includes(b.tipo) ? b.tipo : 'vacaciones';
@@ -1324,7 +1324,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
         if (!r.enviados) return responder([404, { error: 'No tienes los avisos activados en ningún móvil. Toca «Activar avisos».' }]);
         return responder([200, { enviados: r.enviados }]);
       }
-      if (req.method === 'POST') { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); return responder([200, { ok: true }]); }
+      if (req.method === 'POST') {
+        try { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); } catch (e) { return responder([400, { error: e.message }]); }
+        return responder([200, { ok: true }]);
+      }
       if (req.method === 'DELETE') { await borrarSuscripcion(db, String(req.body?.endpoint || q.endpoint || '')); return responder([200, { ok: true }]); }
     }
     if (q.modulo === 'preferencias' && req.method === 'PUT') return responder(await guardarPreferencias(db, emp, req.body));

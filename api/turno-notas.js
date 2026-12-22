@@ -6,6 +6,7 @@ import {
 import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { avisarGerencia } from "./_avisos.js";
+import { responderFallo } from './_vigilancia.js';
 
 const MAX_FOTO_B64 = 700 * 1024;
 const PRIORIDADES = ['baja', 'normal', 'alta'];
@@ -318,7 +319,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: "Method not allowed" });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'el parte del turno', error);
   }
 }

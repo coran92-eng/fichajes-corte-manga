@@ -101,9 +101,9 @@ test('lo borrado con el nombre viejo sigue saliendo después de unir dos nombres
 
 test('exportar: una fila por tramo, con descansos, total con coma y marcas', async () => {
   const x = await exportarRegistro(db, DIC);
-  assert.equal(x.cabecera, 'Persona;Local;Fecha;Entrada;Salida;Descansos;Minutos de descanso;Horas;Corregido;Sin conexión;Cerrado por gerencia;Sin cerrar');
-  assert.ok(x.filas.includes('Paola;Corte de Manga;02/12/2026;10:00;18:00;14:00-14:30;30;7,50;sí;sí;;'), x.filas.join('\n'));
-  assert.ok(x.filas.includes('Paola;La Sastreria BCN;05/12/2026;18:00;02:00 (+1);;0;8,00;sí;;sí;'), x.filas.join('\n'));
+  assert.equal(x.cabecera, 'Persona;Local;Fecha;Entrada;Salida;Descansos;Minutos de descanso;Horas;Corregido;Sin conexión;Cerrado por gerencia;Sin cerrar;Por aprobar');
+  assert.ok(x.filas.includes('Paola;Corte de Manga;02/12/2026;10:00;18:00;14:00-14:30;30;7,50;sí;sí;;;'), x.filas.join('\n'));
+  assert.ok(x.filas.includes('Paola;La Sastreria BCN;05/12/2026;18:00;02:00 (+1);;0;8,00;sí;;sí;;'), x.filas.join('\n'));
   assert.ok(!x.filas.some((f) => f.includes('=Malo')), 'su turno es del 30 de noviembre');
   assert.equal(x.cabecera_cambios, 'Persona;Local;Fecha;Fichaje;Qué se hizo;Antes;Ahora;Cuándo;Quién');
   assert.equal(x.cambios.length, 4);

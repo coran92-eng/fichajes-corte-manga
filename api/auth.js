@@ -20,6 +20,7 @@ import {
   esPinAdmin, claveAdmin, claveEncargado, usuarioEncargado, claveCoincide,
   cuentaPorPin, emitirSesionCuenta, validarSesionEmpleado, hayQueRenovarSesion,
 } from "./_tareas-lib.js";
+import { responderFallo } from './_vigilancia.js';
 
 /** La sesión del móvil caduca si no se usa: la app cambia aquí la suya por una nueva. */
 async function renovarSesion(req, res) {
@@ -30,8 +31,7 @@ async function renovarSesion(req, res) {
     if (!e) return res.status(401).json({ error: "Entra con tu PIN." });
     return res.status(200).json({ sesion: hayQueRenovarSesion(testigo) ? emitirSesionEmpleado(e.nombre, e.pin_hash) : null });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+    return responderFallo(res, 'el acceso con PIN o contraseña', error);
   }
 }
 

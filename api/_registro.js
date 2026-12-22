@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 import { msDeMadrid, fechaMadrid } from './_reloj.js';
-import { auditar } from './_tareas-lib.js';
+import { auditar, estaPorAprobar } from './_tareas-lib.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
@@ -75,8 +75,8 @@ const minutosDe = (x) => x.entrada != null && x.salida != null
 function tramosDe(filas) {
   const tramos = [];
   let t = null;
-  const marcas = (e) => ({ corregido: e.corregido, sinConexion: e.sinConexion, ids: [e.id] });
-  const sumar = (e) => { t.corregido ||= e.corregido; t.sinConexion ||= e.sinConexion; t.ids.push(e.id); };
+  const marcas = (e) => ({ corregido: e.corregido, sinConexion: e.sinConexion, porAprobar: e.porAprobar, ids: [e.id] });
+  const sumar = (e) => { t.corregido ||= e.corregido; t.sinConexion ||= e.sinConexion; t.porAprobar ||= e.porAprobar; t.ids.push(e.id); };
   const descansar = (hasta) => {
     t.descansoMin += (hasta - t.descanso) / 60000;
     t.descansos.push(`${horaMadrid(t.descanso)}-${horaMadrid(hasta)}`);
@@ -91,7 +91,7 @@ function tramosDe(filas) {
   for (const f of filas) {
     const e = {
       id: Number(f.id), tipo: f.tipo, ts: Number(f.timestamp), centro: f.centro,
-      corregido: Number(f.corregido) === 1, sinConexion: Number(f.sin_conexion) === 1,
+      corregido: Number(f.corregido) === 1, sinConexion: Number(f.sin_conexion) === 1, porAprobar: estaPorAprobar(f),
     };
     if (t && e.ts - t.entrada > TURNO_MAX_MS) cerrar(null);
     if (e.tipo === 'entrada') { cerrar(null); t = { entrada: e.ts, salida: null, descansoMin: 0, descansos: [], descanso: null, centro: e.centro, ...marcas(e) }; }
@@ -215,10 +215,11 @@ export async function registroDeJornada(db, { empleado, desde, hasta }) {
     if (base < ini || base >= fin) continue;
     const fecha = fechaMadrid(base);
     const minutos = minutosDe(x);
-    if (!porDia.has(fecha)) porDia.set(fecha, { fecha, tramos: [], minutos: 0, corregido: false, sin_cerrar: false });
+    if (!porDia.has(fecha)) porDia.set(fecha, { fecha, tramos: [], minutos: 0, minutos_por_aprobar: 0, corregido: false, sin_cerrar: false });
     const d = porDia.get(fecha);
-    d.tramos.push({ entrada: x.entrada == null ? '' : horaMadrid(x.entrada), salida: salidaDe(x), descanso_min: Math.round(x.descansoMin), minutos, centro: x.centro || '' });
-    d.minutos += minutos;
+    d.tramos.push({ entrada: x.entrada == null ? '' : horaMadrid(x.entrada), salida: salidaDe(x), descanso_min: Math.round(x.descansoMin), minutos, centro: x.centro || '', ...(x.porAprobar ? { por_aprobar: true } : {}) });
+    // Sin conexión y sin aprobar todavía: sale en el registro, pero apartado del total.
+    if (x.porAprobar) d.minutos_por_aprobar += minutos; else d.minutos += minutos;
     d.corregido ||= x.corregido;
     d.sin_cerrar ||= x.entrada == null || x.salida == null;
   }
@@ -241,8 +242,9 @@ export async function registroDeJornada(db, { empleado, desde, hasta }) {
   }));
 
   const total_min = dias.reduce((n, d) => n + d.minutos, 0);
+  const por_aprobar_min = dias.reduce((n, d) => n + d.minutos_por_aprobar, 0);
   const cambios = (await cambiosDelRegistro(db, { desde, hasta })).filter((c) => norm(c.empleado) === norm(nombre));
-  const datos = { empleado: nombre, centro: emp?.centro || '', desde, hasta, dias, total_min, correcciones, cambios };
+  const datos = { empleado: nombre, centro: emp?.centro || '', desde, hasta, dias, total_min, por_aprobar_min, correcciones, cambios };
   const huella = createHash('sha256').update(JSON.stringify(datos)).digest('hex');
   return { ...datos, huella };
 }
@@ -292,7 +294,7 @@ export async function pdfRegistro(reg, { generado = Date.now() } = {}) {
       texto(t.salida || '—', M + 185);
       texto(t.descanso_min ? `${t.descanso_min} min` : '', M + 265);
       texto(t.minutos ? hm(t.minutos) : '', M + 330);
-      const nota = [d.corregido && i === 0 ? 'corregido' : '', !t.entrada || !t.salida ? 'sin cerrar' : ''].filter(Boolean).join(', ');
+      const nota = [d.corregido && i === 0 ? 'corregido' : '', !t.entrada || !t.salida ? 'sin cerrar' : '', t.por_aprobar ? 'sin conexión, por aprobar' : ''].filter(Boolean).join(', ');
       if (nota) texto(nota, M + 380, { color: gris });
       y -= 13;
     });
@@ -300,7 +302,8 @@ export async function pdfRegistro(reg, { generado = Date.now() } = {}) {
   sitio(20);
   y -= 4;
   pag.drawLine({ start: { x: M, y: y + 9 }, end: { x: W - M, y: y + 9 }, thickness: 0.5, color: gris });
-  texto(`Total: ${hm(reg.total_min)} h en ${reg.dias.length} ${reg.dias.length === 1 ? 'día' : 'días'}`, M, { font: negrita });
+  texto(`Total: ${hm(reg.total_min)} h en ${reg.dias.length} ${reg.dias.length === 1 ? 'día' : 'días'}`
+    + (reg.por_aprobar_min ? ` · ${hm(reg.por_aprobar_min)} h por aprobar, no sumadas` : ''), M, { font: negrita });
   y -= 24;
 
   if (reg.cambios.length) {
@@ -389,7 +392,7 @@ export async function exportarRegistro(db, { desde, hasta, centro = '' }) {
         nombre, suLocal, diaEs(fechaMadrid(base)), x.entrada == null ? '' : horaMadrid(x.entrada), salidaDe(x),
         x.descansos.join(', '), Math.round(x.descansoMin),
         x.entrada != null && x.salida != null ? (min / 60).toFixed(2).replace('.', ',') : '',
-        si(x.corregido), si(x.sinConexion), si(x.ids.some((id) => manuales.has(id))), si(x.entrada == null || x.salida == null),
+        si(x.corregido), si(x.sinConexion), si(x.ids.some((id) => manuales.has(id))), si(x.entrada == null || x.salida == null), si(x.porAprobar),
       ]));
     }
   }
@@ -399,7 +402,7 @@ export async function exportarRegistro(db, { desde, hasta, centro = '' }) {
     .map((c) => filaCsv([c.empleado, c.centro, diaEs(c.fecha), c.fichaje, c.accion, c.antes, c.despues, c.cuando ? exactoEs(c.cuando) : '', c.quien]));
 
   return {
-    cabecera: 'Persona;Local;Fecha;Entrada;Salida;Descansos;Minutos de descanso;Horas;Corregido;Sin conexión;Cerrado por gerencia;Sin cerrar',
+    cabecera: 'Persona;Local;Fecha;Entrada;Salida;Descansos;Minutos de descanso;Horas;Corregido;Sin conexión;Cerrado por gerencia;Sin cerrar;Por aprobar',
     filas: salida,
     cabecera_cambios: 'Persona;Local;Fecha;Fichaje;Qué se hizo;Antes;Ahora;Cuándo;Quién',
     cambios,

@@ -364,6 +364,9 @@ export function minutosDeHora(hhmm) {
   return (h || 0) * 60 + (m || 0);
 }
 
+/** Fichado sin conexión, sin poder probar que estaba en el local, y gerencia aún no lo ha aprobado (ni corregido). */
+export const estaPorAprobar = (f) => Number(f.por_aprobar) === 1 && Number(f.corregido) !== 1;
+
 /**
  * Minutos trabajados a partir de las marcas de UNA persona, en orden
  * cronológico. Usado tanto en el resumen semanal de aviso-diario.js como en
@@ -371,9 +374,11 @@ export function minutosDeHora(hhmm) {
  * tenerlo escrito dos veces.
  */
 export function minutosTrabajados(eventos) {
-  let entradaTs = null, descansoIni = null, restar = 0, minutos = 0;
+  let entradaTs = null, descansoIni = null, restar = 0, minutos = 0, dudoso = false;
   for (const f of eventos) {
     const ts = Number(f.timestamp);
+    if (f.tipo === 'entrada') dudoso = false;
+    dudoso ||= estaPorAprobar(f);   // un fichaje sin aprobar aparta el turno entero
     if (f.tipo === 'entrada') {
       entradaTs = ts; descansoIni = null; restar = 0;
     } else if (f.tipo === 'inicio_descanso') {
@@ -383,9 +388,9 @@ export function minutosTrabajados(eventos) {
     } else if (f.tipo === 'salida') {
       if (entradaTs !== null) {
         if (descansoIni !== null) { restar += ts - descansoIni; descansoIni = null; }
-        minutos += Math.max(0, (ts - entradaTs - restar) / 60000);
+        if (!dudoso) minutos += Math.max(0, (ts - entradaTs - restar) / 60000);
       }
-      entradaTs = null; restar = 0;
+      entradaTs = null; restar = 0; dudoso = false;
     }
   }
   return minutos;

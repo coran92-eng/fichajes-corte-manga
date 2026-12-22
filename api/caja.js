@@ -29,6 +29,7 @@ import {
 import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { avisarGerencia } from "./_avisos.js";
+import { responderFallo } from './_vigilancia.js';
 
 const TURNOS = ['manana', 'tarde'];
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -451,7 +452,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: "Method not allowed" });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'la caja', error);
   }
 }

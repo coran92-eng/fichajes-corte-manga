@@ -297,6 +297,13 @@ function pintarFiltroLocales(h, todos) {
     });
 }
 
+/** Reglas sin cumplir al publicar: las primeras, y qué pasa si se sigue. */
+function avisoReglas(lista) {
+    const primeras = lista.slice(0, 8).map((i) => `• ${i.texto}`).join('\n');
+    return `Sin publicar todavía: ${lista.length === 1 ? 'hay una regla sin cumplir' : `hay ${lista.length} reglas sin cumplir`}.\n\n${primeras}`
+        + (lista.length > 8 ? `\n• y ${lista.length - 8} más` : '') + '\n\n¿Publicar igualmente? Queda apuntado quién lo confirma.';
+}
+
 async function accion(b) {
     const a = b.dataset.accion;
     b.disabled = true;
@@ -314,7 +321,12 @@ async function accion(b) {
         r = await api('PUT', '/api/fichajes', { id: Number(b.dataset.id), accion: 'rechazar', motivo: motivo.trim() });
     } else if (a === 'validar') {
         if (!confirm(`¿Validar y publicar la semana del ${ddmm(b.dataset.lunes)}? A cada uno le llegará su horario.`)) { b.disabled = false; return; }
-        r = await api('PUT', '/api/horarios', { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' });
+        const pedido = { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' };
+        r = await api('PUT', '/api/horarios', pedido);
+        if (r.datos.requiere_confirmacion) {
+            if (!confirm(avisoReglas(r.datos.incidencias))) { b.disabled = false; return; }
+            r = await api('PUT', '/api/horarios', { ...pedido, confirmar: true });
+        }
         if (r.ok && !r.datos.filas) r = { ok: false, datos: { error: 'No había turnos de esa semana para validar. Revísala en Horario de turno.' } };
     } else if (a === 'cambio-si' || a === 'cambio-no') {
         const nota = a === 'cambio-no' ? (prompt('¿Por qué? (lo verán los dos, opcional)') ?? null) : '';

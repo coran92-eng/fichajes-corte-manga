@@ -235,7 +235,7 @@ async function enviarResumenSemanal(db, centro, cfg, ayer, finSemanaTs) {
   const inicioSemanaTs = epochDesdeLocal(inicioSemana, cfg.inicio_jornada, cfg.zona_horaria);
 
   const fichajes = await db.execute({
-    sql: `SELECT empleado, tipo, hora, timestamp FROM fichajes
+    sql: `SELECT * FROM fichajes
           WHERE LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
             AND timestamp >= ? AND timestamp < ?
           ORDER BY timestamp ASC`,

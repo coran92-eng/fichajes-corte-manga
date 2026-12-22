@@ -10,6 +10,7 @@ import {
 } from "./_tareas-lib.js";
 import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarTelegram, avisarTelegramConFoto, escTelegram, conEnlacePanel } from "./_telegram.js";
+import { responderFallo } from './_vigilancia.js';
 
 // ── Plantillas de tareas (antes era api/tarea-plantillas.js; fusionado
 // aquí para no gastar una función de Vercel más — llega por
@@ -733,7 +734,6 @@ export default async function handler(req, res) {
       aviso: val.fueraRango ? 'El valor está fuera del rango esperado: avisa al encargado' : undefined,
     });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'las tareas', error);
   }
 }

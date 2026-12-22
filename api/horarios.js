@@ -4,6 +4,7 @@ import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { escTelegram } from "./_telegram.js";
 import { atenderModulo, alValidarSemana, alValidarTurnos, revisarAntesDePublicar, apuntarPublicacion } from "./_horarios-modulos.js";
+import { responderFallo } from './_vigilancia.js';
 
 // El esquema se prepara una vez por instancia, no en cada petición. Antes
 // eran ocho viajes a la base de datos antes de la consulta —cuatro de ellos
@@ -270,9 +271,14 @@ export default async function handler(req, res) {
         // enterara—. Se devuelve cuántas filas se han cambiado por lo mismo:
         // un cero es la señal de que algo no cuadra.
         const r = await db.execute({
+          // Al publicar, un turno rechazado sigue rechazado mientras haya otros por publicar.
           sql: `UPDATE horarios SET estado = ?
-                WHERE semana = ? AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))`,
-          args: [estado, semana, centro || ''],
+                WHERE semana = ? AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
+                  AND (? <> 'validado' OR LOWER(TRIM(estado)) <> 'rechazado' OR NOT EXISTS (
+                    SELECT 1 FROM horarios o WHERE o.semana = horarios.semana
+                      AND LOWER(TRIM(COALESCE(o.centro,''))) = LOWER(TRIM(COALESCE(horarios.centro,'')))
+                      AND LOWER(TRIM(o.estado)) <> 'rechazado'))`,
+          args: [estado, semana, centro || '', estado],
         });
         // Semana validada = publicada: aviso en el móvil a cada uno con turno esa semana. Si el
         // aviso falla, la validación ya está hecha y no se deshace.
@@ -298,7 +304,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+    return responderFallo(res, 'los horarios', error);
   }
 }

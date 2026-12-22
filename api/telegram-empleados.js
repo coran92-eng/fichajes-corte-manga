@@ -272,7 +272,7 @@ async function responderHoras(db, empleado, chatId, cfg) {
   async function minutosDesde(fechaDesdeISO) {
     const desdeTs = epochDesdeLocal(fechaDesdeISO, cfg.inicio_jornada, cfg.zona_horaria);
     const f = await db.execute({
-      sql: `SELECT tipo, timestamp FROM fichajes
+      sql: `SELECT * FROM fichajes
             WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
               AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
               AND timestamp >= ?

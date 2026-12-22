@@ -5,6 +5,7 @@ import {
   centroCanonico, prepararSesion,
 } from "./_tareas-lib.js";
 import { atenderCopia } from "./_copia.js";
+import { responderFallo } from './_vigilancia.js';
 
 /** La traza no debe tumbar un arreglo que ya se ha aplicado. */
 async function auditarSuave(db, req, datos) {
@@ -255,6 +256,11 @@ export async function dispositivosCompartidos(db, centro) {
       confianzaPorCentro[c] = new Set(
         String(cfg?.dispositivos_confianza || '').split(',').map(x => x.trim()).filter(Boolean)
       );
+      // El iPad que ya cambió a testigo firmado fichó antes con otro identificador: también es él.
+      try {
+        const r = await db.execute("SELECT payload FROM evento_auditoria WHERE tipo_evento = 'APARATO_CON_TESTIGO'");
+        for (const f of r.rows) { const antes = JSON.parse(f.payload || '{}').anterior; if (antes) confianzaPorCentro[c].add(antes); }
+      } catch { /* sin auditoría todavía */ }
     }
     return confianzaPorCentro[c].has(id);
   }
@@ -446,7 +452,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: "Method not allowed" });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+    return responderFallo(res, 'Arreglar fichajes', error);
   }
 }

@@ -6,6 +6,7 @@ import {
 } from "./_tareas-lib.js";
 import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import crypto from "node:crypto";
+import { responderFallo } from './_vigilancia.js';
 
 const DEFAULTS = ['Albert','Maikel','Carlos','Jecko','Pol','Sonia','Nacho','Claudia'];
 
@@ -294,7 +295,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+    return responderFallo(res, 'los empleados', error);
   }
 }

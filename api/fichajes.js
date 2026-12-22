@@ -17,6 +17,7 @@ import { avisarGerencia, avisarSeguidores, avisarPersona } from "./_avisos.js";
 import { avisarEmpleado } from "./_telegram-empleados.js";
 import { estaPorAprobar, SQL_POR_APROBAR } from "./_nominas.js";
 import { avisarLlegadaTarde } from "./_puntualidad.js";
+import { responderFallo } from './_vigilancia.js';
 
 // «Deshacer» del móvil: el propio empleado puede borrar su fichaje solo justo después de hacerlo.
 const DESHACER_MS = 2 * 60_000;
@@ -1224,7 +1225,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+    return responderFallo(res, 'fichar', error);
   }
 }

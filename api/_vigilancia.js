@@ -2,6 +2,7 @@
  * Que alguien se entere cuando algo se rompe: fallos del servidor agrupados y contados, un Telegram a
  * gerencia como mucho cada 6 h por origen, y el «latido» de las tareas que nadie mira.
  */
+import { getDbClient } from './_db.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { avisarTelegram, escTelegram } from './_telegram.js';
 
@@ -96,4 +97,13 @@ export async function leerLatido(db, clave) {
   await db.execute(DDL_LATIDOS);
   const r = await db.execute({ sql: 'SELECT ts FROM latidos WHERE clave = ?', args: [clave] });
   return Number(r.rows[0]?.ts || 0);
+}
+
+/** Error inesperado de una función: queda en el registro, se avisa a gerencia y el cliente solo ve un mensaje claro. */
+export async function responderFallo(res, origen, error) {
+  console.error('API Error:', error);
+  let db = null;
+  try { db = getDbClient(); } catch { /* sin base de datos no hay dónde apuntarlo */ }
+  if (db) await registrarFallo(db, origen, error);
+  return res.status(500).json({ error: 'Error del servidor. Inténtalo otra vez en un momento.' });
 }

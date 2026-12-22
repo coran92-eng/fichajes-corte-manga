@@ -13,7 +13,7 @@
  * norma es que no coincidan, y la compensación de festivos cuenta igual.
  */
 import { fechaMadrid } from './_reloj.js';
-import { auditar } from './_tareas-lib.js';
+import { auditar, estaPorAprobar } from './_tareas-lib.js';
 import { ausenciaPorDia, lunesDeFecha } from './_horas-ausencia.js';
 import { avisoSinFestivos } from './_festivos.js';
 
@@ -103,8 +103,8 @@ async function datosDelAnio(db, anio, nombres) {
     const marcas = festivos.map(() => '?').join(',');
     const fs = festivos.map((f) => f.fecha);
     try {
-      fichados = new Set((await db.execute({ sql: `SELECT DISTINCT empleado, fecha FROM fichajes WHERE tipo = 'entrada' AND fecha IN (${marcas})`, args: fs }))
-        .rows.map((r) => `${norm(r.empleado)}|${r.fecha}`));
+      fichados = new Set((await db.execute({ sql: `SELECT * FROM fichajes WHERE tipo = 'entrada' AND fecha IN (${marcas})`, args: fs }))
+        .rows.filter((r) => !estaPorAprobar(r)).map((r) => `${norm(r.empleado)}|${r.fecha}`));
     } catch { /* sin fichajes todavía */ }
     enHorario = new Set((await db.execute({ sql: `SELECT DISTINCT empleado, fecha FROM horarios WHERE LOWER(TRIM(estado)) = 'validado' AND fecha IN (${marcas})`, args: fs }))
       .rows.map((r) => `${norm(r.empleado)}|${r.fecha}`));

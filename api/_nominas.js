@@ -12,6 +12,7 @@
  * entrada sin salida no suma nada: sale como «turno sin cerrar» para que se
  * arregle antes de mandar las horas al gestor.
  */
+import { estaPorAprobar } from './_tareas-lib.js';
 import { msDeMadrid, fechaMadrid } from './_reloj.js';
 import { avisarGerencia, prepararAvisos } from './_avisos.js';
 import { horasQueTocan, horasDeCompensacion, esCompensacion, ausenciaPorDia, ausenciasContadas, lunesDeFecha } from './_horas-ausencia.js';
@@ -30,7 +31,7 @@ const HASTA_ABIERTA = '9999-12-31';
  * Fichajes sin conexión sin probar (columna por_aprobar, 22 dic 2026): no cuentan hasta que gerencia
  * los aprueba. Una corrección aprobada o un arreglo a mano (corregido) ya es esa aprobación.
  */
-export const estaPorAprobar = (f) => Number(f.por_aprobar) === 1 && Number(f.corregido) !== 1;
+export { estaPorAprobar };
 export const SQL_POR_APROBAR = 'por_aprobar = 1 AND COALESCE(corregido, 0) = 0';
 
 const norm = (s) => String(s || '').trim().toLowerCase();

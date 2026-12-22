@@ -201,6 +201,7 @@ export async function bolsaDe(db, { nombre, ahora = Date.now() }) {
       const d = reg.dias.find((x) => x.fecha === f.fecha);
       if (!d) continue;
       if (d.minutos) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(d.minutos / 60), detalle: `${f.nombre}: ${d.tramos.map((t) => `${t.entrada}–${t.salida}`).join(', ')}` });
+      if (d.minutos_por_aprobar) movimientos.push({ fecha: f.fecha, tipo: 'aviso', horas: 0, detalle: `${f.nombre}: hay un turno sin conexión por aprobar que no suma. Apruébalo en «Hoy» y se sumará solo.` });
       if (d.sin_cerrar) movimientos.push({ fecha: f.fecha, tipo: 'aviso', horas: 0, detalle: `${f.nombre}: hay un turno sin cerrar que no suma. Arréglalo y se sumará solo.` });
     }
   }

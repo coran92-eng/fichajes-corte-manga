@@ -7,6 +7,7 @@ import { avisarGerencia } from "./_avisos.js";
 import { msDeMadrid } from "./_reloj.js";
 import { prepararRegistro } from "./_registro.js";
 import { auditar, nivelDesdeReq } from "./_tareas-lib.js";
+import { responderFallo } from './_vigilancia.js';
 
 const TIPOS_SOLICITUD = ['modificar', 'crear', 'eliminar'];
 const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
@@ -411,7 +412,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+    return responderFallo(res, 'las correcciones', error);
   }
 }
