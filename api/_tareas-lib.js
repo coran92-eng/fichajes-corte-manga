@@ -724,9 +724,11 @@ export function hashArchivo(base64) {
  * asigna un PIN pasa a modo estricto y se exige siempre.
  * Si el móvil ya tiene sesión iniciada vale el testigo en lugar del número:
  * así la pantalla de tareas deja de pedir el PIN cada minuto y medio.
+ * Con `exigirPin` (tareas y caja) alguien sin PIN no se puede suplantar: solo
+ * pasa con su propia sesión o con la de encargado/gerencia.
  * Devuelve {ok, motivo, sinPin}.
  */
-export async function verificarPin(db, nombre, pin, sesion = '', req = { headers: {} }) {
+export async function verificarPin(db, nombre, pin, sesion = '', req = { headers: {} }, { exigirPin = false } = {}) {
   if (!nombre) return { ok: false, motivo: 'Falta el empleado' };
 
   if (sesion) {
@@ -743,7 +745,12 @@ export async function verificarPin(db, nombre, pin, sesion = '', req = { headers
   if (!r.rows.length) return { ok: false, motivo: 'Empleado no encontrado' };
 
   const hash = r.rows[0].pin_hash || '';
-  if (!hash) return { ok: true, sinPin: true };
+  if (!hash) {
+    if (exigirPin && !esEncargadoOSuperior(req)) {
+      return { ok: false, sinPin: true, motivo: 'Pide a gerencia tu PIN para poder hacer esto.' };
+    }
+    return { ok: true, sinPin: true };
+  }
 
   if (!pin) return { ok: false, motivo: 'Falta el PIN' };
 

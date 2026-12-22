@@ -228,6 +228,13 @@
         return pinCache.valor && pinCache.empleado === empleadoSel && (Date.now() - pinCache.ts) < PIN_TTL;
     }
     function pedirPin(subtitulo) {
+        // Sin PIN solo puede actuar un encargado o gerencia: no se pide un número que no existe.
+        const ficha = empleados.find(x => x.nombre === empleadoSel);
+        if (ficha && !ficha.tiene_pin) {
+            if (SesionGestion.hay()) return Promise.resolve('-');   // el servidor no lo mira: vale la sesión
+            aviso('Pide a gerencia tu PIN para poder hacer esto.', 'error', 8000);
+            return Promise.resolve(null);
+        }
         if (pinVigente()) { pinCache.ts = Date.now(); return Promise.resolve(pinCache.valor); }
         $('pinSub').textContent = subtitulo || `Introduce tu PIN, ${empleadoSel}.`;
         $('pinDisplay').textContent = '';
@@ -297,6 +304,8 @@
         try {
             const r = await fetch(`/api/caja?accion=activo&centro=${encodeURIComponent(centro)}&empleado=${encodeURIComponent(empleadoSel)}`, { cache: 'no-store' });
             const d = await r.json();
+            // Sin acceso no hay turno que pintar: se dice por qué, no «abre turno».
+            if (!r.ok) { $('cuerpo').innerHTML = `<div class="vacio">${esc(d.error || 'No se ha podido cargar.')}</div>`; return; }
             turnoActivo = d.turno_activo;
             render(d);
         } catch {
@@ -332,7 +341,7 @@
                 <button class="btn-turno" data-turno="manana" ${ocupado.has('manana') ? 'disabled' : ''}>🌅 Turno 1<br><small>Mañana</small></button>
                 <button class="btn-turno" data-turno="tarde" ${ocupado.has('tarde') ? 'disabled' : ''}>🌆 Turno 2<br><small>Tarde</small></button>
             </div>
-            ${ocupado.size ? '<p style="font-size:12px;color:#9ca3af">El turno ya hecho hoy sale deshabilitado — si hace falta repetirlo, se abrirá fechado a mañana.</p>' : ''}
+            ${ocupado.size ? '<p style="font-size:12px;color:#9ca3af">El turno ya hecho hoy sale deshabilitado.</p>' : ''}
         `;
         $('cuerpo').querySelectorAll('.btn-turno').forEach(b => {
             b.addEventListener('click', () => iniciarApertura(b.dataset.turno));

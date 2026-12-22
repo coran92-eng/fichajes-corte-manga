@@ -2330,7 +2330,25 @@ function horaCorta(ts) {
     return ts ? new Date(Number(ts)).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
 }
 
-async function renderTareasPanel(forzar = false) {
+// La lista se repinta cada minuto y se llevaba por delante la nota, la
+// temperatura o el «¿Quién?» a medias: mientras haya algo a medias, se espera.
+let tareasRepintadoPendiente = false;
+const camposDeTareas = (lista) => [...lista.querySelectorAll('input, textarea, select')];
+function tareasAMedias(lista) {
+    const campos = camposDeTareas(lista);
+    return campos.includes(document.activeElement) || campos.some(c => c.value !== '')
+        || Object.keys(fotosTarea).some(id => lista.querySelector(`[data-tfoto="${id}"]`));
+}
+function vigilarTareas(lista) {
+    if (lista.dataset.vigilada) return;
+    lista.dataset.vigilada = '1';
+    ['focusout', 'input', 'change'].forEach(tipo => lista.addEventListener(tipo, () => {
+        // Con un respiro: si el foco se va porque tocan «Guardar», que llegue el toque.
+        setTimeout(() => { if (tareasRepintadoPendiente && !tareasAMedias(lista)) renderTareasPanel(); }, 300);
+    }));
+}
+
+async function renderTareasPanel(forzar = false, trasGuardar = false) {
     const panel = document.getElementById('tareasPanel');
     const lista = document.getElementById('tareasLista');
     const countEl = document.getElementById('tareasCount');
@@ -2379,7 +2397,17 @@ async function renderTareasPanel(forzar = false) {
             </div>`;
     }
 
+    vigilarTareas(lista);
+    tareasRepintadoPendiente = !trasGuardar && tareasAMedias(lista);
+    if (tareasRepintadoPendiente) return;
+    // Tras guardar una, lo escrito en las otras se conserva.
+    const borrador = camposDeTareas(lista).filter(c => c.value !== '').map(c => [c.id, c.value]);
     lista.innerHTML = html;
+    borrador.forEach(([id, valor]) => { const el = document.getElementById(id); if (el) el.value = valor; });
+    Object.keys(fotosTarea).forEach(id => {
+        const lbl = document.getElementById(`tfotolbl-${id}`);
+        if (lbl) { lbl.classList.add('lista'); lbl.textContent = '✓'; }
+    });
 
     // El grupo se refresca cada minuto: hay que recordar si estaba abierto,
     // o se cerraría solo mientras alguien lo está mirando.
@@ -2561,6 +2589,34 @@ function errorEnFila(id, texto) {
     if (texto) mostrarMensaje(texto, 'error');
 }
 
+/** El PIN se teclea tapado: a la tablet la mira todo el mundo. Devuelve '' si cancela. */
+function pedirPinTarea(nombre) {
+    return new Promise(resolve => {
+        const velo = document.createElement('div');
+        velo.id = 'pinTareaModal';
+        velo.className = 'ent-modal visible';
+        velo.setAttribute('role', 'dialog');
+        velo.setAttribute('aria-modal', 'true');
+        velo.innerHTML = `
+            <form class="ent-card">
+                <h2></h2>
+                <p>Escribe tu PIN para guardar la tarea.</p>
+                <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" class="ent-hora">
+                <div class="ent-acciones">
+                    <button type="button" class="ent-cancelar">Cancelar</button>
+                    <button type="submit" class="ent-ok">Guardar</button>
+                </div>
+            </form>`;
+        velo.querySelector('h2').textContent = `PIN de ${nombre}`;
+        const input = velo.querySelector('input');
+        const cerrar = (valor) => { velo.remove(); resolve(valor); };
+        velo.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); cerrar(input.value.trim()); });
+        velo.querySelector('.ent-cancelar').addEventListener('click', () => cerrar(''));
+        document.body.appendChild(velo);
+        input.focus();
+    });
+}
+
 async function guardarTarea(id) {
     const sel = document.getElementById(`tsel-${id}`);
     const btn = document.querySelector(`[data-guardar="${id}"]`);
@@ -2607,8 +2663,8 @@ async function guardarTarea(id) {
 
         // Si a esa persona le han asignado PIN, se lo pedimos y reintentamos.
         // Mientras no tenga PIN, guardar es un solo toque.
-        if (!res.ok && res.status === 403 && /PIN/i.test(data.error || '')) {
-            const pin = prompt(`PIN de ${quien}:`);
+        if (!res.ok && res.status === 403 && data.motivo !== 'sin_pin' && /PIN/i.test(data.error || '')) {
+            const pin = await pedirPinTarea(quien);
             if (!pin) {
                 if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
                 return;
@@ -2625,11 +2681,14 @@ async function guardarTarea(id) {
             if (!res2.ok) {
                 errorEnFila(id, data.error || 'No se pudo guardar la tarea');
                 if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+                if (res2.status === 409) { delete fotosTarea[id]; renderTareasPanel(true, true); }
                 return;
             }
         } else if (!res.ok) {
             errorEnFila(id, data.error || 'No se pudo guardar la tarea');
             if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+            // Ya la cerró otro (o la foto no vale): fuera la foto y lista al día.
+            if (res.status === 409) { delete fotosTarea[id]; renderTareasPanel(true, true); }
             return;
         }
         delete fotosTarea[id];
@@ -2637,7 +2696,7 @@ async function guardarTarea(id) {
                        : data.momento === 'antes_de_tiempo' ? ' (antes de su franja)' : '';
         mostrarMensaje(data.aviso ? `✓ Guardada${fueraTxt}. ${data.aviso}`
                                   : `✓ ${quien}: tarea guardada${fueraTxt}`, 'success');
-        renderTareasPanel(true);
+        renderTareasPanel(true, true);
     } catch {
         errorEnFila(id, 'Error de conexión al guardar la tarea');
         if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
@@ -2706,8 +2765,31 @@ async function cargarNotas() {
 
     lista.querySelectorAll('[data-visto]').forEach(b =>
         b.addEventListener('click', () => marcarVisto(Number(b.dataset.visto))));
+    lista.querySelectorAll('[data-notafoto]').forEach(b =>
+        b.addEventListener('click', () => verFotoNota(Number(b.dataset.notafoto))));
     lista.querySelectorAll('[data-incestado]').forEach(b =>
         b.addEventListener('click', () => cambiarEstadoIncidencia(Number(b.dataset.incestado), b.dataset.estado)));
+}
+
+// La foto va protegida y un enlace suelto no dice quién la pide: se trae con
+// fetch y se enseña encima de la pantalla (en iPhone, sin abrir pestañas).
+async function verFotoNota(id) {
+    try {
+        const res = await fetch(`/api/turno-notas?foto=${id}`);
+        if (!res.ok) throw new Error();
+        const url = URL.createObjectURL(await res.blob());
+        const velo = document.createElement('div');
+        velo.id = 'fotoNota';
+        velo.setAttribute('role', 'dialog');
+        velo.setAttribute('aria-modal', 'true');
+        velo.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(15,23,42,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px';
+        velo.innerHTML = `<img src="${url}" alt="Foto del aviso" style="max-width:100%;max-height:75vh;border-radius:12px">
+            <button type="button" style="padding:13px 28px;border:none;border-radius:12px;background:#334155;color:#fff;font-size:16px;font-weight:600">Cerrar</button>`;
+        velo.querySelector('button').addEventListener('click', () => { velo.remove(); URL.revokeObjectURL(url); });
+        document.body.appendChild(velo);
+    } catch {
+        mostrarMensaje('No se pudo abrir la foto', 'error');
+    }
 }
 
 function fechaCorta(ts) {
@@ -2724,7 +2806,7 @@ function itemIncidencia(i) {
         ? (resuelta ? '✓ Repuesto' : i.estado === 'en_curso' ? '⏳ Pedido' : '🛒 Falta')
         : (resuelta ? '✓ Arreglado' : i.estado === 'en_curso' ? '⏳ En curso' : '⚠ Sin arreglar');
     const foto = Number(i.tiene_foto) === 1
-        ? ` · <a href="/api/turno-notas?foto=${i.id}" target="_blank" rel="noopener">ver foto</a>` : '';
+        ? ` · <button type="button" class="nota-btn-mini" data-notafoto="${i.id}">ver foto</button>` : '';
 
     let acciones = '';
     if (!resuelta) {
@@ -2748,7 +2830,7 @@ function itemIncidencia(i) {
 
 function itemNota(n) {
     const foto = Number(n.tiene_foto) === 1
-        ? ` · <a href="/api/turno-notas?foto=${n.id}" target="_blank" rel="noopener">ver foto</a>` : '';
+        ? ` · <button type="button" class="nota-btn-mini" data-notafoto="${n.id}">ver foto</button>` : '';
     const vistos = (n.vistos || []).length
         ? `<span class="nota-vistos">Visto por ${n.vistos.map(escTarea).join(', ')}</span>`
         : `<button type="button" class="nota-btn-mini" data-visto="${n.id}">Marcar como leído</button>`;
