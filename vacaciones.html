@@ -123,6 +123,7 @@
     <form class="hoja" id="hoja">
         <b id="hojaTitulo">Saldo</b>
         <label>Días de vacaciones que le tocan este año<input type="number" id="sVac" min="0" max="400" step="0.5"></label>
+        <label id="sPreviosL" class="hidden">Festivos pendientes del año anterior. Vacío: pasan solos. Si pones un número, sustituye a lo arrastrado (no se suma).<input type="number" id="sPrevios" min="0" max="400" step="0.5"></label>
         <div style="display:flex;gap:8px"><button class="gris" type="button" id="btnCerrar" style="flex:1">Cancelar</button><button class="azul" type="submit" style="flex:1">Guardar</button></div>
     </form>
 </div>

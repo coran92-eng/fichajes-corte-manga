@@ -13,10 +13,14 @@
  * norma es que no coincidan, y la compensación de festivos cuenta igual.
  */
 import { fechaMadrid } from './_reloj.js';
+import { ausenciaPorDia, lunesDeFecha } from './_horas-ausencia.js';
+import { avisoSinFestivos } from './_festivos.js';
 
 const DIA = 86400_000;
 const HASTA_ABIERTA = '9999-12-31';
 const VACACIONES_POR_DEFECTO = 30;
+/** El primer año de la app: antes no hay saldos que arrastrar. */
+const ANIO_INICIO = 2026;
 const LIBRA = ['vacaciones', 'compensacion'];
 const norm = (s) => String(s || '').trim().toLowerCase();
 const utc = (f) => { const [y, m, d] = f.split('-').map(Number); return Date.UTC(y, m - 1, d); };
@@ -35,6 +39,8 @@ export async function prepararSaldos(db) {
     actualizado_en INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (empleado, anio)
   )`);
+  // 1 = los festivos de años anteriores los ha puesto gerencia: sustituyen al arrastre automático.
+  try { await db.execute('ALTER TABLE horario_saldos ADD COLUMN previos_a_mano INTEGER NOT NULL DEFAULT 0'); } catch { /* ya está */ }
 }
 
 export async function guardarSaldo(db, b, ahora = Date.now()) {
@@ -42,15 +48,21 @@ export async function guardarSaldo(db, b, ahora = Date.now()) {
   const anio = Number(b.anio);
   if (!b.empleado || !(anio >= 2020 && anio <= 2100)) return [400, { error: 'Falta la persona o el año.' }];
   const n = (x, def) => (x === undefined || x === null || x === '' ? def : Number(x));
-  const vac = n(b.vacaciones_dias, VACACIONES_POR_DEFECTO);
-  const previos = n(b.festivos_previos, 0);
-  const pagados = n(b.festivos_pagados, 0);
+  // Lo que no se manda se queda como estaba. Festivos de antes: vacío = automático; un número (0 también) = a mano.
+  const ya = (await db.execute({
+    sql: 'SELECT * FROM horario_saldos WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND anio = ?', args: [String(b.empleado), anio],
+  })).rows[0];
+  const vac = n(b.vacaciones_dias, Number(ya?.vacaciones_dias ?? VACACIONES_POR_DEFECTO));
+  const sinPrevios = b.festivos_previos === undefined;
+  const previos = sinPrevios ? Number(ya?.festivos_previos || 0) : n(b.festivos_previos, 0);
+  const aMano = sinPrevios ? Number(ya?.previos_a_mano || 0) : (b.festivos_previos === null || b.festivos_previos === '' ? 0 : 1);
+  const pagados = n(b.festivos_pagados, Number(ya?.festivos_pagados || 0));
   if (![vac, previos, pagados].every((x) => Number.isFinite(x) && x >= 0 && x <= 400)) return [400, { error: 'Números no válidos.' }];
   await db.execute({
-    sql: `INSERT INTO horario_saldos (empleado, anio, vacaciones_dias, festivos_previos, festivos_pagados, actualizado_en) VALUES (?, ?, ?, ?, ?, ?)
+    sql: `INSERT INTO horario_saldos (empleado, anio, vacaciones_dias, festivos_previos, festivos_pagados, actualizado_en, previos_a_mano) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(empleado, anio) DO UPDATE SET vacaciones_dias = excluded.vacaciones_dias, festivos_previos = excluded.festivos_previos,
-            festivos_pagados = excluded.festivos_pagados, actualizado_en = excluded.actualizado_en`,
-    args: [String(b.empleado).trim(), anio, vac, previos, pagados, ahora],
+            festivos_pagados = excluded.festivos_pagados, actualizado_en = excluded.actualizado_en, previos_a_mano = excluded.previos_a_mano`,
+    args: [ya?.empleado || String(b.empleado).trim(), anio, vac, previos, pagados, ahora, aMano],
   });
   return [200, { ok: true }];
 }
@@ -59,9 +71,10 @@ async function datosDelAnio(db, anio, nombres) {
   await prepararSaldos(db);
   const ini = `${anio}-01-01`;
   const fin = `${anio}-12-31`;
+  // Con los días de alrededor: una semana de lunes a domingo puede empezar o acabar en otro año.
   const ausencias = (await db.execute({
     sql: "SELECT id, empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
-    args: [fin, ini],
+    args: [sumar(fin, 6), lunesDeFecha(ini)],
   })).rows.filter((a) => !nombres || nombres.has(norm(a.empleado)));
   const festivos = (await db.execute({ sql: 'SELECT fecha, nombre FROM horario_festivos WHERE fecha >= ? AND fecha <= ? ORDER BY fecha', args: [ini, fin] }))
     .rows.map((f) => ({ fecha: f.fecha, nombre: f.nombre || '' }));
@@ -81,32 +94,92 @@ async function datosDelAnio(db, anio, nombres) {
   return { ini, fin, ausencias, festivos, saldos, fichados, enHorario };
 }
 
-function saldoDePersona(nombre, d, hoy) {
+function saldoDePersona(nombre, d, hoy, arrastre = null) {
   const k = norm(nombre);
   const s = d.saldos.get(k);
-  const suyas = d.ausencias.filter((a) => norm(a.empleado) === k).map((a) => ({ ...a, hasta: a.hasta || HASTA_ABIERTA }));
+  const suyas = d.ausencias.filter((a) => norm(a.empleado) === k);
   const hastaHoy = hoy < d.fin ? hoy : d.fin;
-  let total = 0, cogidas = 0, semanas = 0;
-  for (const a of suyas.filter((x) => x.tipo === 'vacaciones')) {
-    const desde = a.desde > d.ini ? a.desde : d.ini;
-    const hasta = a.hasta < d.fin ? a.hasta : d.fin;
-    if (desde > hasta) continue;
-    total += entre(desde, hasta) + 1;
-    cogidas += hastaHoy >= d.ini ? solape(desde, hasta, d.ini, hastaHoy) : 0;
-    // Semanas completas de lunes a domingo dentro del periodo.
-    let lunes = sumar(desde, (8 - new Date(utc(desde)).getUTCDay()) % 7);
-    while (sumar(lunes, 6) <= hasta) { semanas++; lunes = sumar(lunes, 7); }
+  // Cada día una vez, y los de baja no gastan vacaciones ni compensación.
+  const porDia = ausenciaPorDia(suyas, lunesDeFecha(d.ini), sumar(d.fin, 6));
+  const de = (tipo) => [...porDia].filter(([f, a]) => a.tipo === tipo && f >= d.ini && f <= d.fin).map(([f]) => f);
+  const vacaciones = de('vacaciones');
+  const total = vacaciones.length;
+  const cogidas = vacaciones.filter((f) => f <= hastaHoy).length;
+  // Semanas completas de lunes a domingo: enteras aunque crucen el año, y son del año de su jueves.
+  const completa = (lunes) => [0, 1, 2, 3, 4, 5, 6].every((i) => porDia.get(sumar(lunes, i))?.tipo === 'vacaciones');
+  let semanas = 0;
+  for (let l = lunesDeFecha(d.ini); l <= d.fin; l = sumar(l, 7)) {
+    const jueves = sumar(l, 3);
+    if (jueves >= d.ini && jueves <= d.fin && completa(l)) semanas++;
   }
+  const sueltos = vacaciones.filter((f) => !completa(lunesDeFecha(f))).length;
   const tocan = Number(s?.vacaciones_dias ?? VACACIONES_POR_DEFECTO);
-  const compensados = suyas.filter((a) => a.tipo === 'compensacion').reduce((n, a) => n + solape(a.desde, a.hasta, d.ini, d.fin), 0);
+  const compensados = de('compensacion').length;
   const trabajados = d.festivos.filter((f) => f.fecha <= hoy && d.fichados.has(`${k}|${f.fecha}`)).length;
   const previstos = d.festivos.filter((f) => f.fecha > hoy && d.enHorario.has(`${k}|${f.fecha}`)).length;
-  const previos = Number(s?.festivos_previos || 0);
+  const aMano = !!arrastre && (Number(s?.previos_a_mano) === 1 || Number(s?.festivos_previos || 0) !== 0);
+  const previos = arrastre && !aMano ? arrastre.festivos : Number(s?.festivos_previos || 0);
   const pagados = Number(s?.festivos_pagados || 0);
   return {
-    vacaciones: { tocan, cogidas, planificadas: total - cogidas, quedan: tocan - total, semanas_completas: semanas, sueltos: total - semanas * 7 },
-    festivos: { previos, trabajados, previstos, compensados, pagados, pendientes: previos + trabajados - compensados - pagados },
+    vacaciones: {
+      tocan, cogidas, planificadas: total - cogidas, quedan: tocan + (arrastre?.vacaciones || 0) - total, semanas_completas: semanas, sueltos,
+      ...(arrastre ? { arrastre: arrastre.vacaciones } : {}),
+    },
+    festivos: {
+      previos, trabajados, previstos, compensados, pagados, pendientes: previos + trabajados - compensados - pagados,
+      ...(arrastre ? { arrastre: previos, origen: aMano ? 'a mano' : 'automático' } : {}),
+    },
   };
+}
+
+/** Primer año en que consta cada persona: el de su alta si está puesta; si no, el de su primer dato. */
+async function primerAnio(db) {
+  const res = new Map();
+  for (const [tabla, expr] of [['fichajes', 'fecha'], ['horarios', 'fecha'], ['horario_ausencias', 'desde'], ['horario_saldos', 'anio']]) {
+    try {
+      for (const r of (await db.execute(`SELECT empleado, MIN(${expr}) AS f FROM ${tabla} GROUP BY empleado`)).rows) {
+        const k = norm(r.empleado);
+        const y = Number(String(r.f).slice(0, 4));
+        if (y && !(res.get(k) <= y)) res.set(k, y);
+      }
+    } catch { /* sin la tabla todavía */ }
+  }
+  try {
+    for (const f of (await db.execute("SELECT empleado, alta FROM horario_fichas WHERE alta <> '' AND alta <> '2000-01-01'")).rows) {
+      res.set(norm(f.empleado), Number(String(f.alta).slice(0, 4)));
+    }
+  } catch { /* sin fichas */ }
+  return res;
+}
+
+/**
+ * El saldo de cada persona en `anio`, con lo que arrastra: lo que le quedaba al acabar el año anterior
+ * (vacaciones y festivos, también en negativo), año a año desde el primero. Se calcula siempre: un
+ * cambio en un año pasado se nota solo en los siguientes.
+ */
+async function saldosConArrastre(db, anio, gente, hoy) {
+  const nombres = new Set(gente.map(norm));
+  const actual = await datosDelAnio(db, anio, nombres);
+  const res = new Map();
+  if (anio <= ANIO_INICIO) {
+    for (const n of gente) res.set(n, saldoDePersona(n, actual, hoy));
+    return { datos: actual, saldos: res };
+  }
+  const desde = await primerAnio(db);
+  // Más allá del año que viene no se arrastra: se irían sumando vacaciones de años que no han llegado.
+  const arrastra = anio <= Number(hoy.slice(0, 4)) + 1;
+  const anteriores = [];
+  for (let y = ANIO_INICIO; arrastra && y < anio; y++) anteriores.push([y, await datosDelAnio(db, y, nombres)]);
+  for (const n of gente) {
+    let resto = { vacaciones: 0, festivos: 0 };
+    for (const [y, d] of anteriores) {
+      if (!(desde.get(norm(n)) <= y)) continue;
+      const s = saldoDePersona(n, d, hoy, y === ANIO_INICIO ? null : resto);
+      resto = { vacaciones: s.vacaciones.quedan, festivos: s.festivos.pendientes };
+    }
+    res.set(n, saldoDePersona(n, actual, hoy, resto));
+  }
+  return { datos: actual, saldos: res };
 }
 
 /** Días en que libran a la vez dos o más personas (vacaciones o compensación), agrupados en tramos. */
@@ -126,22 +199,21 @@ function coincidencias(ausencias, ini, fin) {
 
 export async function saldosDelAnio(db, { anio, centro, ahora = Date.now() }) {
   const gente = (await db.execute({ sql: 'SELECT nombre, rol FROM empleados WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY nombre', args: [centro] })).rows;
-  const nombres = new Set(gente.map((e) => norm(e.nombre)));
-  const d = await datosDelAnio(db, anio, nombres);
   const hoy = fechaMadrid(ahora);
+  const { datos: d, saldos } = await saldosConArrastre(db, anio, gente.map((e) => e.nombre), hoy);
+  const delAnio = d.ausencias.filter((a) => a.desde <= d.fin && (a.hasta || HASTA_ABIERTA) >= d.ini);
   return {
-    anio, centro, hoy, festivos: d.festivos,
-    personas: gente.map((e) => ({ nombre: e.nombre, rol: e.rol || '', ...saldoDePersona(e.nombre, d, hoy) }))
+    anio, centro, hoy, festivos: d.festivos, aviso_festivos: await avisoSinFestivos(db, anio),
+    personas: gente.map((e) => ({ nombre: e.nombre, rol: e.rol || '', ...saldos.get(e.nombre) }))
       .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
-    ausencias: d.ausencias.map((a) => ({ id: Number(a.id), empleado: a.empleado, desde: a.desde, hasta: a.hasta, tipo: a.tipo })),
-    coincidencias: coincidencias(d.ausencias, d.ini, d.fin),
+    ausencias: delAnio.map((a) => ({ id: Number(a.id), empleado: a.empleado, desde: a.desde, hasta: a.hasta, tipo: a.tipo })),
+    coincidencias: coincidencias(delAnio, d.ini, d.fin),
   };
 }
 
 /** El saldo de una persona (para «Mis horas»). */
 export async function saldoDe(db, { nombre, anio, ahora = Date.now() }) {
-  const d = await datosDelAnio(db, anio, new Set([norm(nombre)]));
-  return saldoDePersona(nombre, d, fechaMadrid(ahora));
+  return (await saldosConArrastre(db, anio, [nombre], fechaMadrid(ahora))).saldos.get(nombre);
 }
 
 /** Al apuntar una ausencia: con quién del mismo local coincide libre esos días. */

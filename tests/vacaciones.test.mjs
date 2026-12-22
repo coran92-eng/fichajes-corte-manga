@@ -48,16 +48,16 @@ test('saldo de vacaciones: lo que toca, cogido, planificado, lo que queda, seman
   await llamar(ADMIN, { method: 'PUT', query: { accion: 'saldo' }, body: { empleado: 'Paola', anio: 2027, vacaciones_dias: 30, festivos_previos: 3, festivos_pagados: 1 } });
   const r = await saldosDelAnio(db, { anio: 2027, centro: CM, ahora: HOY });
   const p = r.personas.find((x) => x.nombre === 'Paola');
-  assert.deepEqual(p.vacaciones, { tocan: 30, cogidas: 7, planificadas: 9, quedan: 14, semanas_completas: 2, sueltos: 2 });
+  assert.deepEqual(p.vacaciones, { tocan: 30, cogidas: 7, planificadas: 9, quedan: 14, semanas_completas: 2, sueltos: 2, arrastre: 0 });
   const a = r.personas.find((x) => x.nombre === 'Albert');
   assert.equal(a.vacaciones.tocan, 30, 'sin saldo guardado, 30 días naturales');
-  assert.equal(a.vacaciones.cogidas + a.vacaciones.planificadas, 2, 'la baja no cuenta como vacaciones');
+  assert.equal(a.vacaciones.cogidas + a.vacaciones.planificadas, 0, 'sigue de baja: la baja no cuenta como vacaciones y le devuelve los días que pisa');
 });
 
 test('festivos: trabajados (fichados), previstos (en el horario), compensados, pagados y pendientes', async () => {
   const r = await saldosDelAnio(db, { anio: 2027, centro: CM, ahora: HOY });
   const p = r.personas.find((x) => x.nombre === 'Paola');
-  assert.deepEqual(p.festivos, { previos: 3, trabajados: 1, previstos: 1, compensados: 1, pagados: 1, pendientes: 2 });
+  assert.deepEqual(p.festivos, { previos: 3, trabajados: 1, previstos: 1, compensados: 1, pagados: 1, pendientes: 2, arrastre: 3, origen: 'a mano' });
   assert.deepEqual(r.festivos.map((f) => f.fecha), ['2027-01-01', '2027-01-06', '2027-04-02'], 'solo los de ese año');
 });
 

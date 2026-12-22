@@ -61,7 +61,7 @@ function pintar() {
             ${esGerencia ? '<th></th>' : ''}</tr></thead>
         <tbody>${datos.personas.map((p) => `<tr>
             <td><b>${esc(p.nombre)}</b></td>
-            <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b></td>
+            <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b>${arrastreTexto(p)}</td>
             ${(() => { const b = bolsas.get(p.nombre); return b
                 ? `<td><b>${n(b.saldo_h)} h</b> <button class="mini" type="button" data-bolsa="${esc(p.nombre)}">Ver</button>${b.avisos ? ' <span class="etiqueta e-ambar">revisar</span>' : ''}</td><td class="${b.saldo_tras_planificado_h < 0 ? 'menos' : ''}">${n(b.saldo_tras_planificado_h)} h</td>`
                 : '<td>—</td><td>—</td>'; })()}
@@ -77,6 +77,15 @@ function pintar() {
     $('lista').innerHTML = delAnio.length ? `<table><thead><tr><th>Persona</th><th>Tipo</th><th>Desde</th><th>Hasta</th><th></th></tr></thead><tbody>
         ${delAnio.map((a) => `<tr><td>${esc(a.empleado)}</td><td>${TIPO[a.tipo] || esc(a.tipo)}</td><td>${corta(a.desde)}</td><td>${a.hasta ? corta(a.hasta) : 'sin fecha'}</td>
             <td><button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Nada apuntado este año.</div>';
+}
+
+/** Lo que viene del año anterior, ya sumado en «Quedan» y en los festivos pendientes. */
+function arrastreTexto(p) {
+    const v = p.vacaciones.arrastre;
+    const f = p.festivos.arrastre;
+    const de = datos.anio - 1;
+    return (v ? `<br><small>de ${de}: ${n(v)} días</small>` : '')
+        + (f ? `<br><small>festivos ${p.festivos.origen === 'a mano' ? 'puestos a mano' : `de ${de}`}: ${n(f)} días</small>` : '');
 }
 
 function pintarCalendario() {
@@ -120,6 +129,10 @@ function abrirSaldo(nombre) {
     editando = nombre;
     $('hojaTitulo').textContent = `${nombre} · ${anio}`;
     $('sVac').value = p.vacaciones.tocan;
+    // Solo desde 2027: vacío = se arrastra solo lo que quedara del año anterior.
+    $('sPreviosL').classList.toggle('hidden', !p.festivos.origen);
+    $('sPrevios').value = p.festivos.origen === 'a mano' ? p.festivos.arrastre : '';
+    $('sPrevios').placeholder = p.festivos.origen === 'automático' ? `automático: ${p.festivos.arrastre}` : 'automático';
     $('velo').classList.remove('hidden');
 }
 
@@ -127,6 +140,7 @@ async function guardarSaldo(e) {
     e.preventDefault();
     const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', {
         empleado: editando, anio, vacaciones_dias: $('sVac').value,
+        ...($('sPreviosL').classList.contains('hidden') ? {} : { festivos_previos: $('sPrevios').value }),
     });
     if (!r.ok) return toast(r.datos.error || 'No se ha podido guardar.');
     $('velo').classList.add('hidden');

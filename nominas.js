@@ -76,10 +76,12 @@ function pintar(inf) {
     $('abiertosCard').classList.toggle('hidden', !abiertos);
     $('abiertosTexto').textContent = `${abiertos} ${abiertos === 1 ? 'turno sin cerrar' : 'turnos sin cerrar'} este mes`;
 
-    const suma = (k, lista = filas) => lista.reduce((n, f) => n + f[k], 0);
+    // Las visitas ya están en la fila de su local: no suman en los totales.
+    const propias = filas.filter((f) => !f.visitante);
+    const suma = (k, lista = propias) => lista.reduce((n, f) => n + f[k], 0);
     const total = { esperado: suma('esperado_h'), horario: suma('horario_h'), trabajado: suma('trabajado_h') };
     // La diferencia solo tiene sentido con contrato: quien no tiene ficha no suma ni resta.
-    const dif = suma('diferencia_h', filas.filter((f) => f.contrato_semanal_h));
+    const dif = suma('diferencia_h', propias.filter((f) => f.contrato_semanal_h));
     const fuera = filas.filter((f) => f.contrato_semanal_h && Math.abs(f.diferencia_h) >= 1).length;
     $('resumen').innerHTML = [
         ['Trabajadas', `${num(total.trabajado)} h`],
@@ -98,6 +100,7 @@ function pintar(inf) {
         return `<span class="${c}">${conSigno(f.diferencia_h)}</span>`;
     };
     const etiquetas = (f) => [
+        f.visitante ? `<span class="etiqueta e-gris">visita · se paga en ${esc(f.local_origen)}</span>` : '',
         f.sin_ficha ? '<span class="etiqueta e-gris">sin ficha</span>' : '',
         f.turnos_abiertos ? `<span class="etiqueta e-ambar">${f.turnos_abiertos} sin cerrar</span>` : '',
     ].join('');
@@ -110,7 +113,7 @@ function pintar(inf) {
     $('tabla').innerHTML = `<table>
         <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th>${hayEncima ? '<th title="Horas del horario validado por encima de su contrato, semana a semana. Jornada completa: extraordinarias. Media jornada: complementarias.">Por encima del contrato</th>' : ''}<th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
         <tbody>${filas.map((f) => `<tr>
-            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button></td>
+            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button>${(f.otros_locales || []).map((o) => `<br><small>de ellas, ${num(o.trabajado_h)} h en ${esc(o.centro)}</small>`).join('')}</td>
             <td><b>${num(f.trabajado_h)}</b></td>
             <td>${num(f.esperado_h)}</td>
             <td>${celdaDif(f)}</td>

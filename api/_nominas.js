@@ -14,7 +14,8 @@
  */
 import { msDeMadrid, fechaMadrid } from './_reloj.js';
 import { avisarGerencia, prepararAvisos } from './_avisos.js';
-import { horasQueTocan, horasDeCompensacion, esCompensacion } from './_horas-ausencia.js';
+import { horasQueTocan, horasDeCompensacion, esCompensacion, ausenciaPorDia, ausenciasContadas, lunesDeFecha } from './_horas-ausencia.js';
+import { avisarFestivosSinCargar } from './_festivos.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
@@ -35,48 +36,86 @@ const sumarDias = (fecha, n) => new Date(utc(fecha) + n * DIA).toISOString().sli
 const diasEntre = (a, b) => Math.round((utc(b) - utc(a)) / DIA);
 
 /**
- * Horas trabajadas por persona, de los turnos que empiezan en [desde, hasta).
- * @returns {Promise<Map<string, {nombre, trabajadoMin, turnos, turnosAbiertos}>>}
+ * Turnos que empiezan en [desde, hasta), emparejados por PERSONA aunque entre en un local y salga en
+ * otro (quien cubre un turno fuera, o una salida corregida que lleva el local de casa). Cada turno es
+ * del local donde se entró; si la entrada se añadió a mano y la salida no, del de la salida.
+ * @returns {Promise<Map<string, {nombre, porCentro: Map<string, {centro, trabajadoMin, turnos, turnosAbiertos}>}>>}
  */
-export async function horasDeRango(db, { desde, hasta, centro }) {
+async function turnosPorPersona(db, { desde, hasta }) {
+  // SELECT *: `corregido` es una columna añadida después; puede no estar.
   const r = await db.execute({
-    sql: `SELECT empleado, tipo, timestamp FROM fichajes
-          WHERE LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?)) AND timestamp >= ? AND timestamp < ?
-          ORDER BY timestamp ASC`,
-    args: [centro, desde, hasta + TURNO_MAX_MS],
+    sql: 'SELECT * FROM fichajes WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp ASC',
+    args: [desde, hasta + TURNO_MAX_MS],
   });
   const porPersona = new Map();
   for (const f of r.rows) {
     const k = norm(f.empleado);
     if (!porPersona.has(k)) porPersona.set(k, { nombre: f.empleado, eventos: [] });
-    porPersona.get(k).eventos.push({ tipo: f.tipo, ts: Number(f.timestamp) });
+    porPersona.get(k).eventos.push({ tipo: f.tipo, ts: Number(f.timestamp), centro: String(f.centro || '').trim(), corregido: Number(f.corregido) === 1 });
   }
   const salida = new Map();
   for (const [k, { nombre, eventos }] of porPersona) {
-    const res = { nombre, trabajadoMin: 0, turnos: 0, turnosAbiertos: 0 };
+    const porCentro = new Map();
     let entrada = null, descanso = null, descansoMin = 0;
     const cerrar = (fin) => {
       if (entrada == null) return;
-      if (entrada >= desde && entrada < hasta) {
+      if (entrada.ts >= desde && entrada.ts < hasta) {
+        const centro = fin && entrada.corregido && !fin.corregido ? fin.centro : entrada.centro;
+        const c = norm(centro);
+        if (!porCentro.has(c)) porCentro.set(c, { centro, trabajadoMin: 0, turnos: 0, turnosAbiertos: 0 });
+        const res = porCentro.get(c);
         if (fin == null) res.turnosAbiertos++;
-        else { res.turnos++; res.trabajadoMin += Math.max(0, (fin - entrada) / 60000 - descansoMin); }
+        else { res.turnos++; res.trabajadoMin += Math.max(0, (fin.ts - entrada.ts) / 60000 - descansoMin); }
       }
       entrada = null; descanso = null; descansoMin = 0;
     };
     for (const e of eventos) {
-      if (entrada != null && e.ts - entrada > TURNO_MAX_MS) cerrar(null);
-      if (e.tipo === 'entrada') { cerrar(null); entrada = e.ts; }
+      if (entrada != null && e.ts - entrada.ts > TURNO_MAX_MS) cerrar(null);
+      if (e.tipo === 'entrada') { cerrar(null); entrada = e; }
       else if (e.tipo === 'salida') {
         if (descanso != null) { descansoMin += (e.ts - descanso) / 60000; descanso = null; }
-        cerrar(e.ts);
+        cerrar(e);
       } else if (e.tipo === 'inicio_descanso' && entrada != null) descanso = e.ts;
       else if (e.tipo === 'fin_descanso' && descanso != null) { descansoMin += (e.ts - descanso) / 60000; descanso = null; }
     }
     cerrar(null);
-    res.trabajadoMin = Math.round(res.trabajadoMin);
-    if (res.turnos || res.turnosAbiertos) salida.set(k, res);
+    if (porCentro.size) salida.set(k, { nombre, porCentro });
   }
   return salida;
+}
+
+/** Suma de varios locales, redondeando los minutos al final. */
+function sumaTurnos(partes) {
+  const t = { trabajadoMin: 0, turnos: 0, turnosAbiertos: 0 };
+  for (const p of partes) { t.trabajadoMin += p.trabajadoMin; t.turnos += p.turnos; t.turnosAbiertos += p.turnosAbiertos; }
+  t.trabajadoMin = Math.round(t.trabajadoMin);
+  return t;
+}
+
+/**
+ * Horas trabajadas en un local, por persona, de los turnos que empiezan en [desde, hasta).
+ * @returns {Promise<Map<string, {nombre, trabajadoMin, turnos, turnosAbiertos}>>}
+ */
+export async function horasDeRango(db, { desde, hasta, centro }) {
+  const salida = new Map();
+  for (const [k, { nombre, porCentro }] of await turnosPorPersona(db, { desde, hasta })) {
+    const aqui = porCentro.get(norm(centro));
+    if (aqui) salida.set(k, { nombre, ...sumaTurnos([aqui]) });
+  }
+  return salida;
+}
+
+/**
+ * El local de cada persona: el de su alta como empleado (como equipo, vacaciones y «Mis horas»); si ya
+ * no está dada de alta, el de su ficha de horarios. Solo ahí van su contrato y lo que se le espera.
+ */
+async function localesDeCasa(db) {
+  const casa = new Map();
+  for (const f of (await db.execute('SELECT empleado AS nombre, centro FROM horario_fichas')).rows) casa.set(norm(f.nombre), String(f.centro || '').trim());
+  for (const e of (await db.execute('SELECT nombre, centro FROM empleados')).rows) {
+    if (String(e.centro || '').trim()) casa.set(norm(e.nombre), String(e.centro).trim());
+  }
+  return casa;
 }
 
 function minutosDeHorario(h) {
@@ -103,15 +142,15 @@ const mediaHora = (x) => Math.floor(x * 2 + 0.5) / 2;
  * La compensación resta su jornada según el contrato, aunque `semanal` sea el máximo.
  */
 function objetivoSemana(semanal, ficha, lunes, ausencias) {
+  const porDia = ausenciaPorDia(ausencias, lunes, sumarDias(lunes, 6));
   let naturales = 0;
   let compensadas = 0;
   for (let i = 0; i < 7; i++) {
     const f = sumarDias(lunes, i);
     if (f < (ficha.alta || '2000-01-01') || f > (ficha.baja || HASTA_ABIERTA)) { naturales++; continue; }
-    const delDia = ausencias.filter((a) => a.desde <= f && f <= (a.hasta || HASTA_ABIERTA));
-    const comp = delDia.find(esCompensacion);
-    if (comp) compensadas += horasDeCompensacion(comp, ficha.horas_contrato);
-    else if (delDia.length) naturales++;
+    const a = porDia.get(f);
+    if (a && esCompensacion(a)) compensadas += horasDeCompensacion(a, ficha.horas_contrato);
+    else if (a) naturales++;
   }
   return mediaHora(Math.max(0, semanal * (7 - naturales) / 7 - compensadas));
 }
@@ -121,7 +160,7 @@ function objetivoSemana(semanal, ficha, lunes, ausencias) {
  * a domingo: cuenta cada semana en el mes de su jueves, en cuanto pasa su domingo (aunque caiga en el mes
  * siguiente). `pendiente`: el lunes de la semana empezada que aún no ha terminado y falta por contar.
  */
-async function porEncimaDelContrato(db, { centro, primero, ultimo, ayer, fichas }) {
+async function porEncimaDelContrato(db, { primero, ultimo, ayer, fichas }) {
   const semanas = [];
   let pendiente = '';
   for (let l = lunesDe(sumarDias(primero, -3)); l <= ultimo; l = sumarDias(l, 7)) {
@@ -134,10 +173,10 @@ async function porEncimaDelContrato(db, { centro, primero, ultimo, ayer, fichas 
   if (!semanas.length) return { porPersona: res, pendiente };
   const desde = semanas[0];
   const fin = sumarDias(semanas[semanas.length - 1], 6);
+  // De todos los locales: el contrato es de la persona.
   const h = await db.execute({
-    sql: `SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios
-          WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) = 'validado'`,
-    args: [centro, desde, fin],
+    sql: "SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios WHERE fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) = 'validado'",
+    args: [desde, fin],
   });
   const porSemana = new Map();
   for (const x of h.rows) {
@@ -205,9 +244,12 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   const hasta = ayer < ultimo ? ayer : ultimo;
   const dias_contados = hasta < primero ? 0 : diasEntre(primero, hasta) + 1;
 
-  const trabajado = dias_contados
-    ? await horasDeRango(db, { desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(sumarDias(hasta, 1), '00:00'), centro })
+  const turnos = dias_contados
+    ? await turnosPorPersona(db, { desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(sumarDias(hasta, 1), '00:00') })
     : new Map();
+  const casa = await localesDeCasa(db);
+  const c = norm(centro);
+  const esDeFuera = (k) => !!casa.get(k) && norm(casa.get(k)) !== c;
 
   const empleados = (await db.execute({
     sql: 'SELECT nombre, rol FROM empleados WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))', args: [centro],
@@ -217,18 +259,22 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   const horario = new Map();
   if (dias_contados) {
     const h = await db.execute({
-      sql: `SELECT empleado, hora_entrada, hora_salida FROM horarios
-            WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?
-              AND LOWER(TRIM(estado)) = 'validado'`,
-      args: [centro, primero, hasta],
+      sql: `SELECT empleado, centro, hora_entrada, hora_salida FROM horarios
+            WHERE fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) = 'validado'`,
+      args: [primero, hasta],
     });
-    for (const x of h.rows) horario.set(norm(x.empleado), (horario.get(norm(x.empleado)) || 0) + minutosDeHorario(x));
+    for (const x of h.rows) {
+      const k = norm(x.empleado);
+      // En su local, todo su horario; sin local conocido, solo el de este.
+      if (casa.get(k) || norm(x.centro) === c) horario.set(k, (horario.get(k) || 0) + minutosDeHorario(x));
+    }
   }
   const ausencias = new Map();
   for (const a of (await db.execute({
     // SELECT *: horas_dia (compensación con horas a mano) la añade la bolsa de festivos; puede no estar.
     sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
-    args: [ultimo, primero],
+    // Desde el lunes de la primera semana: hace falta para contar 5 días de compensación por semana.
+    args: [ultimo, lunesDeFecha(primero)],
   })).rows) {
     const k = norm(a.empleado);
     if (!ausencias.has(k)) ausencias.set(k, []);
@@ -236,24 +282,44 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
     ausencias.get(k).push({ ...a, hasta: a.hasta || HASTA_ABIERTA });
   }
 
-  const encima = dias_contados ? await porEncimaDelContrato(db, { centro, primero, ultimo, ayer, fichas }) : { porPersona: new Map(), pendiente: '' };
+  const encima = dias_contados ? await porEncimaDelContrato(db, { primero, ultimo, ayer, fichas }) : { porPersona: new Map(), pendiente: '' };
   const porEncima = encima.porPersona;
   const nombres = new Map(empleados.map((e) => [norm(e.nombre), { nombre: e.nombre, rol: e.rol || '' }]));
-  for (const [k, t] of trabajado) if (!nombres.has(k)) nombres.set(k, { nombre: t.nombre, rol: '' });
+  // Quien ha fichado aquí, y quien es de aquí aunque solo haya fichado fuera.
+  for (const [k, t] of turnos) {
+    if (!nombres.has(k) && (t.porCentro.has(c) || norm(casa.get(k)) === c)) nombres.set(k, { nombre: t.nombre, rol: '' });
+  }
 
   const filas = [];
   for (const [k, { nombre, rol }] of nombres) {
+    const suyos = turnos.get(k)?.porCentro || new Map();
+    if (esDeFuera(k)) {
+      // Visita: solo lo fichado aquí. Ya está en la fila de su local, que es la que se paga.
+      if (!suyos.has(c)) continue;
+      const t = sumaTurnos([suyos.get(c)]);
+      filas.push({
+        nombre, rol, centro, contrato_semanal_h: 0, contrato_mes_h: 0, esperado_h: 0, horario_h: 0,
+        trabajado_h: r1(t.trabajadoMin / 60), diferencia_h: 0, turnos: t.turnos, turnos_abiertos: t.turnosAbiertos,
+        ausencias_dias: 0, ausencias: [], sin_ficha: false, por_encima_h: 0, por_encima_tipo: '',
+        visitante: true, local_origen: casa.get(k),
+      });
+      continue;
+    }
     const ficha = fichas.get(k);
     const semanal = Number(ficha?.horas_contrato || 0);
     const alta = ficha?.alta || '2000-01-01';
     const baja = ficha?.baja || '9999-12-31';
     const activos = dias_contados ? diasSolapados(alta, baja, primero, hasta) : 0;
-    const suyas = ausencias.get(k) || [];
-    // Días de ausencia del mes entero (para el gestor) y los ya contados (para lo esperado).
-    const ausencias_dias = suyas.reduce((n, a) => n + diasSolapados(a.desde, a.hasta, primero, ultimo), 0);
-    const contadas = dias_contados ? suyas.map((a) => ({ ...a, dias: diasSolapados(a.desde, a.hasta, primero, hasta) })) : [];
-    const t = trabajado.get(k);
-    const trabajado_h = r1((t?.trabajadoMin || 0) / 60);
+    const todas = ausencias.get(k) || [];
+    const suyas = todas.filter((a) => a.hasta >= primero);
+    // Días de ausencia del mes entero (para el gestor) y los ya contados (para lo esperado). Sin repetir.
+    let ausencias_dias = 0;
+    for (let d = primero; d <= ultimo; d = sumarDias(d, 1)) if (suyas.some((a) => a.desde <= d && d <= a.hasta)) ausencias_dias++;
+    const contadas = dias_contados ? ausenciasContadas(todas, primero, hasta) : [];
+    const aqui = casa.get(k) ? [...suyos.values()] : suyos.has(c) ? [suyos.get(c)] : [];
+    const t = sumaTurnos(aqui);
+    const fuera = casa.get(k) ? aqui.filter((p) => p.centro && norm(p.centro) !== c && p.trabajadoMin > 0) : [];
+    const trabajado_h = r1(t.trabajadoMin / 60);
     // Vacaciones y bajas por días naturales; un día de compensación, su jornada (api/_horas-ausencia.js).
     const esperado_h = r1(horasQueTocan(semanal, activos, contadas));
     filas.push({
@@ -264,13 +330,15 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
       horario_h: r1((horario.get(k) || 0) / 60),
       trabajado_h,
       diferencia_h: r1(trabajado_h - esperado_h),
-      turnos: t?.turnos || 0,
-      turnos_abiertos: t?.turnosAbiertos || 0,
+      turnos: t.turnos,
+      turnos_abiertos: t.turnosAbiertos,
       ausencias_dias,
       ausencias: suyas.map((a) => ({ tipo: a.tipo, desde: a.desde, hasta: a.hasta === HASTA_ABIERTA ? '' : a.hasta })),
       sin_ficha: !ficha,
       por_encima_h: porEncima.get(k)?.horas || 0,
       por_encima_tipo: porEncima.get(k)?.tipo || '',
+      // Ya incluidas en trabajado_h: el desglose de lo que hizo en otros locales.
+      ...(fuera.length ? { otros_locales: fuera.map((p) => ({ centro: p.centro, trabajado_h: r1(p.trabajadoMin / 60) })) } : {}),
     });
   }
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -283,18 +351,21 @@ const celda = (v) => {
   return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
+const desglose = (f) => (f.otros_locales || []).map((o) => `de ellas, ${coma(o.trabajado_h)} h en ${o.centro}`).join(', ');
+
 /** CSV que Excel abre bien en español: BOM, punto y coma y coma decimal. */
 export function aCsv(informe) {
   const cab = ['Persona', 'Centro', 'Contrato h/semana', 'Horas esperadas', 'Horas en horario', 'Horas trabajadas',
-    'Diferencia', 'Días de ausencia', 'Ausencias', 'Turnos sin cerrar', 'Por encima del contrato (horario)', 'Tipo'];
+    'Diferencia', 'Días de ausencia', 'Ausencias', 'Turnos sin cerrar', 'Por encima del contrato (horario)', 'Tipo', 'Local de origen'];
   const lineas = [cab.join(';')];
   for (const f of informe.filas) {
     // Sin contrato no hay con qué comparar: se deja la diferencia en blanco.
     const sinContrato = !f.contrato_semanal_h;
-    lineas.push([f.nombre, f.centro, sinContrato ? '' : coma(f.contrato_semanal_h), coma(f.esperado_h), coma(f.horario_h),
+    const origen = f.visitante ? `${f.local_origen} (visita: estas horas ya están en su fila de allí, no pagar aquí)` : desglose(f);
+    lineas.push([f.nombre, f.centro, sinContrato ? '' : coma(f.contrato_semanal_h), f.visitante ? '' : coma(f.esperado_h), coma(f.horario_h),
       coma(f.trabajado_h), sinContrato ? '' : coma(f.diferencia_h), f.ausencias_dias,
       f.ausencias.map((a) => `${a.tipo} ${a.desde}–${a.hasta}`).join(', '), f.turnos_abiertos,
-      f.por_encima_h ? coma(f.por_encima_h) : '', f.por_encima_h ? f.por_encima_tipo : ''].map(celda).join(';'));
+      f.por_encima_h ? coma(f.por_encima_h) : '', f.por_encima_h ? f.por_encima_tipo : '', origen].map(celda).join(';'));
   }
   lineas.push('', celda(`Del ${informe.desde} al ${informe.hasta}${informe.cerrado ? '' : ' (mes sin cerrar)'}`));
   if (informe.semana_pendiente) {
@@ -311,6 +382,7 @@ const horasTexto = (x) => `${x > 0 ? '+' : ''}${coma(x)} h`;
  * contrato (hasta ayer) y cuántos turnos quedan sin cerrar.
  */
 export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
+  try { await avisarFestivosSinCargar(db, ahora, deps); } catch (e) { console.error('Aviso de festivos:', e); }
   const hoy = fechaMadrid(ahora);
   if (Number(hoy.slice(8, 10)) < DIA_AVISO_NOMINAS) return { avisado: false };
   const mes = hoy.slice(0, 7);
@@ -325,6 +397,7 @@ export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
   for (const centro of centros) {
     const inf = await horasDelMes(db, { mes, centro, ahora });
     for (const f of inf.filas) {
+      if (f.visitante) continue; // ya cuenta en la fila de su local
       abiertos += f.turnos_abiertos;
       if ((f.contrato_semanal_h > 0 || f.trabajado_h > 0) && Math.abs(f.diferencia_h) >= 1) fuera.push(f);
     }
@@ -348,35 +421,45 @@ export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
  * frente a lo que le toca por contrato (sin contar los días de ausencia).
  */
 export async function lineasSemana(db, { desde, hasta, centro }) {
-  const trabajado = await horasDeRango(db, { desde, hasta, centro });
+  const trabajado = await turnosPorPersona(db, { desde, hasta });
+  const casa = await localesDeCasa(db);
+  const c = norm(centro);
   const primero = fechaMadrid(desde);
   const ultimo = fechaMadrid(hasta - 1);
   const dias = diasEntre(primero, ultimo) + 1;
-  const fichas = (await db.execute({
-    sql: 'SELECT empleado, horas_contrato FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))',
-    args: [centro],
-  })).rows;
+  const fichas = (await db.execute('SELECT empleado, horas_contrato FROM horario_fichas WHERE activo = 1')).rows
+    .filter((f) => norm(casa.get(norm(f.empleado))) === c);
   const ausentes = new Map();
   for (const a of (await db.execute({
-    sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [ultimo, primero],
+    sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [ultimo, lunesDeFecha(primero)],
   })).rows) {
     const k = norm(a.empleado);
     if (!ausentes.has(k)) ausentes.set(k, []);
-    ausentes.get(k).push({ ...a, dias: diasSolapados(a.desde, a.hasta || HASTA_ABIERTA, primero, ultimo) });
+    ausentes.get(k).push(a);
   }
 
   const gente = new Map(fichas.map((f) => [norm(f.empleado), { nombre: f.empleado, semanal: Number(f.horas_contrato || 0) }]));
-  for (const [k, t] of trabajado) if (!gente.has(k)) gente.set(k, { nombre: t.nombre, semanal: 0 });
+  for (const [k, t] of trabajado) {
+    if (!gente.has(k) && (t.porCentro.has(c) || norm(casa.get(k)) === c)) gente.set(k, { nombre: t.nombre, semanal: 0 });
+  }
   const lineas = [];
   for (const [k, { nombre, semanal }] of [...gente].sort((a, b) => a[1].nombre.localeCompare(b[1].nombre, 'es'))) {
-    const t = trabajado.get(k);
-    const hechas = r1((t?.trabajadoMin || 0) / 60);
-    const toca = r1(horasQueTocan(semanal, dias, ausentes.get(k) || []));
+    const suyos = trabajado.get(k)?.porCentro || new Map();
+    const deFuera = !!casa.get(k) && norm(casa.get(k)) !== c;
+    const partes = casa.get(k) && !deFuera ? [...suyos.values()] : suyos.has(c) ? [suyos.get(c)] : [];
+    const t = sumaTurnos(partes);
+    const hechas = r1(t.trabajadoMin / 60);
+    const toca = deFuera ? 0 : r1(horasQueTocan(semanal, dias, ausenciasContadas(ausentes.get(k) || [], primero, ultimo)));
     if (!hechas && !toca) continue;
-    const dif = r1(hechas - toca);
-    let l = `${nombre}: ${coma(hechas)} h de ${coma(toca)}`;
-    if (Math.abs(dif) >= 0.5) l += ` (${horasTexto(dif)})`;
-    if (t?.turnosAbiertos) l += ` · ${t.turnosAbiertos} sin cerrar`;
+    let l;
+    if (deFuera) l = `${nombre}: ${coma(hechas)} h de visita (su local es ${casa.get(k)})`;
+    else {
+      const dif = r1(hechas - toca);
+      l = `${nombre}: ${coma(hechas)} h de ${coma(toca)}`;
+      if (Math.abs(dif) >= 0.5) l += ` (${horasTexto(dif)})`;
+      for (const p of partes) if (casa.get(k) && p.centro && norm(p.centro) !== c && p.trabajadoMin > 0) l += ` · ${coma(r1(p.trabajadoMin / 60))} h en ${p.centro}`;
+    }
+    if (t.turnosAbiertos) l += ` · ${t.turnosAbiertos} sin cerrar`;
     lineas.push(l);
   }
   return lineas;

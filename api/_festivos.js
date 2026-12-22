@@ -19,6 +19,7 @@ import { fechaMadrid } from './_reloj.js';
 import { registroDeJornada } from './_registro.js';
 import { auditar } from './_tareas-lib.js';
 import { avisarGerencia, avisarPersona } from './_avisos.js';
+import { ausenciaPorDia, lunesDeFecha, DIAS_COMPENSACION_SEMANA } from './_horas-ausencia.js';
 
 const DIA = 86400_000;
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -28,8 +29,12 @@ const sumar = (f, n) => new Date(utc(f) + n * DIA).toISOString().slice(0, 10);
 const INICIO_POR_DEFECTO = '2026-01-01';
 const HASTA_ABIERTA = '9999-12-31';
 
-/** Festivos oficiales comprobados (cuestioneslaborales.es y diainternacionalde.com, 8 dic 2026). Faltan los locales de 2027. */
-export const VERSION_FESTIVOS = '2026-12-08b';
+/**
+ * Festivos oficiales comprobados (cuestioneslaborales.es y diainternacionalde.com, 8 dic 2026). Locales de
+ * 2027: Madrid, diario.madrid.es (10 oct 2026); Barcelona, beteve.cat / Gaseta Municipal. De 2028 no hay
+ * nada: la app avisa (avisoSinFestivos).
+ */
+export const VERSION_FESTIVOS = '2026-12-22';
 /** Desde cuándo se pueden declarar horas de festivos de antes de la app. */
 export const DESDE_DECLARAR = '2025-01-01';
 const OFICIALES = {
@@ -43,7 +48,8 @@ const OFICIALES = {
     ['2026-08-15', 'Asunción'], ['2026-09-11', 'Diada'], ['2026-09-24', 'La Mercè (local)'], ['2026-10-12', 'Fiesta Nacional'],
     ['2026-12-08', 'Inmaculada'], ['2026-12-25', 'Navidad'], ['2026-12-26', 'Sant Esteve'],
     ['2027-01-01', 'Año Nuevo'], ['2027-01-06', 'Reyes'], ['2027-03-26', 'Viernes Santo'], ['2027-03-29', 'Lunes de Pascua'],
-    ['2027-05-01', 'Fiesta del Trabajo'], ['2027-06-24', 'Sant Joan'], ['2027-09-11', 'Diada'], ['2027-10-12', 'Fiesta Nacional'],
+    ['2027-05-01', 'Fiesta del Trabajo'], ['2027-05-17', 'Segunda Pascua (local)'], ['2027-06-24', 'Sant Joan'],
+    ['2027-09-11', 'Diada'], ['2027-09-24', 'La Mercè (local)'], ['2027-10-12', 'Fiesta Nacional'],
     ['2027-11-01', 'Todos los Santos'], ['2027-12-06', 'Constitución'], ['2027-12-08', 'Inmaculada'], ['2027-12-25', 'Navidad'],
   ],
   MAD: [
@@ -56,8 +62,9 @@ const OFICIALES = {
     ['2026-08-15', 'Asunción'], ['2026-10-12', 'Fiesta Nacional'], ['2026-11-02', 'Lunes tras Todos los Santos'],
     ['2026-11-09', 'La Almudena (local)'], ['2026-12-07', 'Lunes tras la Constitución'], ['2026-12-08', 'Inmaculada'], ['2026-12-25', 'Navidad'],
     ['2027-01-01', 'Año Nuevo'], ['2027-01-06', 'Reyes'], ['2027-03-19', 'San José'], ['2027-03-25', 'Jueves Santo'],
-    ['2027-03-26', 'Viernes Santo'], ['2027-05-01', 'Fiesta del Trabajo'], ['2027-08-16', 'Lunes tras la Asunción'],
-    ['2027-10-12', 'Fiesta Nacional'], ['2027-11-01', 'Todos los Santos'], ['2027-12-06', 'Constitución'],
+    ['2027-03-26', 'Viernes Santo'], ['2027-05-01', 'Fiesta del Trabajo'], ['2027-05-15', 'San Isidro (local)'],
+    ['2027-08-16', 'Lunes tras la Asunción'],
+    ['2027-10-12', 'Fiesta Nacional'], ['2027-11-01', 'Todos los Santos'], ['2027-11-09', 'La Almudena (local)'], ['2027-12-06', 'Constitución'],
     ['2027-12-08', 'Inmaculada'], ['2027-12-25', 'Navidad'],
   ],
 };
@@ -118,6 +125,28 @@ export async function cargarFestivosOficiales(db) {
     n++;
   }
   return { cargados: n };
+}
+
+/** '' o el aviso de que ese año (de 2028 en adelante) no tiene ningún festivo apuntado. */
+export async function avisoSinFestivos(db, anio) {
+  if (!(anio >= 2028)) return '';
+  const r = await db.execute({ sql: 'SELECT 1 FROM horario_festivos WHERE fecha >= ? AND fecha <= ? LIMIT 1', args: [`${anio}-01-01`, `${anio}-12-31`] });
+  return r.rows.length ? '' : `No hay festivos cargados para ${anio}: todos los días cuentan como normales. Apúntalos en Horarios → Calendario.`;
+}
+
+/** Aviso a gerencia, una vez por año: el que corre y, desde diciembre, el siguiente. */
+export async function avisarFestivosSinCargar(db, ahora = Date.now(), deps = {}) {
+  const hoy = fechaMadrid(ahora);
+  const anio = Number(hoy.slice(0, 4));
+  await prepararBolsa(db);
+  for (const a of hoy.slice(5, 7) === '12' ? [anio, anio + 1] : [anio]) {
+    const texto = await avisoSinFestivos(db, a);
+    if (!texto) continue;
+    await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'festivos_sin_cargar', centro: '', clave: `festivos-sin-cargar-${a}`, url: '/horarios-gestion.html',
+      titulo: `Faltan los festivos de ${a}`, texto,
+    }, deps);
+  }
 }
 
 const delCentro = (centros, centro) => {
@@ -216,15 +245,26 @@ export async function bolsaDe(db, { nombre, ahora = Date.now() }) {
   }
 
   // Días de compensación (ausencias): los que ya han pasado gastan; los que vienen, están planificados.
-  for (const a of (await db.execute({
-    sql: "SELECT id, desde, hasta, horas_dia FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = 'compensacion' AND (hasta = '' OR hasta >= ?) ORDER BY desde",
-    args: [quien, inicio],
-  })).rows) {
-    const fin = a.hasta || HASTA_ABIERTA;
-    for (let f = a.desde > inicio ? a.desde : inicio; f <= fin && f <= sumar(hoy, 400); f = sumar(f, 1)) {
-      const horas = await horasDeUnDia(db, quien, f, a.horas_dia, Number(ficha?.horas_contrato || 0));
-      movimientos.push({ fecha: f, tipo: 'compensacion', horas: -horas, detalle: 'Día de compensación', ausencia: Number(a.id), planificado: f > hoy });
+  // Cada día una vez, como mucho 5 por semana y no si está de baja (ausenciaPorDia).
+  const primerLunes = lunesDeFecha(inicio);
+  const suyas = (await db.execute({
+    sql: "SELECT id, desde, hasta, tipo, horas_dia FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND (hasta = '' OR hasta >= ?) ORDER BY desde",
+    args: [quien, primerLunes],
+  })).rows;
+  const compensados = [...ausenciaPorDia(suyas, primerLunes, sumar(hoy, 400))].filter(([, a]) => a.tipo === 'compensacion');
+  const porSemana = new Map();
+  for (const [f] of compensados) porSemana.set(lunesDeFecha(f), (porSemana.get(lunesDeFecha(f)) || 0) + 1);
+  const contrato = Number(ficha?.horas_contrato || 0);
+  const gastado = new Map();
+  for (const [f, a] of compensados) {
+    const l = lunesDeFecha(f);
+    let horas = await horasDeUnDia(db, quien, f, a.horas_dia, contrato);
+    // La semana entera no gasta más que su contrato, aunque los turnos que tenía puestos sumen más.
+    if ((a.horas_dia == null || a.horas_dia === '') && porSemana.get(l) >= DIAS_COMPENSACION_SEMANA) {
+      horas = r2(Math.max(0, Math.min(horas, (contrato || 40) - (gastado.get(l) || 0))));
     }
+    gastado.set(l, (gastado.get(l) || 0) + horas);
+    if (f >= inicio) movimientos.push({ fecha: f, tipo: 'compensacion', horas: -horas, detalle: 'Día de compensación', ausencia: Number(a.id), planificado: f > hoy });
   }
 
   movimientos.sort((x, y) => x.fecha.localeCompare(y.fecha));

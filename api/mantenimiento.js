@@ -20,17 +20,97 @@ async function auditarSuave(db, req, datos) {
  * así que aquí se cierra el turno con su hora real y se fusiona el nombre.
  */
 
-/** Todas las tablas donde el nombre de una persona viaja como texto. */
-const COLUMNAS_CON_NOMBRE = [
+/**
+ * Todas las tablas donde el nombre de una persona viaja como texto: [tabla, columna, clave]. `clave`: las
+ * otras columnas que, con el nombre, no se pueden repetir (si las dos personas la tienen, manda la buena).
+ * Una prueba falla si aparece una tabla con `empleado` que no esté aquí o en TABLAS_SIN_FUSION.
+ */
+export const COLUMNAS_CON_NOMBRE = [
   ['fichajes', 'empleado'],
   ['horarios', 'empleado'],
   ['solicitudes', 'empleado'],
   ['turno_notas', 'autor'],
   ['turno_notas', 'resuelto_por'],
-  ['turno_notas_vistos', 'empleado'],
+  ['turno_notas_vistos', 'empleado', ['nota_id']],
   ['tarea_instancias', 'completada_por'],
   ['evento_auditoria', 'empleado'],
+  ['caja_turnos', 'empleado'],
+  ['horario_fichas', 'empleado', []],
+  ['horario_preferencias', 'empleado', ['dia']],
+  ['horario_ausencias', 'empleado'],
+  ['horario_restricciones', 'empleado'],
+  ['horario_peticiones', 'empleado', ['fecha']],
+  ['horario_disponibilidad', 'empleado', ['fecha']],
+  ['horario_disponibilidad_semana', 'empleado', ['lunes']],
+  ['horario_huecos', 'quien'],
+  ['horario_cambios', 'solicitante'],
+  ['horario_cambios', 'companero'],
+  ['horario_saldos', 'empleado', ['anio']],
+  ['push_suscripciones', 'empleado'],
+  ['propinas_lineas', 'empleado', ['reparto_id']],
+  ['festivos_bolsa_inicio', 'empleado', []],
+  ['festivos_declaraciones', 'empleado'],
+  ['festivos_movimientos', 'empleado'],
 ];
+export const TABLAS_SIN_FUSION = [];
+
+/**
+ * Pasa todo lo de `origen` a `destino` y retira el nombre viejo, en una sola transacción. Lo que choca
+ * con algo que el nombre bueno ya tiene no se mueve: se queda el suyo y se devuelve en `noFusionado`
+ * (las filas enteras, para poder recuperarlas). Las propinas repartidas se suman: es dinero.
+ */
+export async function fusionarEmpleados(db, origen, destino) {
+  const columnas = new Map();
+  const columnasDe = async (t) => {
+    if (!columnas.has(t)) columnas.set(t, new Set((await db.execute(`PRAGMA table_info(${t})`)).rows.map((c) => c.name)));
+    return columnas.get(t);
+  };
+  const sentencias = [];
+  const movimientos = [];
+  const noFusionado = [];
+  for (const [tabla, col, clave] of COLUMNAS_CON_NOMBRE) {
+    if (!(await columnasDe(tabla)).has(col)) continue; // tabla que aún no existe en esta base
+    if (clave) {
+      const misma = clave.map((k) => ` AND d.${k} = ${tabla}.${k}`).join('');
+      const choca = `TRIM(${col}) = TRIM(?) AND EXISTS (SELECT 1 FROM ${tabla} AS d WHERE TRIM(d.${col}) = TRIM(?)${misma})`;
+      const filas = (await db.execute({ sql: `SELECT * FROM ${tabla} WHERE ${choca}`, args: [origen, destino] })).rows;
+      if (filas.length && tabla === 'propinas_lineas') {
+        const suma = (c) => `${c} = ${c} + (SELECT o.${c} FROM propinas_lineas AS o WHERE TRIM(o.empleado) = TRIM(?) AND o.reparto_id = propinas_lineas.reparto_id)`;
+        sentencias.push({
+          sql: `UPDATE propinas_lineas SET ${suma('minutos')}, ${suma('importe_cent')} WHERE TRIM(empleado) = TRIM(?)
+                AND reparto_id IN (SELECT reparto_id FROM propinas_lineas WHERE TRIM(empleado) = TRIM(?))`,
+          args: [origen, origen, destino, origen],
+        });
+      } else if (filas.length) {
+        noFusionado.push({ tabla, filas: filas.map((f) => ({ ...f })) });
+      }
+      if (filas.length) sentencias.push({ sql: `DELETE FROM ${tabla} WHERE ${choca}`, args: [origen, destino] });
+    }
+    movimientos.push([sentencias.length, `${tabla}.${col}`]);
+    sentencias.push({ sql: `UPDATE ${tabla} SET ${col} = ? WHERE TRIM(${col}) = TRIM(?)`, args: [destino, origen] });
+  }
+  // Las cuentas de gerencia guardan a quién siguen en una lista.
+  if ((await columnasDe('cuentas_gerencia')).has('personas')) {
+    for (const c of (await db.execute('SELECT id, personas FROM cuentas_gerencia')).rows) {
+      let lista;
+      try { lista = JSON.parse(c.personas || '[]'); } catch { continue; }
+      if (!Array.isArray(lista) || !lista.some((p) => String(p).trim() === origen)) continue;
+      const nuevas = [...new Set(lista.map((p) => (String(p).trim() === origen ? destino : p)))];
+      movimientos.push([sentencias.length, 'cuentas_gerencia.personas']);
+      sentencias.push({ sql: 'UPDATE cuentas_gerencia SET personas = ? WHERE id = ?', args: [JSON.stringify(nuevas), c.id] });
+    }
+  }
+  // Si el nombre viejo seguía dado de alta, se retira: ya está fusionado.
+  if ((await columnasDe('empleados')).has('nombre')) sentencias.push({ sql: 'DELETE FROM empleados WHERE TRIM(nombre) = TRIM(?)', args: [origen] });
+
+  const r = await db.batch(sentencias, 'write');
+  const movidos = {};
+  for (const [i, nombre] of movimientos) {
+    const n = Number(r[i].rowsAffected || 0);
+    if (n) movidos[nombre] = (movidos[nombre] || 0) + n;
+  }
+  return { movidos, noFusionado };
+}
 
 /**
  * Todas las tablas donde el centro viaja como texto. `centros_cfg` no está:
@@ -335,36 +415,17 @@ export default async function handler(req, res) {
       }
       const nombreBueno = dest.rows[0].nombre;
 
-      const movidos = {};
-      for (const [tabla, columna] of COLUMNAS_CON_NOMBRE) {
-        try {
-          const r = await db.execute({
-            sql: `UPDATE ${tabla} SET ${columna} = ? WHERE TRIM(${columna}) = TRIM(?)`,
-            args: [nombreBueno, origen],
-          });
-          const n = Number(r.rowsAffected || 0);
-          if (n) movidos[`${tabla}.${columna}`] = n;
-        } catch {
-          // Una tabla que aún no existe en esta base no debe cortar la fusión.
-        }
-      }
-
-      // Si el nombre viejo seguía dado de alta, se retira: ya está fusionado.
-      try {
-        await db.execute({
-          sql: "DELETE FROM empleados WHERE TRIM(nombre) = TRIM(?)",
-          args: [origen],
-        });
-      } catch {}
+      const { movidos, noFusionado } = await fusionarEmpleados(db, origen, nombreBueno);
 
       await auditarSuave(db, req, {
         tipo_evento: 'EMPLEADO_FUSIONADO', entidad: 'empleados',
         empleado: nombreBueno, centro: req.body?.centro || '',
-        payload: { origen, destino: nombreBueno, movidos },
+        payload: { origen, destino: nombreBueno, movidos, noFusionado },
       });
 
       const total = Object.values(movidos).reduce((a, b) => a + b, 0);
-      return res.status(200).json({ success: true, destino: nombreBueno, total, movidos });
+      const no_fusionado = noFusionado.map((x) => ({ tabla: x.tabla, filas: x.filas.length }));
+      return res.status(200).json({ success: true, destino: nombreBueno, total, movidos, no_fusionado });
     }
 
     if (req.method === 'GET' && accion === 'centros-sucios') {
