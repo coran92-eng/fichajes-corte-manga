@@ -30,7 +30,9 @@ def crear_esquema(bd) -> None:
         bd.ejecutar(sql)
 
 
-EMPLEADOS = ["Albert", "Carlos", "Maikel", "Paola", "Victor", "Noelia", "Jecko", "Niko", "Cyrus"]
+def empleados() -> list[str]:
+    from conftest import GENTE, HAY_DATOS_REALES
+    return list(GENTE.values()) + (["Victor", "Cyrus"] if HAY_DATOS_REALES else ["Epsilon"])
 
 
 def bd_sembrada(ruta, centro: str = "Corte de Manga"):
@@ -39,7 +41,9 @@ def bd_sembrada(ruta, centro: str = "Corte de Manga"):
     from horarios.bd import BdSqlite, sembrar
     b = BdSqlite(ruta)
     crear_esquema(b)
-    for n in EMPLEADOS:
-        b.ejecutar("INSERT INTO empleados (nombre, centro) VALUES (?, ?)", (n + (" " if n == "Maikel" else ""), centro))
+    from conftest import GENTE
+    for n in empleados():
+        # Uno con un espacio de más, como a veces lo escribe la app.
+        b.ejecutar("INSERT INTO empleados (nombre, centro) VALUES (?, ?)", (n + (" " if n == GENTE["apertura_b"] else ""), centro))
     sembrar(bd=b, carpeta=DATOS, centro=centro)
     return b

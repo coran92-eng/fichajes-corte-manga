@@ -12,8 +12,9 @@
  */
 import {
   validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado,
-  prepararSesion, cuentaDesdeReq, pinNuevoParaCuenta, auditar,
+  prepararSesion, cuentaDesdeReq, pinNuevoParaCuenta, auditar, initSchema,
 } from './_tareas-lib.js';
+import { comprobarPublicacion } from './_reglas-semana.js';
 import { prepararTablaCuentas, filaACuenta } from './_cuentas.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
 import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana } from './_horarios-reglas.js';
@@ -359,7 +360,13 @@ async function verGestion(db, q) {
     const semana = s.rows[0] ? { ...s.rows[0], resumen: jsonSeguro(s.rows[0].resumen) } : null;
     // Cómo va a cubrir el generador cada día (festivos, vísperas, días especiales).
     const dias = lunesValido(q.lunes) ? await tiposDeDia(db, centro, q.lunes) : [];
-    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas }];
+    const sinPublicar = lunesValido(q.lunes) ? (await db.execute({
+      sql: `SELECT semana, COUNT(*) AS n FROM horarios WHERE LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
+            AND fecha BETWEEN ? AND ? AND estado = 'pendiente' GROUP BY semana ORDER BY n DESC`,
+      args: [centro, q.lunes, sumarDiasIso(q.lunes, 6)],
+    })).rows[0] : null;
+    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas,
+      sinPublicar: sinPublicar ? { turnos: Number(sinPublicar.n), semana: String(sinPublicar.semana) } : null }];
   }
   if (q.que === 'fichas') {
     const f = await db.execute({ sql: 'SELECT * FROM horario_fichas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY activo DESC, empleado', args: [centro] });
@@ -833,15 +840,74 @@ async function atenderAviso(db, body, d) {
     return [200, { ok: true }];
   }
   if (body.tipo === 'error') {
-    const motivo = String(body.error || '').slice(0, 300);
+    let motivo = String(body.error || '').slice(0, 300);
+    let semanas = lunes ? [lunes] : [];
+    let clave;
+    if (body.pasada) {
+      // El workflow entero ha fallado o se ha cortado: las semanas a medias se quedaron en «generando».
+      if (!semanas.length) {
+        semanas = (await db.execute({
+          sql: "SELECT lunes FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND estado = 'generando' ORDER BY lunes",
+          args: [centro],
+        })).rows.map((f) => String(f.lunes));
+      }
+      motivo = 'La pasada del motor ha fallado o se ha cortado. Se reintenta sola; si se repite, revisa la pestaña Actions de GitHub.';
+      // Una vez al día por local y semanas: el motor pasa cada 15 minutos.
+      clave = `motor_pasada:${centro}:${semanas.join(',')}:${fechaMadrid(d.ahora())}`;
+    }
+    const deQue = semanas.map(ddmm).join(' y ');
+    const titulo = deQue ? `No se pudo generar el horario del ${deQue}` : 'El motor de horarios ha fallado';
     await avisarGerencia(db, {
-      nivel: 'momento', tipo: 'motor_error', centro,
-      titulo: `No se pudo generar el horario del ${ddmm(lunes)}`, texto: motivo, url: '/horarios-gestion.html',
-      telegram: { html: `⚠️ <b>No se pudo generar</b> el horario de la semana del ${ddmm(lunes)}: ${escTelegram(motivo)}` },
+      nivel: 'momento', tipo: 'motor_error', centro, clave,
+      titulo, texto: motivo, url: '/horarios-gestion.html',
+      telegram: { html: `⚠️ <b>${titulo}</b> (${escTelegram(centro)}): ${escTelegram(motivo)}` },
     }, d);
     return [200, { ok: true }];
   }
   return [400, { error: 'Aviso desconocido' }];
+}
+
+// ── publicar ───────────────────────────────────────────────────────────────────────────────
+/**
+ * Las reglas de las personas sobre lo que se va a publicar. → { error, requiere_confirmacion, incidencias }.
+ * `error` se entiende solo: las pantallas que no saben confirmar enseñan eso.
+ */
+export async function revisarAntesDePublicar(db, que) {
+  let incidencias;
+  try {
+    await prepararEsquemaHorarios(db);
+    incidencias = await comprobarPublicacion(db, que);
+  } catch (e) {
+    console.error('Reglas al publicar:', e);
+    incidencias = [{ codigo: 'SIN_COMPROBAR', empleado: '', fecha: null, detalle: String(e.message || e),
+      texto: 'No se han podido comprobar las reglas de la semana.' }];
+  }
+  if (!incidencias.length) return { incidencias };
+  const primeras = incidencias.slice(0, 4).map((i) => i.texto).join(' · ');
+  const resto = incidencias.length > 4 ? ` · y ${incidencias.length - 4} más` : '';
+  return {
+    requiere_confirmacion: true, incidencias,
+    error: `Sin publicar: ${incidencias.length === 1 ? 'una regla sin cumplir' : `${incidencias.length} reglas sin cumplir`}. ${primeras}${resto}. `
+      + 'Corrígelo, o publícalo igualmente desde Horarios automáticos (abre la semana y «Validar y publicar»).',
+  };
+}
+
+/** Quién ha publicado a sabiendas, y con qué reglas sin cumplir. */
+export async function apuntarPublicacion(db, req, { ids, semana, centro }, incidencias) {
+  const evento = {
+    tipo_evento: 'HORARIO_PUBLICADO_CON_AVISOS', entidad: 'horarios', entidad_id: semana || (ids || []).join(','), centro,
+    payload: {
+      semana: semana || '', ids: ids || null, confirmado_por: nivelDesdeReq(req) === 'ADMIN' ? 'Gerencia' : 'Encargado',
+      reglas: incidencias.map(({ codigo, empleado, fecha, detalle }) => ({ codigo, empleado, fecha, detalle })),
+    },
+  };
+  try {
+    await auditar(db, req, evento);
+  } catch (e) {
+    if (!/no such table/i.test(String(e?.message))) throw e;
+    await initSchema(db);
+    await auditar(db, req, evento);
+  }
 }
 
 /** Al validar una semana en la pantalla de horarios: aviso a cada uno y la semana queda publicada. */

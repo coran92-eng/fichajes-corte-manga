@@ -4,7 +4,7 @@ from __future__ import annotations
 import time as _time
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal, Sequence
 
 from ortools.sat.python import cp_model
@@ -12,11 +12,12 @@ from ortools.sat.python import cp_model
 from . import pesos
 from .calendario import MinimosDia, dias_fuertes, minimos_dia
 from .modelo import AREAS, N_FRANJAS, Area, Cuadrante, DatosSemana, Hueco, Trabajador, Turno
-from .validador import DESCANSO_FRANJAS, FRANJAS_DIA, Incidencia, horas_mas_permitidas, horas_objetivo, validar
+from .validador import (
+    DESCANSO_FRANJAS, FRANJAS_DIA, MAX_DIAS_SEGUIDOS, Incidencia, horas_mas_permitidas, horas_objetivo, validar,
+)
 
 MIN_FRANJAS_TURNO = 6   # 3 h
 MAX_FRANJAS_TURNO = 18  # 9 h
-_CODIGOS_HORAS = {"HORAS_EXCEDE", "HORAS_POR_DEBAJO", "MAS_DE_40", "HORAS_DE_MAS_FUERA"}
 REPARTO_DESDE = 4  # franjas de más (2 h) a partir de las que se reparten entre los que se ofrecen
 
 
@@ -84,18 +85,38 @@ class Modelo:
         self.hueco: dict[tuple[int, int, Area], cp_model.IntVar] = {}
         self.cambios_area: list[cp_model.IntVar] = []
         self.extras: dict[tuple[int, Area], list[Jornada]] = {}
+        # Lo que ya está puesto (a mano o publicado) no tiene variables: entra como dado.
+        self.fijas: dict[tuple[str, int], tuple[int, int]] = {}   # (entrada, salida) de cada persona y día
+        self.n_fijas: dict[str, set[tuple[int, int]]] = defaultdict(set)  # (día, franja) por persona
+        self.ajenos: dict[tuple[int, int, Area], int] = defaultdict(int)  # gente de fuera de la plantilla
+        self._leer_fijos()
         self._turnos()
         self._cobertura()
         self._cocina_sin_relevo()
         self._horas(horas_blandas)
         self._descanso()
         self._libres()
+        self._dias_seguidos()
         self._peticiones_libre()
         self._apertura_cierre()
         self._preferencias()
         self.fuertes = dias_fuertes(datos)
         self._extra_acompanado()
         self._dias_fuertes()
+
+    # --- lo que ya está puesto ------------------------------------------------------------
+    def _leer_fijos(self) -> None:
+        ids = {w.id for w in self.trabajadores}
+        self.areas_fijas: dict[tuple[str, int], dict[int, Area]] = defaultdict(dict)
+        for t in self.datos.fijos:
+            d = (t.fecha - self.datos.lunes).days
+            if not 0 <= d < 7:
+                continue
+            for s, area in enumerate(t.areas, t.inicio):
+                if t.extra or t.trabajador_id not in ids:
+                    self.ajenos[d, s, area] += 1
+                else:
+                    self.areas_fijas[t.trabajador_id, d][s] = area
 
     # --- variables de turno ---------------------------------------------------------------
     def _turnos(self) -> None:
@@ -104,7 +125,16 @@ class Modelo:
             for d, fecha in enumerate(self.datos.dias):
                 mins = self.minimos[d]
                 ap, ci = mins.apertura, mins.cierre
-                if self.datos.ausente(w.id, fecha) or ci - ap < MIN_FRANJAS_TURNO:
+                puestas = self.areas_fijas.get((w.id, d))
+                if puestas:
+                    self.fijas[w.id, d] = (min(puestas), max(puestas) + 1)
+                    self.dia[w.id, d] = 1
+                    for s, area in puestas.items():
+                        self.en_area[w.id, d, s, area] = 1
+                        self.n_fijas[w.id].add((d, s))
+                    continue
+                if (self.datos.ausente(w.id, fecha) or (w.id, fecha) in self.datos.vetados
+                        or ci - ap < MIN_FRANJAS_TURNO):
                     self.dia[w.id, d] = 0
                     continue
                 pre = f"{w.id}_{d}"
@@ -164,7 +194,7 @@ class Modelo:
         return Jornada(x, st, trabaja, largo, inicio, inicio + largo)
 
     def _total_franjas(self, w: str):
-        return sum(j.largo for (wid, _), j in self.jornadas.items() if wid == w)
+        return sum(j.largo for (wid, _), j in self.jornadas.items() if wid == w) + len(self.n_fijas.get(w, ()))
 
     def _cobertura(self) -> None:
         m = self.m
@@ -177,21 +207,33 @@ class Modelo:
                 m.Add(p <= sum(dias_prod))
                 for x in dias_prod:
                     m.Add(p >= x)
+            con_puestos = (any((w.id, d) in self.fijas for w in self.trabajadores)
+                           or any(k[0] == d for k in self.ajenos))
             for area in AREAS:
                 extras = self._extras_del_dia(d, mins, area)
                 for s, req in enumerate(mins.de(area)):
                     presentes = [self.en_area[w.id, d, s, area] for w in self.trabajadores
                                  if (w.id, d, s, area) in self.en_area]
+                    puestos = sum(1 for x in presentes if isinstance(x, int)) + self.ajenos.get((d, s, area), 0)
+                    presentes = [x for x in presentes if not isinstance(x, int)]
                     presentes += [e.x[s] for e in extras if s in e.x]
                     if mins.con_tope(area, s) and presentes:
-                        tope = req * p if (area == "cocina" and s in mins.franjas_produccion
-                                           and p is not None) else req
+                        # Lo puesto a mano puede pasarse del tope: entonces no se añade a nadie.
+                        caben = max(0, req - puestos)
+                        tope = caben * p if (area == "cocina" and s in mins.franjas_produccion
+                                             and p is not None) else caben
                         # Regla dura (Coran: «solo debe haber», «quita que se solapen en cocina»).
                         m.Add(sum(presentes) <= tope)
                     if req <= 0:
                         continue
                     if any(s in e.x for e in extras):
-                        m.Add(sum(presentes) >= req)  # lo que falte lo cubre un turno de extra
+                        # Lo que falte lo cubre un turno de extra. Con turnos puestos puede quedar un trozo que
+                        # ningún turno de 3 h cubre sin pasarse del tope: solo entonces queda como hueco.
+                        falta = 0
+                        if con_puestos:
+                            falta = self.hueco[d, s, area] = m.NewIntVar(0, req, f"hueco_{d}_{s}_{area}")
+                            self.terminos.append((pesos.PESO_HUECO_PROHIBIDO, falta))
+                        m.Add(sum(presentes) + falta >= req - puestos)
                         continue
                     h = m.NewIntVar(0, req, f"hueco_{d}_{s}_{area}")
                     self.hueco[d, s, area] = h
@@ -199,7 +241,7 @@ class Modelo:
                         exigido = req * p if p is not None else 0
                     else:
                         exigido = req
-                    m.Add(sum(presentes) + h >= exigido)
+                    m.Add(sum(presentes) + h >= exigido - puestos)
                     peso = (pesos.PESO_HUECO if self.datos.dotacion.extra_permitido(area, s)
                             else pesos.PESO_HUECO_PROHIBIDO)
                     self.terminos.append((peso, h))
@@ -210,6 +252,12 @@ class Modelo:
             if not mins.cocina_sin_relevo:
                 continue
             a, b = mins.cocina_sin_relevo
+            # Si lo puesto a mano ya parte el servicio, ese día no se puede exigir a los demás.
+            a_mano = [sum(1 for s in range(a, b) if isinstance(self.en_area.get((w.id, d, s, "cocina")), int))
+                      for w in self.trabajadores if (w.id, d) in self.fijas]
+            a_mano += [sum(1 for s in range(a, b) if self.ajenos.get((d, s, "cocina")))]
+            if any(0 < n < b - a for n in a_mano):
+                continue
             for w in self.trabajadores:
                 for s in range(a, b - 1):
                     uno = self.en_area.get((w.id, d, s, "cocina"), 0)
@@ -244,12 +292,17 @@ class Modelo:
             minimo, maximo = horas_objetivo(w, self.datos)
             total = self._total_franjas(w.id)
             lo, hi = int(minimo * 2), int(maximo * 2)
+            # Lo puesto a mano puede pasar de su máximo: se avisa, y a esa persona no se le añade más.
+            puestas = self.n_fijas.get(w.id, set())
             # Horas de más (Coran, 22 dic 2026): quien se ofrece puede pasar de su máximo, pero solo con
             # franjas dentro de lo que ofreció: lo trabajado fuera de eso sigue sin pasar de su máximo.
             de_mas = int(horas_mas_permitidas(w, self.datos) * 2)
+            ofrecidas = sum(1 for d, s in puestas if self.datos.ofrecido(w.id, self.datos.dias[d], s))
+            hi_fuera = max(hi, len(puestas) - ofrecidas)
+            hi = max(hi, len(puestas) - de_mas)
             fuera = total
             if de_mas:
-                fuera = total - sum(v for (wid, d), j in self.jornadas.items() if wid == w.id
+                fuera = total - ofrecidas - sum(v for (wid, d), j in self.jornadas.items() if wid == w.id
                                     for s, v in j.x.items() if self.datos.ofrecido(w.id, self.datos.dias[d], s))
                 mas = m.NewIntVar(0, de_mas, f"de_mas_{w.id}")
                 m.Add(mas >= total - hi)
@@ -261,7 +314,7 @@ class Modelo:
                 # Coran (7 dic): nadie pasa de su contrato; si le sobran horas, se le informa.
                 m.Add(total <= hi + de_mas)
                 if de_mas:
-                    m.Add(fuera <= hi)
+                    m.Add(fuera <= hi_fuera)
                 sobrante = m.NewIntVar(0, max(lo, 0), f"sobrante_{w.id}")
                 m.Add(sobrante >= lo - total)
                 self.terminos.append((pesos.PESO_HORA_SOBRANTE, sobrante))
@@ -271,7 +324,7 @@ class Modelo:
                 m.Add(total + falta >= lo)
                 m.Add(total - sobra <= hi + de_mas)
                 if de_mas:
-                    m.Add(fuera - sobra <= hi)
+                    m.Add(fuera - sobra <= hi_fuera)
                 self.terminos.append((pesos.PESO_HORAS_BLANDAS, falta))
                 self.terminos.append((pesos.PESO_HORAS_BLANDAS, sobra))
 
@@ -292,6 +345,15 @@ class Modelo:
                 if a and b:
                     m.Add(b.inicio + FRANJAS_DIA - a.fin >= DESCANSO_FRANJAS).OnlyEnforceIf(
                         [a.trabaja, b.trabaja])
+                elif b and (w.id, d) in self.fijas:
+                    m.Add(b.inicio + FRANJAS_DIA - self.fijas[w.id, d][1] >= DESCANSO_FRANJAS).OnlyEnforceIf(b.trabaja)
+                elif a and (w.id, d + 1) in self.fijas:
+                    m.Add(self.fijas[w.id, d + 1][0] + FRANJAS_DIA - a.fin >= DESCANSO_FRANJAS).OnlyEnforceIf(a.trabaja)
+        # El domingo, respetando lo que ya tiene el lunes siguiente.
+        for t in self.datos.historial.turnos_semana_siguiente:
+            domingo = self.jornadas.get((t.trabajador_id, 6))
+            if domingo and t.fecha == lunes + timedelta(7):
+                m.Add(t.inicio + FRANJAS_DIA - domingo.fin >= DESCANSO_FRANJAS).OnlyEnforceIf(domingo.trabaja)
 
     # --- 2 días libres seguidos -----------------------------------------------------------
     def _libres(self) -> None:
@@ -303,7 +365,24 @@ class Modelo:
                 m.Add(self.dia[w.id, d] + par <= 1)
                 m.Add(self.dia[w.id, d + 1] + par <= 1)
                 pares.append(par)
-            m.Add(sum(pares) >= 1)
+            # Si lo puesto a mano ya no deja dos días seguidos, no se exige (lo avisa el validador).
+            if any((w.id, d) not in self.fijas and (w.id, d + 1) not in self.fijas for d in range(6)):
+                m.Add(sum(pares) >= 1)
+
+    # --- días seguidos ----------------------------------------------------------------------
+    def _dias_seguidos(self) -> None:
+        """Ningún tramo de MAX_DIAS_SEGUIDOS + 1 días, contando la semana anterior, se trabaja entero."""
+        lunes = self.datos.lunes
+        antes = {(t.trabajador_id, (t.fecha - lunes).days) for t in self.datos.historial.turnos_semana_anterior}
+        for w in self.trabajadores:
+            for d in range(7):
+                previos = sum((w.id, v) in antes for v in range(d - MAX_DIAS_SEGUIDOS, 0))
+                dias = range(max(0, d - MAX_DIAS_SEGUIDOS), d + 1)
+                puestos = sum((w.id, v) in self.fijas for v in dias)
+                # Dentro de la semana ya lo impiden los dos libres seguidos, salvo que haya turnos puestos.
+                if previos + len(dias) <= MAX_DIAS_SEGUIDOS or not (previos or puestos):
+                    continue
+                self.m.Add(sum(self.dia[w.id, v] for v in dias) <= max(MAX_DIAS_SEGUIDOS - previos, puestos))
 
     # --- reglas de la casa ----------------------------------------------------------------
     def _peticiones_libre(self) -> None:
@@ -361,6 +440,14 @@ class Modelo:
                 for x in en_extra:
                     m.Add(solo >= x - sum(fijos))
                 self.terminos.append((pesos.PESO_EXTRA_SOLO, solo))
+        # Alguien de fuera puesto a mano tampoco se queda solo.
+        for d, s, area in sorted(self.ajenos):
+            if area != "sala":
+                continue
+            fijos = [self.en_area[w.id, d, s, "sala"] for w in self.trabajadores if (w.id, d, s, "sala") in self.en_area]
+            solo = m.NewBoolVar(f"ajeno_solo_{d}_{s}")
+            m.Add(solo >= 1 - sum(fijos))
+            self.terminos.append((pesos.PESO_EXTRA_SOLO, solo))
 
     def _dias_fuertes(self) -> None:
         """Festivo y víspera: la plantilla no libra y el extra cuesta más, así los extras van a días normales."""
@@ -440,7 +527,7 @@ class Modelo:
                     self._penaliza_dias(pesos.PESO_PREFERENCIA_HABITUAL, w.id, d, tipo)
             if w.horas_max is not None:
                 total = self._total_franjas(w.id)
-                extra = self.m.NewIntVar(0, 2 * 40, f"extra_{w.id}")
+                extra = self.m.NewIntVar(0, 2 * 40 + len(self.n_fijas.get(w.id, ())), f"extra_{w.id}")
                 self.m.Add(extra >= total - int(horas_objetivo(w, self.datos)[0] * 2))
                 self.terminos.append((pesos.PESO_HORAS_EXTRA_FLEXIBLE, extra))
             fines = h.fines_trabajados.get(w.id, 0)
@@ -524,14 +611,17 @@ def generar(datos: DatosSemana, limite_segundos: float = 120) -> Resultado:
     modelo = Modelo(datos)
     solver, estado = modelo.resolver(limite_segundos)
     if estado in _ESTADOS:
-        c = modelo.cuadrante(solver)
-        return Resultado(c, [], _ESTADOS[estado], _time.monotonic() - t0, horas_sobrantes(c, datos))
+        return _resultado(datos, modelo.cuadrante(solver), _ESTADOS[estado], t0)
     modelo = Modelo(datos, horas_blandas=True)
     solver, estado = modelo.resolver(limite_segundos)
     if estado not in _ESTADOS:
         return Resultado(_sin_turnos(datos, modelo), [Incidencia(
             "SIN_SOLUCION", None, None, "no se encontró horario en el tiempo dado; todo queda como hueco")],
             "horas_relajadas", _time.monotonic() - t0)
-    c = modelo.cuadrante(solver)
-    inc = [i for i in validar(c, datos) if i.codigo in _CODIGOS_HORAS]
-    return Resultado(c, inc, "horas_relajadas", _time.monotonic() - t0)
+    return _resultado(datos, modelo.cuadrante(solver), "horas_relajadas", t0)
+
+
+def _resultado(datos: DatosSemana, c: Cuadrante, estado: str, t0: float) -> Resultado:
+    """El cuadrante lleva solo los turnos nuevos; las reglas y las horas van sobre la semana entera."""
+    entera = Cuadrante(c.lunes, c.turnos + datos.fijos, c.huecos)
+    return Resultado(c, validar(entera, datos), estado, _time.monotonic() - t0, horas_sobrantes(entera, datos))

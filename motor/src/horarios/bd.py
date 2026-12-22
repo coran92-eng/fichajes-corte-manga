@@ -236,7 +236,8 @@ def sembrar(bd: Bd, carpeta: Path, centro: str) -> list[str]:
             (nombre, centro, ",".join(sorted(t["areas"], key=["sala", "cocina"].index)), float(t["horas_contrato"]),
              t.get("horas_max"), int(bool(t.get("produccion"))), int(t.get("puede_abrir", True)),
              int(t.get("puede_cerrar", True)), f"{_hhmm(tp[0])}-{_hhmm(tp[1])}" if tp else "",
-             {"mañana": "manana", "tarde": "tarde"}.get(t.get("preferencia") or "", ""),
+             {"mañana": "solo_manana", "tarde": "solo_tarde"}.get(t.get("solo") or "")
+             or {"mañana": "manana", "tarde": "tarde"}.get(t.get("preferencia") or "", ""),
              t["alta"], t.get("baja") or "", int(_time.time() * 1000))))
     for f in leer("festivos.json", []):
         sentencias.append(("INSERT OR REPLACE INTO horario_festivos (fecha, nombre, modo) VALUES (?,?,?)",
@@ -299,20 +300,26 @@ def _trabajador(f: dict, centro: str, preferencias: tuple = ()) -> Trabajador:
     )
 
 
-def _turnos_de_filas(filas: list[dict], ids: dict[str, str]) -> list[Turno]:
+def _turnos_de_filas(filas: list[dict], ids: dict[str, str], areas_de: dict[str, str] | None = None,
+                     ajenos: bool = False) -> list[Turno]:
+    """`areas_de`: área de quien solo tiene una, para las filas sin rol. Con `ajenos`, quien no está en
+    la plantilla entra como extra en vez de perderse."""
     turnos = []
     for f in filas:
         wid = ids.get(_norm(f["empleado"]))
-        if wid is None:
+        extra = wid is None
+        if extra and not ajenos:
             continue
+        wid = wid or f["empleado"]
         ini, fin = _rango(f["hora_entrada"], f["hora_salida"])
         if fin <= ini:
             continue
         cambio = _franja_entrada(f["hora_cambio"]) if f.get("hora_cambio") and f.get("rol_segunda") else fin
         cambio = max(ini, min(fin, cambio))
-        areas = tuple(_area(f.get("rol_primera")) for _ in range(ini, cambio)) + \
-            tuple(_area(f.get("rol_segunda")) for _ in range(cambio, fin))
-        turnos.append(Turno(wid, date.fromisoformat(f["fecha"]), ini, fin, areas))
+        rol = lambda v: _area(v or (areas_de or {}).get(wid, ""))  # noqa: E731
+        areas = tuple(rol(f.get("rol_primera")) for _ in range(ini, cambio)) + \
+            tuple(rol(f.get("rol_segunda")) for _ in range(cambio, fin))
+        turnos.append(Turno(wid, date.fromisoformat(f["fecha"]), ini, fin, areas, extra))
     return turnos
 
 
@@ -327,8 +334,13 @@ def _historial(bd: Bd, centro: str, lunes: date, ids: dict[str, str]) -> Histori
         ((lunes - timedelta(7)).isoformat(), centro, desde.isoformat(), lunes.isoformat()))
     turnos = _turnos_de_filas(filas, ids)
     anterior = tuple(t for t in turnos if t.fecha >= lunes - timedelta(7))
+    # El lunes siguiente, si ya está decidido (publicado o a mano; un borrador del motor se rehará).
+    siguiente = tuple(_turnos_de_filas(bd.ejecutar(
+        "SELECT empleado, fecha, hora_entrada, hora_salida, rol_primera, hora_cambio, rol_segunda FROM horarios"
+        " WHERE (estado = 'validado' OR (estado = 'pendiente' AND notas != 'auto'))"
+        " AND LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha = ?", (centro, (lunes + timedelta(7)).isoformat())), ids))
     if not turnos:
-        return Historial(turnos_semana_anterior=anterior)
+        return Historial(turnos_semana_anterior=anterior, turnos_semana_siguiente=siguiente)
     fines: dict[str, set] = {}
     domingos: dict[str, int] = {}
     for t in turnos:
@@ -338,6 +350,7 @@ def _historial(bd: Bd, centro: str, lunes: date, ids: dict[str, str]) -> Histori
             domingos[t.trabajador_id] = domingos.get(t.trabajador_id, 0) + 1
     return Historial(
         turnos_semana_anterior=anterior,
+        turnos_semana_siguiente=siguiente,
         fines_trabajados={w: len(s) for w, s in fines.items()},
         domingos_libres_3_semanas={w: 3 - n for w, n in domingos.items()},
     )
@@ -428,6 +441,20 @@ def _extraordinarias_del_anio(bd: Bd, centro: str, datos: DatosSemana, ids: dict
     return total
 
 
+def _puesto(bd: Bd, centro: str, lunes: date, trabajadores) -> tuple[tuple[Turno, ...], list[dict]]:
+    """Las filas de la semana que no se rehacen (todo menos los borradores del motor y sus propuestas
+    rechazadas) y los turnos que de ellas cuentan (los rechazados no)."""
+    filas = bd.ejecutar(
+        "SELECT empleado, fecha, hora_entrada, hora_salida, estado, rol_primera, hora_cambio, rol_segunda FROM horarios"
+        " WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
+        " AND NOT (estado IN ('pendiente', 'rechazado') AND notas = 'auto') ORDER BY fecha, hora_entrada, empleado",
+        (centro, lunes.isoformat(), (lunes + timedelta(6)).isoformat()))
+    ids = {_norm(t.id): t.id for t in trabajadores}
+    areas_de = {t.id: next(iter(t.areas)) for t in trabajadores if len(t.areas) == 1}
+    turnos = _turnos_de_filas([f for f in filas if f["estado"] != "rechazado"], ids, areas_de, ajenos=True)
+    return tuple(turnos), filas
+
+
 def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> DatosSemana:
     domingo = lunes + timedelta(6)
     fichas = bd.ejecutar("SELECT * FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))",
@@ -459,6 +486,7 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
                              " AND fecha BETWEEN ? AND ? ORDER BY creado_en", (centro, lunes.isoformat(), domingo.isoformat()))
         if _norm(p["empleado"]) in ids and p["tipo"] in tipos)
     restricciones = _restricciones(bd, centro, lunes, domingo, ids)
+    fijos, quedan = _puesto(bd, centro, lunes, trabajadores)
     disponibilidad, pedidas = _horas_de_mas(bd, centro, lunes, ids)
     datos = DatosSemana(
         lunes=lunes, local=centro, trabajadores=trabajadores,
@@ -466,6 +494,9 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
         festivos=festivos, especiales=especiales, ausencias=ausencias, peticiones=peticiones,
         historial=_historial(bd, centro, lunes, ids), restricciones=restricciones,
         disponibilidad=disponibilidad, horas_mas_pedidas=pedidas,
+        fijos=fijos,
+        vetados=frozenset((ids[_norm(f["empleado"])], date.fromisoformat(f["fecha"])) for f in quedan
+                          if f["estado"] == "rechazado" and _norm(f["empleado"]) in ids),
     )
     return replace(datos, horas_mas_anio=_extraordinarias_del_anio(bd, centro, datos, ids))
 
@@ -501,23 +532,20 @@ def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: Dat
         raise SinSolucion("no se ha encontrado horario en el tiempo dado; no se ha cambiado nada. Vuelve a generar")
     domingo = lunes + timedelta(6)
     rango = (lunes.isoformat(), domingo.isoformat())
-    quedan = bd.ejecutar(
-        "SELECT empleado, fecha, hora_entrada, hora_salida, estado, rol_primera, hora_cambio, rol_segunda FROM horarios"
-        " WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
-        " AND NOT (estado = 'pendiente' AND notas = 'auto')", (centro,) + rango)
+    fijos, quedan = _puesto(bd, centro, lunes, datos.trabajadores)
     a_mano = {(_norm(f["empleado"]), f["fecha"]) for f in quedan}
     semana = semana_iso(lunes)
     ahora = int(_time.time() * 1000)
     sentencias: list[tuple[str, Sequence]] = [
         ("DELETE FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
-         " AND estado = 'pendiente' AND notas = 'auto'", (centro,) + rango),
+         " AND estado IN ('pendiente', 'rechazado') AND notas = 'auto'", (centro,) + rango),
         ("DELETE FROM horario_huecos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?",
          (centro, lunes.isoformat())),
     ]
-    conflictos, nuevos = [], []
+    conflictos = sorted({f"{f['empleado'].strip()} {f['fecha']}: ya tenía un turno puesto a mano" for f in quedan})
+    nuevos = []
     for t in sorted(resultado.cuadrante.turnos, key=lambda t: (t.fecha, t.inicio, t.trabajador_id)):
         if (_norm(t.trabajador_id), t.fecha.isoformat()) in a_mano:
-            conflictos.append(f"{t.trabajador_id.strip()} {t.fecha.isoformat()}: ya tenía un turno puesto a mano")
             continue
         nuevos.append(t)
         entrada, salida, rol1, cambio, rol2 = _fila_de_turno(t)
@@ -528,13 +556,10 @@ def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: Dat
     for h in resultado.cuadrante.huecos:
         sentencias.append(("INSERT INTO horario_huecos (centro, lunes, fecha, area, inicio, fin) VALUES (?,?,?,?,?,?)",
                            (centro, lunes.isoformat(), h.fecha.isoformat(), h.area, _hhmm(h.inicio), _hhmm(h.fin))))
-    # El informe y las reglas van sobre la semana entera tal como queda (lo que se queda más lo nuevo): el
-    # generador no ve los turnos puestos a mano o ya validados, y una semana así no puede salir como limpia.
-    fijos = _turnos_de_filas([f for f in quedan if f["estado"] != "rechazado"],
-                             {_norm(t.id): t.id for t in datos.trabajadores})
+    # El informe y las reglas van sobre la semana entera tal como queda (lo que se queda más lo nuevo).
     completa = replace(resultado, incidencias=[],
-                       cuadrante=replace(resultado.cuadrante, turnos=tuple(fijos + nuevos)))
-    resumen = resumen_resultado(completa, datos, conflictos) | (extra_resumen or {})
+                       cuadrante=replace(resultado.cuadrante, turnos=fijos + tuple(nuevos)))
+    resumen = resumen_resultado(completa, replace(datos, fijos=fijos), conflictos) | (extra_resumen or {})
     sentencias.append((
         "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen, actualizado_en)"
         " VALUES (?, ?, 0, 0, 'generada', ?, ?) ON CONFLICT (centro, lunes) DO UPDATE SET estado = 'generada',"
@@ -545,12 +570,13 @@ def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: Dat
 
 
 def cuadrante_de_bd(bd: Bd, centro: str, lunes: date) -> Cuadrante:
-    """El cuadrante de la semana tal como está en la base (turnos del motor y a mano, y huecos)."""
+    """El cuadrante de la semana tal como está en la base (turnos del motor y a mano, sin los rechazados, y huecos)."""
     domingo = lunes + timedelta(6)
     filas = bd.ejecutar(
-        "SELECT * FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?",
-        (centro, lunes.isoformat(), domingo.isoformat()))
+        "SELECT * FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha BETWEEN ? AND ?"
+        " AND estado != 'rechazado'", (centro, lunes.isoformat(), domingo.isoformat()))
     ids = {_norm(f["empleado"]): f["empleado"] for f in filas}
+    ids |= {_norm(f["empleado"]): f["empleado"] for f in bd.ejecutar("SELECT empleado FROM horario_fichas")}
     huecos = tuple(Hueco(date.fromisoformat(h["fecha"]), h["area"], _franja(h["inicio"], False), _franja(h["fin"], True))
                    for h in bd.ejecutar("SELECT * FROM horario_huecos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
                                         " AND lunes = ?", (centro, lunes.isoformat())))

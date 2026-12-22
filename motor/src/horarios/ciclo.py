@@ -23,6 +23,9 @@ from .plazas import plazas_libranza
 MADRID = ZoneInfo("Europe/Madrid")
 SEMANAS_VISTA = 10          # cuántas semanas por delante se programan
 PLAZO_MINIMO = timedelta(days=2)  # una semana abierta tarde a mano tiene al menos 2 días de plazo
+# Pasado este tiempo no se empieza otra semana (cada una puede tardar 6 min y el workflow se corta a los 25):
+# lo demás queda en cola para la pasada siguiente, que la lanzan el cron o el reloj de la app.
+PRESUPUESTO_SEGUNDOS = 14 * 60
 
 
 def fechas_de_plazo(lunes: date) -> tuple[datetime, datetime]:
@@ -149,9 +152,12 @@ def _abrir_o_avisar(bd: Bd, centro: str, lunes: date, ahora: datetime, avisar, d
 
 
 def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict], None], dotacion_json: Path,
-                   limite_segundos: float = 180, abrir: date | None = None, generar: date | None = None) -> list[str]:
+                   limite_segundos: float = 180, abrir: date | None = None, generar: date | None = None,
+                   reloj: Callable[[], float] = _time.monotonic) -> list[str]:
     """Hace lo que toque a esta hora. Devuelve lo hecho («abierto AAAA-MM-DD», «cerrado …», «generado …»).
-    Cada semana va por separado: la que falla no para las demás."""
+    Cada semana va por separado: la que falla no para las demás. Primero lo rápido (abrir y cerrar plazos) y
+    después las semanas por generar, de la más urgente a la menos, mientras quede tiempo."""
+    empieza = reloj()
     hechas: list[str] = []
     _programar(bd, centro, ahora)
     pedido = lambda lunes, accion: _atender(bd, centro, lunes, accion, ahora, avisar, dotacion_json,  # noqa: E731
@@ -162,8 +168,9 @@ def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict]
     if generar is not None:
         return hechas
 
-    # Lo que se pidió desde la app («Abrir plazo ya», «Generar ahora») sin llave de GitHub.
-    for sol in bd.ejecutar("SELECT * FROM horario_solicitudes WHERE centro = ? ORDER BY creado_en", (centro,)):
+    sin_atender: list = []
+
+    def atender_solicitud(sol: dict) -> None:
         try:
             hecho = pedido(date.fromisoformat(sol["lunes"]), "abrir" if sol["accion"] == "abrir" else "generar")
             # Se borra al terminar: si la app se cae a medias, la petición sigue para la próxima pasada.
@@ -171,11 +178,19 @@ def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict]
                         (centro, sol["lunes"], sol["accion"], sol["creado_en"]))
         except Exception as e:
             print(f"petición {sol['accion']} {sol['lunes']} sin atender:", e)
-            continue
-        hechas += [hecho] if hecho else []
+            sin_atender.append(sol)
+            return
+        hechas.extend([hecho] if hecho else [])
 
-    filas = bd.ejecutar("SELECT * FROM horario_semanas WHERE centro = ? ORDER BY lunes", (centro,))
-    for f in filas:
+    # Lo que se pidió desde la app («Abrir plazo ya», «Generar ahora») sin llave de GitHub.
+    por_generar: dict[str, dict | None] = {}  # lunes → petición pendiente, o None si le toca sola
+    for sol in bd.ejecutar("SELECT * FROM horario_solicitudes WHERE centro = ? ORDER BY creado_en", (centro,)):
+        if sol["accion"] == "abrir":
+            atender_solicitud(sol)
+        else:
+            por_generar[sol["lunes"]] = sol
+
+    for f in bd.ejecutar("SELECT * FROM horario_semanas WHERE centro = ? ORDER BY lunes", (centro,)):
         try:
             lunes = date.fromisoformat(f["lunes"])
             estado = f["estado"]
@@ -190,10 +205,27 @@ def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict]
                 estado = "cerrada"
             # «generando» al empezar una pasada es una que se cortó (nunca hay dos a la vez): se repite.
             if estado == "generando" or (estado == "cerrada" and (not resumen.get("error") or resumen.get("fase") == "abrir")):
-                if _generar(bd, centro, lunes, avisar, dotacion_json, limite_segundos):
-                    hechas.append(f"generado {lunes}")
+                por_generar.setdefault(f["lunes"], None)
         except Exception as e:  # ni siquiera se ha podido apuntar el fallo (la app no responde)
             print(f"semana {f['lunes']} sin terminar:", e)
+
+    # Lo más urgente, lo que antes empieza; las semanas que ya han pasado, al final.
+    hoy = ahora.astimezone(MADRID).date()
+    ha_pasado = lambda t: (date.fromisoformat(t) + timedelta(6) < hoy, t)  # noqa: E731
+    for texto in sorted(por_generar, key=ha_pasado):
+        if reloj() - empieza >= PRESUPUESTO_SEGUNDOS:
+            print(f"sin tiempo en esta pasada: {texto} y las siguientes quedan en cola")
+            break
+        if por_generar[texto] is not None:
+            atender_solicitud(por_generar[texto])
+            continue
+        try:
+            if _generar(bd, centro, date.fromisoformat(texto), avisar, dotacion_json, limite_segundos):
+                hechas.append(f"generado {texto}")
+        except Exception as e:
+            print(f"semana {texto} sin terminar:", e)
+    if sin_atender:  # con la app caída la pasada tiene que acabar en rojo (y el workflow lo intenta avisar)
+        bd.ejecutar("SELECT COUNT(*) AS n FROM horario_semanas")
     return hechas
 
 
