@@ -8,8 +8,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2563eb">
     <title>Horas del Mes · Previsto vs Real</title>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/vendor/lucide.js" defer></script>
     <script src="auth-cliente.js"></script>
+    <script src="/sesion-volver.js"></script>
     <script>
         // La sesión de gerencia se guarda como 'adminToken' (ver login.js).
         exigirSesion('login.html');
@@ -180,32 +181,13 @@
         // ── Helpers ──────────────────────────────────────────────
         const $ = (id) => document.getElementById(id);
 
-        function toOpMinutesHM(hhmm) {
-            if (!hhmm || !/^\d{1,2}:\d{2}/.test(hhmm)) return NaN;
-            const [h, m] = hhmm.split(':').map(Number);
-            return h * 60 + m;
-        }
-        // Duración en minutos con cruce de medianoche (07:30 → 03:00 permitido)
-        function durHorarioMin(entrada, salida) {
-            const e = toOpMinutesHM(entrada);
-            const s = toOpMinutesHM(salida);
-            if (isNaN(e) || isNaN(s)) return 0;
-            let d = s - e;
-            if (d <= 0) d += 24 * 60;
-            // Descartar duraciones absurdas (>24h)
-            if (d > 24 * 60) d = 0;
-            return d;
-        }
-        function minToHoras(min) {
-            if (min < 0) min = 0;
-            const h = Math.floor(min / 60);
-            const m = min % 60;
-            return `${h}h ${String(m).padStart(2, '0')}m`;
-        }
+        // Las mismas horas que el cierre del mes (api/_nominas.js): aquí solo se enseñan.
+        const horas = (h) => `${String(Math.round(h * 10) / 10).replace('.', ',')} h`;
+        const diferencia = (h) => {
+            const d = Math.round(h * 10) / 10;
+            return `<td class="mono ${d > 0 ? 'diff-pos' : d < 0 ? 'diff-neg' : 'diff-zero'}">${d > 0 ? '+' : ''}${horas(d)}</td>`;
+        };
         function pad2(n) { return String(n).padStart(2, '0'); }
-        function ymd(d) {
-            return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-        }
         function setStatus(txt, tipo) {
             const el = $('status');
             el.className = 'status' + (tipo ? ' ' + tipo : '');
@@ -228,11 +210,13 @@
             }
         }
 
-        // ── Cargar y calcular ────────────────────────────────────
+        // ── Cargar ───────────────────────────────────────────────
+        let serie = 0;
         async function cargarResumen() {
             const mes = $('inpMes').value;    // "YYYY-MM"
             const centro = $('selCentro').value;
             const cont = $('tablaContainer');
+            const esta = ++serie;
 
             if (!mes || !centro) {
                 cont.innerHTML = '<div class="empty">Elige mes y centro para ver el resumen.</div>';
@@ -240,145 +224,60 @@
             }
 
             setStatus('Cargando datos del mes...', 'info');
-
-            const [y, m] = mes.split('-').map(Number);
-            const inicio = new Date(y, m - 1, 1);
-            const fin = new Date(y, m, 1); // primer día del mes siguiente
-            const desde = inicio.getTime();
-            const hasta = fin.getTime();
-            // La salida del turno de la última noche cae ya en el mes siguiente.
-            const TURNO_MAX_MS = 16 * 3600000;
-            const ultimo = ymd(new Date(y, m, 0));
+            cont.innerHTML = '';
 
             try {
-                const [empleadosRes, horariosRes, fichajesRes] = await Promise.all([
-                    fetch(`/api/empleados?centro=${encodeURIComponent(centro)}`),
-                    fetch(`/api/horarios?centro=${encodeURIComponent(centro)}&estado=validado&fecha_desde=${ymd(inicio)}&fecha_hasta=${ultimo}`),
-                    fetch(`/api/fichajes?centro=${encodeURIComponent(centro)}&desde=${desde}&hasta=${hasta + TURNO_MAX_MS}`),
-                ]);
-                if (!empleadosRes.ok || !horariosRes.ok || !fichajesRes.ok) {
-                    throw new Error('Error de red');
-                }
-                const empleados = await empleadosRes.json();
-                const horarios = await horariosRes.json();
-                const fichajes = await fichajesRes.json();
-
-                // Previsto: sumar duración de horarios cuya fecha cae en el mes
-                const previstoMin = {}; // { empleado: min }
-                horarios.forEach(h => {
-                    if (h.fecha < ymd(inicio) || h.fecha >= ymd(fin)) return;
-                    const d = durHorarioMin(h.hora_entrada, h.hora_salida);
-                    previstoMin[h.empleado] = (previstoMin[h.empleado] || 0) + d;
-                });
-
-                // Real: emparejar entrada/salida por empleado y día
-                const porEmp = {};
-                fichajes.forEach(f => {
-                    (porEmp[f.empleado] = porEmp[f.empleado] || []).push(f);
-                });
-                const realMin = {};
-                Object.entries(porEmp).forEach(([nombre, regs]) => {
-                    // API devuelve DESC; ordenar por timestamp asc
-                    regs.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
-                    // Cada turno es del mes de su entrada (como api/_nominas.js).
-                    let entradaTs = null;
-                    let descIni = null;
-                    let descansoMs = 0;
-                    let trabajadoMs = 0;
-                    for (const r of regs) {
-                        const ts = Number(r.timestamp);
-                        if (entradaTs != null && ts - entradaTs > TURNO_MAX_MS) entradaTs = null;
-                        if (r.tipo === 'entrada') {
-                            entradaTs = ts;
-                            descIni = null;
-                            descansoMs = 0;
-                        } else if (entradaTs == null) {
-                            continue;
-                        } else if (r.tipo === 'salida') {
-                            if (descIni != null) descansoMs += ts - descIni;
-                            if (entradaTs >= desde && entradaTs < hasta) trabajadoMs += Math.max(0, ts - entradaTs - descansoMs);
-                            entradaTs = null;
-                        } else if (r.tipo === 'inicio_descanso') {
-                            descIni = ts;
-                        } else if (r.tipo === 'fin_descanso' && descIni != null) {
-                            descansoMs += ts - descIni;
-                            descIni = null;
-                        }
-                    }
-                    realMin[nombre] = Math.max(0, Math.round(trabajadoMs / 60000));
-                });
-
-                // Fila por empleado registrado en el centro, incluidos los sin datos
-                const filas = empleados.map(e => {
-                    const nombre = e.nombre;
-                    const rol = e.rol || '';
-                    const prev = previstoMin[nombre] || 0;
-                    const real = realMin[nombre] || 0;
-                    return { nombre, rol, previsto: prev, real, diff: real - prev };
-                });
-                // Añadir empleados que tienen datos pero no están en la lista del centro
-                const setNombres = new Set(empleados.map(e => e.nombre));
-                Object.keys({ ...previstoMin, ...realMin }).forEach(nombre => {
-                    if (!setNombres.has(nombre)) {
-                        filas.push({
-                            nombre, rol: '',
-                            previsto: previstoMin[nombre] || 0,
-                            real: realMin[nombre] || 0,
-                            diff: (realMin[nombre] || 0) - (previstoMin[nombre] || 0)
-                        });
-                    }
-                });
-                filas.sort((a, b) => a.nombre.localeCompare(b.nombre));
-
-                renderTabla(filas);
+                const res = await fetch(`/api/horarios?modulo=nominas&mes=${mes}&centro=${encodeURIComponent(centro)}`, { cache: 'no-store' });
+                const informe = await res.json().catch(() => ({}));
+                if (esta !== serie) return;
+                if (!res.ok) throw new Error(informe.error || 'Error al cargar los datos');
+                renderTabla(informe);
                 setStatus('', '');
             } catch (e) {
+                if (esta !== serie) return;
                 console.error(e);
-                setStatus('Error al cargar los datos', 'error');
+                setStatus(e.message || 'Error al cargar los datos', 'error');
             }
         }
 
-        function renderTabla(filas) {
+        function renderTabla(informe) {
             const cont = $('tablaContainer');
+            const filas = informe.filas || [];
             if (!filas.length) {
                 cont.innerHTML = '<div class="empty">No hay empleados en este centro.</div>';
                 return;
             }
             const rolLabel = { cocina: 'Cocina', sala: 'Sala', mixto: 'Mixto' };
+            // Quien viene de otro local tiene su horario y su diferencia allí.
             const rows = filas.map(f => {
-                const rolCls = f.rol ? f.rol : 'sinrol';
-                const rolTxt = rolLabel[f.rol] || 'Sin rol';
-                let diffCls = 'diff-zero';
-                if (f.diff > 5)  diffCls = 'diff-pos';  // más de 5 min de más
-                if (f.diff < -5) diffCls = 'diff-neg';
-                const sign = f.diff > 0 ? '+' : (f.diff < 0 ? '−' : '');
+                const rolCls = rolLabel[f.rol] ? f.rol : 'sinrol';
+                const sinCerrar = f.turnos_abiertos ? ` <small class="diff-neg">${Number(f.turnos_abiertos)} sin cerrar</small>` : '';
+                const visita = f.visitante ? ` <small class="diff-zero">visita (${escapeHtml(f.local_origen)})</small>` : '';
                 return `<tr>
-                    <td><span class="rol-dot ${rolCls}"></span>${escapeHtml(f.nombre)}</td>
-                    <td>${rolTxt}</td>
-                    <td class="mono">${minToHoras(f.previsto)}</td>
-                    <td class="mono">${minToHoras(f.real)}</td>
-                    <td class="mono ${diffCls}">${sign}${minToHoras(Math.abs(f.diff))}</td>
+                    <td><span class="rol-dot ${rolCls}"></span>${escapeHtml(f.nombre)}${visita}${sinCerrar}${f.por_aprobar_h ? ` <small class="diff-neg">${horas(f.por_aprobar_h)} por aprobar</small>` : ''}</td>
+                    <td>${rolLabel[f.rol] || 'Sin rol'}</td>
+                    <td class="mono">${f.visitante ? '—' : horas(f.horario_h)}</td>
+                    <td class="mono">${horas(f.trabajado_h)}</td>
+                    ${f.visitante ? '<td class="mono diff-zero">—</td>' : diferencia(f.trabajado_h - f.horario_h)}
                 </tr>`;
             }).join('');
-            const totales = filas.reduce((a, f) => ({
-                prev: a.prev + f.previsto,
-                real: a.real + f.real,
-                diff: a.diff + f.diff,
-            }), { prev: 0, real: 0, diff: 0 });
-            const totalDiffCls = totales.diff > 5 ? 'diff-pos'
-                             : totales.diff < -5 ? 'diff-neg' : 'diff-zero';
-            const totalSign = totales.diff > 0 ? '+' : (totales.diff < 0 ? '−' : '');
-            cont.innerHTML = `<table>
+            const propias = filas.filter(f => !f.visitante);
+            const suma = (lista, campo) => lista.reduce((n, f) => n + Number(f[campo] || 0), 0);
+            const dm = (f) => String(f).split('-').reverse().slice(0, 2).join('/');
+            const nota = informe.cerrado ? '' : informe.hasta < informe.desde
+                ? 'Mes sin empezar: aún no hay días que contar.'
+                : `Mes sin cerrar: contado hasta el ${dm(informe.hasta)}.`;
+            cont.innerHTML = `${nota ? `<p class="diff-zero" style="font-size:13px;margin-bottom:8px">${escapeHtml(nota)}</p>` : ''}<table>
                 <thead><tr>
                     <th>Empleado</th><th>Rol</th>
-                    <th>Previsto</th><th>Real</th><th>Diferencia (real − previsto)</th>
+                    <th>Horario</th><th>Trabajado</th><th>Trabajado − horario</th>
                 </tr></thead>
                 <tbody>${rows}</tbody>
                 <tfoot><tr>
                     <td>Total</td><td></td>
-                    <td class="mono">${minToHoras(totales.prev)}</td>
-                    <td class="mono">${minToHoras(totales.real)}</td>
-                    <td class="mono ${totalDiffCls}">${totalSign}${minToHoras(Math.abs(totales.diff))}</td>
+                    <td class="mono">${horas(suma(propias, 'horario_h'))}</td>
+                    <td class="mono">${horas(suma(filas, 'trabajado_h'))}</td>
+                    ${diferencia(suma(propias, 'trabajado_h') - suma(propias, 'horario_h'))}
                 </tr></tfoot>
             </table>`;
         }

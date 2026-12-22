@@ -8,7 +8,9 @@ import {
   quienEstaDentro, esDelRol, generarInstancias, marcarVencidas,
   nivelDesdeReq, centroCanonico, BLOQUES, ROLES, TIPOS_EVIDENCIA, CRITICIDADES, prepararSesion,
 } from "./_tareas-lib.js";
+import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarTelegram, avisarTelegramConFoto, escTelegram, conEnlacePanel } from "./_telegram.js";
+import { responderFallo } from './_vigilancia.js';
 
 // ── Plantillas de tareas (antes era api/tarea-plantillas.js; fusionado
 // aquí para no gastar una función de Vercel más — llega por
@@ -51,6 +53,9 @@ function validarPlantilla(body) {
 }
 
 async function handlerPlantillas(req, res, db) {
+  // Ver y tocar plantillas es solo de encargado y gerencia (§9).
+  if (!esEncargadoOSuperior(req)) return sinAcceso(res, await quienPide(db, req, req.query.centro));
+
   if (req.method === "GET") {
     res.setHeader('Cache-Control', 'no-store');
     const { centro, incluir_bajas } = req.query;
@@ -68,10 +73,6 @@ async function handlerPlantillas(req, res, db) {
     return res.status(200).json(r.rows);
   }
 
-  // Crear/editar plantillas es solo de gerencia (§9).
-  if (!esEncargadoOSuperior(req)) {
-    return res.status(403).json({ error: "No autorizado" });
-  }
   const nivel = nivelDesdeReq(req);
 
   if (req.method === "POST") {
@@ -127,7 +128,7 @@ async function handlerPlantillas(req, res, db) {
             (familia_id, version, centro, nombre, instrucciones, bloque, rol_responsable,
              ventana_inicio, ventana_fin, tolerancia_min, tipo_evidencia, evidencia_config,
              criticidad, recurrencia, orden, activa, vigente_desde, vigente_hasta, creado_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '', ?)`,
+            VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '', ?)`,
       args: [familia_id, centroPlantilla, String(b.nombre).trim(), b.instrucciones || '',
              b.bloque, b.rol_responsable, b.ventana_inicio, b.ventana_fin,
              Number(b.tolerancia_min ?? 30), b.tipo_evidencia, b.evidencia_config || '',
@@ -376,6 +377,7 @@ export default async function handler(req, res) {
     // sin tareas — no vale la pena escribir en la base para "revisar" un día
     // que ya pasó y que, si el bar estuvo abierto, ya se visitó por su cuenta.
     if (req.method === "GET" && req.query.resumen === 'semana') {
+      if (!esEncargadoOSuperior(req)) return sinAcceso(res, await quienPide(db, req, req.query.centro));
       const centro = req.query.centro;
       const desde = req.query.desde;
       const hasta = req.query.hasta || desde;
@@ -422,6 +424,8 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control', 'no-store');
       const centro = req.query.centro;
       if (!centro) return res.status(400).json({ error: "Centro requerido" });
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, quien);
 
       const cfg = await getCentroCfg(db, centro);
       const fechaOperativa = req.query.fecha_operativa || fechaOperativaDe(Date.now(), cfg);
@@ -457,9 +461,21 @@ export default async function handler(req, res) {
     // Registro de la salida con tareas pendientes (§6.3). La salida NUNCA se
     // bloquea: se deja constancia y se avisa al encargado.
     if (accion === 'evento-salida') {
+      const quien = await quienPide(db, req, b.centro || '');
+      if (!quien) return sinAcceso(res, quien);
+      // Con sesión de empleado la salida es suya; sin ella, el nombre tiene que existir.
+      let deQuien = quien.nombre;
+      if (quien.rol !== 'empleado') {
+        const f = await db.execute({
+          sql: "SELECT nombre FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) LIMIT 1",
+          args: [String(b.empleado || '')],
+        });
+        if (!f.rows.length) return res.status(422).json({ error: "Empleado no encontrado" });
+        deQuien = f.rows[0].nombre;
+      }
       await auditar(db, req, {
         tipo_evento: 'SALIDA_CON_TAREAS_PENDIENTES', entidad: 'fichajes',
-        empleado: b.empleado || '', centro: b.centro || '', device_id: b.device_id,
+        empleado: deQuien, centro: b.centro || '', device_id: b.device_id,
         payload: { pendientes: b.pendientes || [], total: (b.pendientes || []).length },
       });
       return res.status(200).json({ success: true });
@@ -535,8 +551,9 @@ export default async function handler(req, res) {
 
     // Con sesión iniciada en el móvil no hace falta teclear el PIN otra vez:
     // el testigo ya dice quién es, y lo firmó el servidor.
-    const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '');
-    if (!pin.ok) return res.status(403).json({ error: pin.motivo });
+    const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '', req, { exigirPin: true });
+    // `motivo` deja que la pantalla no pida un PIN que esa persona no tiene.
+    if (!pin.ok) return res.status(403).json({ error: pin.motivo, motivo: pin.sinPin ? 'sin_pin' : undefined });
 
     // §6.6 — con PIN asignado (modo estricto) hay que tener turno abierto: es lo
     // que impide marcar desde casa. Sin PIN (modo simple) no se bloquea, pero
@@ -717,7 +734,6 @@ export default async function handler(req, res) {
       aviso: val.fueraRango ? 'El valor está fuera del rango esperado: avisa al encargado' : undefined,
     });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'las tareas', error);
   }
 }

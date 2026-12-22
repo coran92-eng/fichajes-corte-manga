@@ -46,6 +46,8 @@ async function llamarApiEmpleados(metodo, payload) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      // Telegram colgado no puede dejar colgada la petición que avisa.
+      signal: AbortSignal.timeout(3500),
     });
     const json = await r.json();
     if (json && json.ok === false) {
@@ -70,7 +72,7 @@ async function llamarApiEmpleados(metodo, payload) {
 export async function avisarEmpleado(chatId, texto, opciones = {}) {
   if (!hayBotEmpleadosConfigurado() || !chatId) return;
   const reply_markup = 'reply_markup' in opciones ? opciones.reply_markup : TECLADO_PRINCIPAL;
-  await llamarApiEmpleados('sendMessage', {
+  return llamarApiEmpleados('sendMessage', {
     chat_id: chatId,
     text: texto,
     parse_mode: 'HTML',

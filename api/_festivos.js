@@ -15,10 +15,11 @@
  * los locales que lista (Barcelona y Madrid no comparten los locales ni algunos
  * autonómicos). El generador de horarios lee la misma columna.
  */
-import { fechaMadrid } from './_reloj.js';
-import { registroDeJornada } from './_registro.js';
+import { fechaMadrid, msDeMadrid } from './_reloj.js';
+import { diasDeJornada } from './_registro.js';
 import { auditar } from './_tareas-lib.js';
 import { avisarGerencia, avisarPersona } from './_avisos.js';
+import { ausenciaPorDia, lunesDeFecha, DIAS_COMPENSACION_SEMANA } from './_horas-ausencia.js';
 
 const DIA = 86400_000;
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -28,8 +29,12 @@ const sumar = (f, n) => new Date(utc(f) + n * DIA).toISOString().slice(0, 10);
 const INICIO_POR_DEFECTO = '2026-01-01';
 const HASTA_ABIERTA = '9999-12-31';
 
-/** Festivos oficiales comprobados (cuestioneslaborales.es y diainternacionalde.com, 8 dic 2026). Faltan los locales de 2027. */
-export const VERSION_FESTIVOS = '2026-12-08b';
+/**
+ * Festivos oficiales comprobados (cuestioneslaborales.es y diainternacionalde.com, 8 dic 2026). Locales de
+ * 2027: Madrid, diario.madrid.es (10 oct 2026); Barcelona, beteve.cat / Gaseta Municipal. De 2028 no hay
+ * nada: la app avisa (avisoSinFestivos).
+ */
+export const VERSION_FESTIVOS = '2026-12-22';
 /** Desde cuándo se pueden declarar horas de festivos de antes de la app. */
 export const DESDE_DECLARAR = '2025-01-01';
 const OFICIALES = {
@@ -43,7 +48,8 @@ const OFICIALES = {
     ['2026-08-15', 'Asunción'], ['2026-09-11', 'Diada'], ['2026-09-24', 'La Mercè (local)'], ['2026-10-12', 'Fiesta Nacional'],
     ['2026-12-08', 'Inmaculada'], ['2026-12-25', 'Navidad'], ['2026-12-26', 'Sant Esteve'],
     ['2027-01-01', 'Año Nuevo'], ['2027-01-06', 'Reyes'], ['2027-03-26', 'Viernes Santo'], ['2027-03-29', 'Lunes de Pascua'],
-    ['2027-05-01', 'Fiesta del Trabajo'], ['2027-06-24', 'Sant Joan'], ['2027-09-11', 'Diada'], ['2027-10-12', 'Fiesta Nacional'],
+    ['2027-05-01', 'Fiesta del Trabajo'], ['2027-05-17', 'Segunda Pascua (local)'], ['2027-06-24', 'Sant Joan'],
+    ['2027-09-11', 'Diada'], ['2027-09-24', 'La Mercè (local)'], ['2027-10-12', 'Fiesta Nacional'],
     ['2027-11-01', 'Todos los Santos'], ['2027-12-06', 'Constitución'], ['2027-12-08', 'Inmaculada'], ['2027-12-25', 'Navidad'],
   ],
   MAD: [
@@ -56,8 +62,9 @@ const OFICIALES = {
     ['2026-08-15', 'Asunción'], ['2026-10-12', 'Fiesta Nacional'], ['2026-11-02', 'Lunes tras Todos los Santos'],
     ['2026-11-09', 'La Almudena (local)'], ['2026-12-07', 'Lunes tras la Constitución'], ['2026-12-08', 'Inmaculada'], ['2026-12-25', 'Navidad'],
     ['2027-01-01', 'Año Nuevo'], ['2027-01-06', 'Reyes'], ['2027-03-19', 'San José'], ['2027-03-25', 'Jueves Santo'],
-    ['2027-03-26', 'Viernes Santo'], ['2027-05-01', 'Fiesta del Trabajo'], ['2027-08-16', 'Lunes tras la Asunción'],
-    ['2027-10-12', 'Fiesta Nacional'], ['2027-11-01', 'Todos los Santos'], ['2027-12-06', 'Constitución'],
+    ['2027-03-26', 'Viernes Santo'], ['2027-05-01', 'Fiesta del Trabajo'], ['2027-05-15', 'San Isidro (local)'],
+    ['2027-08-16', 'Lunes tras la Asunción'],
+    ['2027-10-12', 'Fiesta Nacional'], ['2027-11-01', 'Todos los Santos'], ['2027-11-09', 'La Almudena (local)'], ['2027-12-06', 'Constitución'],
     ['2027-12-08', 'Inmaculada'], ['2027-12-25', 'Navidad'],
   ],
 };
@@ -120,7 +127,30 @@ export async function cargarFestivosOficiales(db) {
   return { cargados: n };
 }
 
-const delCentro = (centros, centro) => {
+/** '' o el aviso de que ese año (de 2028 en adelante) no tiene ningún festivo apuntado. */
+export async function avisoSinFestivos(db, anio) {
+  if (!(anio >= 2028)) return '';
+  const r = await db.execute({ sql: 'SELECT 1 FROM horario_festivos WHERE fecha >= ? AND fecha <= ? LIMIT 1', args: [`${anio}-01-01`, `${anio}-12-31`] });
+  return r.rows.length ? '' : `No hay festivos cargados para ${anio}: todos los días cuentan como normales. Apúntalos en Horarios → Calendario.`;
+}
+
+/** Aviso a gerencia, una vez por año: el que corre y, desde diciembre, el siguiente. */
+export async function avisarFestivosSinCargar(db, ahora = Date.now(), deps = {}) {
+  const hoy = fechaMadrid(ahora);
+  const anio = Number(hoy.slice(0, 4));
+  await prepararBolsa(db);
+  for (const a of hoy.slice(5, 7) === '12' ? [anio, anio + 1] : [anio]) {
+    const texto = await avisoSinFestivos(db, a);
+    if (!texto) continue;
+    await avisarGerencia(db, {
+      nivel: 'momento', tipo: 'festivos_sin_cargar', centro: '', clave: `festivos-sin-cargar-${a}`, url: '/horarios-gestion.html',
+      titulo: `Faltan los festivos de ${a}`, texto,
+    }, deps);
+  }
+}
+
+/** ¿Ese festivo (columna `centros`: vacía = todos) es de ese local? */
+export const delCentro = (centros, centro) => {
   const lista = String(centros || '').split(',').map(norm).filter(Boolean);
   return !lista.length || lista.includes(norm(centro));
 };
@@ -139,58 +169,92 @@ const minutosTurno = (e, s) => {
   return m;
 };
 
-/** Horas que consume un día de compensación: las puestas a mano, las de su turno ese día o su contrato ÷ 5. */
-async function horasDeUnDia(db, nombre, fecha, horasDia, contratoSemanal) {
-  if (horasDia != null && horasDia !== '') return Number(horasDia);
-  const h = (await db.execute({
-    sql: "SELECT hora_entrada, hora_salida FROM horarios WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND fecha = ? AND LOWER(TRIM(estado)) = 'validado'",
-    args: [nombre, fecha],
-  })).rows;
-  if (h.length) return r2(h.reduce((n, t) => n + minutosTurno(t.hora_entrada, t.hora_salida), 0) / 60);
-  return r2((contratoSemanal || 40) / 5);
+/**
+ * Todo lo que hace falta para las bolsas de `nombres`, leído de una vez: el resto se calcula en memoria
+ * (persona a persona eran cientos de consultas para un local).
+ */
+async function datosDeBolsas(db, nombres) {
+  await prepararBolsa(db);
+  const filas = async (sql, args = []) => (await db.execute({ sql, args })).rows;
+  const porPersona = (lista) => {
+    const m = new Map();
+    for (const x of lista) {
+      const k = norm(x.empleado ?? x.nombre);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(x);
+    }
+    return m;
+  };
+  const inicios = porPersona(await filas('SELECT * FROM festivos_bolsa_inicio'));
+  // Desde lo primero que se puede contar o declarar, con el margen de un turno.
+  const desde = [DESDE_DECLARAR, ...[...inicios.values()].map((x) => x[0].inicio).filter(Boolean)].sort()[0];
+  const suyos = `LOWER(TRIM(empleado)) IN (${nombres.map(() => 'LOWER(TRIM(?))').join(',')})`;
+  const sinTabla = (e) => { if (/no such table/i.test(String(e?.message))) return []; throw e; };
+  return {
+    inicios,
+    empleados: porPersona(await filas('SELECT nombre, centro FROM empleados')),
+    fichas: porPersona(await filas('SELECT empleado, horas_contrato FROM horario_fichas')),
+    festivos: await filas('SELECT fecha, nombre, centros FROM horario_festivos ORDER BY fecha'),
+    movimientos: porPersona(await filas('SELECT id, empleado, fecha, horas, tipo, nota FROM festivos_movimientos ORDER BY id')),
+    declaraciones: porPersona(await filas('SELECT * FROM festivos_declaraciones ORDER BY fecha, id')),
+    ausencias: porPersona(await filas('SELECT id, empleado, desde, hasta, tipo, horas_dia FROM horario_ausencias ORDER BY desde')),
+    horarios: porPersona(await filas(`SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios WHERE ${suyos} AND LOWER(TRIM(estado)) = 'validado' AND fecha >= ?`, [...nombres, desde])),
+    fichajes: porPersona(await filas(`SELECT * FROM fichajes WHERE ${suyos} AND timestamp >= ? ORDER BY timestamp`, [...nombres, msDeMadrid(sumar(desde, -1), '00:00')]).catch(sinTabla)),
+  };
 }
 
 /** La bolsa de una persona: movimientos con fecha y horas, saldo hasta hoy y lo ya planificado. */
 export async function bolsaDe(db, { nombre, ahora = Date.now() }) {
-  await prepararBolsa(db);
-  const hoy = fechaMadrid(ahora);
-  const emp = (await db.execute({ sql: 'SELECT nombre, centro FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))', args: [nombre] })).rows[0];
+  return calcularBolsa(await datosDeBolsas(db, [nombre]), nombre, fechaMadrid(ahora));
+}
+
+function calcularBolsa(datos, nombre, hoy) {
+  const k = norm(nombre);
+  const emp = datos.empleados.get(k)?.[0];
   const quien = emp?.nombre || nombre;
-  const ini = (await db.execute({ sql: 'SELECT * FROM festivos_bolsa_inicio WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [quien] })).rows[0];
+  const ini = datos.inicios.get(k)?.[0];
   const inicio = ini?.inicio || INICIO_POR_DEFECTO;
-  const ficha = (await db.execute({ sql: 'SELECT horas_contrato FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [quien] })).rows[0];
+  const ficha = datos.fichas.get(k)?.[0];
   const movimientos = [];
   if (ini && Number(ini.saldo_inicial_h)) {
     movimientos.push({ fecha: inicio, tipo: 'inicial', horas: Number(ini.saldo_inicial_h), detalle: ini.nota || 'Saldo de partida' });
   }
+  const delLocal = (desde) => (emp?.centro ? datos.festivos.filter((f) => f.fecha >= desde && f.fecha <= hoy && delCentro(f.centros, emp.centro))
+    .map((f) => ({ fecha: f.fecha, nombre: f.nombre || '' })) : []);
+  const fichajes = datos.fichajes.get(k) || [];
+  const turnos = datos.horarios.get(k) || [];
+  const minutosHorario = (fecha) => turnos.filter((t) => t.fecha === fecha).reduce((n, t) => n + minutosTurno(t.hora_entrada, t.hora_salida), 0);
+  /** Horas que consume un día de compensación: las puestas a mano, las de su turno ese día o su contrato ÷ 5. */
+  const horasDeUnDia = (fecha, horasDia, contratoSemanal) => {
+    if (horasDia != null && horasDia !== '') return Number(horasDia);
+    const min = minutosHorario(fecha);
+    return r2(min ? min / 60 : (contratoSemanal || 40) / 5);
+  };
 
   // Festivos trabajados: el turno entero que empieza ese día (ver registroDeJornada).
-  const festivos = emp?.centro ? await festivosDelCentro(db, emp.centro, inicio, hoy) : [];
+  const festivos = delLocal(inicio);
   if (festivos.length) {
-    const reg = await registroDeJornada(db, { empleado: quien, desde: festivos[0].fecha, hasta: festivos.at(-1).fecha });
+    const dias = diasDeJornada(fichajes, festivos[0].fecha, festivos.at(-1).fecha);
     for (const f of festivos) {
-      const d = reg.dias.find((x) => x.fecha === f.fecha);
+      const d = dias.find((x) => x.fecha === f.fecha);
       if (!d) continue;
       if (d.minutos) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(d.minutos / 60), detalle: `${f.nombre}: ${d.tramos.map((t) => `${t.entrada}–${t.salida}`).join(', ')}` });
+      if (d.minutos_por_aprobar) movimientos.push({ fecha: f.fecha, tipo: 'aviso', horas: 0, detalle: `${f.nombre}: hay un turno sin conexión por aprobar que no suma. Apruébalo en «Hoy» y se sumará solo.` });
       if (d.sin_cerrar) movimientos.push({ fecha: f.fecha, tipo: 'aviso', horas: 0, detalle: `${f.nombre}: hay un turno sin cerrar que no suma. Arréglalo y se sumará solo.` });
     }
   }
 
   // A mano: compensaciones de unas horas y ajustes.
-  for (const m of (await db.execute({
-    sql: 'SELECT id, fecha, horas, tipo, nota FROM festivos_movimientos WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) ORDER BY id', args: [quien],
-  })).rows) {
+  for (const m of datos.movimientos.get(k) || []) {
     movimientos.push({ id: Number(m.id), fecha: m.fecha, tipo: m.tipo, horas: Number(m.horas), detalle: m.nota || (m.tipo === 'parcial' ? 'Compensación de unas horas' : 'Ajuste') });
   }
 
   // Declarado por la persona (horas de antes de la app), ya revisado por gerencia.
-  const declaraciones = (await db.execute({
-    sql: 'SELECT * FROM festivos_declaraciones WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) ORDER BY fecha, id', args: [quien],
-  })).rows.map((x) => ({
+  const declaraciones = (datos.declaraciones.get(k) || []).map((x) => ({
     id: Number(x.id), fecha: x.fecha, tipo: x.tipo, horas: Number(x.horas), nota: x.nota, estado: x.estado,
     horas_aprobadas: x.horas_aprobadas == null ? null : Number(x.horas_aprobadas), nota_gerencia: x.nota_gerencia,
   }));
-  const nombresFestivo = new Map((emp?.centro ? await festivosDelCentro(db, emp.centro, DESDE_DECLARAR, hoy) : []).map((f) => [f.fecha, f.nombre]));
+  const nombresFestivo = new Map(delLocal(DESDE_DECLARAR).map((f) => [f.fecha, f.nombre]));
   for (const x of declaraciones.filter((d) => d.estado === 'aprobada')) {
     const trabajado = x.tipo === 'trabajado';
     movimientos.push({
@@ -202,29 +266,33 @@ export async function bolsaDe(db, { nombre, ahora = Date.now() }) {
   const pendientes = declaraciones.filter((d) => d.estado === 'pendiente');
   if (pendientes.length) {
     const fechas = pendientes.map((d) => d.fecha).sort();
-    const reg = await registroDeJornada(db, { empleado: quien, desde: fechas[0], hasta: fechas.at(-1) });
+    const dias = diasDeJornada(fichajes, fechas[0], fechas.at(-1));
     for (const d of pendientes) {
-      d.fichado_h = r2((reg.dias.find((x) => x.fecha === d.fecha)?.minutos || 0) / 60);
-      const h = (await db.execute({
-        sql: "SELECT hora_entrada, hora_salida FROM horarios WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND fecha = ? AND LOWER(TRIM(estado)) = 'validado'",
-        args: [quien, d.fecha],
-      })).rows;
-      d.horario_h = r2(h.reduce((n, t) => n + minutosTurno(t.hora_entrada, t.hora_salida), 0) / 60);
+      d.fichado_h = r2((dias.find((x) => x.fecha === d.fecha)?.minutos || 0) / 60);
+      d.horario_h = r2(minutosHorario(d.fecha) / 60);
       d.festivo = nombresFestivo.get(d.fecha) || '';
       d.cubierto_por_saldo = !!(ini && Number(ini.saldo_inicial_h) && d.fecha < inicio);
     }
   }
 
   // Días de compensación (ausencias): los que ya han pasado gastan; los que vienen, están planificados.
-  for (const a of (await db.execute({
-    sql: "SELECT id, desde, hasta, horas_dia FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = 'compensacion' AND (hasta = '' OR hasta >= ?) ORDER BY desde",
-    args: [quien, inicio],
-  })).rows) {
-    const fin = a.hasta || HASTA_ABIERTA;
-    for (let f = a.desde > inicio ? a.desde : inicio; f <= fin && f <= sumar(hoy, 400); f = sumar(f, 1)) {
-      const horas = await horasDeUnDia(db, quien, f, a.horas_dia, Number(ficha?.horas_contrato || 0));
-      movimientos.push({ fecha: f, tipo: 'compensacion', horas: -horas, detalle: 'Día de compensación', ausencia: Number(a.id), planificado: f > hoy });
+  // Cada día una vez, como mucho 5 por semana y no si está de baja (ausenciaPorDia).
+  const primerLunes = lunesDeFecha(inicio);
+  const suyas = (datos.ausencias.get(k) || []).filter((a) => !a.hasta || a.hasta >= primerLunes);
+  const compensados = [...ausenciaPorDia(suyas, primerLunes, sumar(hoy, 400))].filter(([, a]) => a.tipo === 'compensacion');
+  const porSemana = new Map();
+  for (const [f] of compensados) porSemana.set(lunesDeFecha(f), (porSemana.get(lunesDeFecha(f)) || 0) + 1);
+  const contrato = Number(ficha?.horas_contrato || 0);
+  const gastado = new Map();
+  for (const [f, a] of compensados) {
+    const l = lunesDeFecha(f);
+    let horas = horasDeUnDia(f, a.horas_dia, contrato);
+    // La semana entera no gasta más que su contrato, aunque los turnos que tenía puestos sumen más.
+    if ((a.horas_dia == null || a.horas_dia === '') && porSemana.get(l) >= DIAS_COMPENSACION_SEMANA) {
+      horas = r2(Math.max(0, Math.min(horas, (contrato || 40) - (gastado.get(l) || 0))));
     }
+    gastado.set(l, (gastado.get(l) || 0) + horas);
+    if (f >= inicio) movimientos.push({ fecha: f, tipo: 'compensacion', horas: -horas, detalle: 'Día de compensación', ausencia: Number(a.id), planificado: f > hoy });
   }
 
   movimientos.sort((x, y) => x.fecha.localeCompare(y.fecha));
@@ -251,8 +319,9 @@ export async function bolsaDe(db, { nombre, ahora = Date.now() }) {
 export async function bolsasDelCentro(db, centro, ahora = Date.now()) {
   const gente = (await db.execute({ sql: 'SELECT nombre FROM empleados WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY nombre', args: [centro] })).rows;
   const personas = [];
+  const datos = gente.length ? await datosDeBolsas(db, gente.map((e) => e.nombre)) : null;
   for (const e of gente) {
-    const b = await bolsaDe(db, { nombre: e.nombre, ahora });
+    const b = calcularBolsa(datos, e.nombre, fechaMadrid(ahora));
     const { movimientos, ...resto } = b;
     delete resto.declaraciones; delete resto.festivos_declarables;
     personas.push({ ...resto, festivos_trabajados: movimientos.filter((m) => m.tipo === 'festivo').length, avisos: movimientos.filter((m) => m.tipo === 'aviso').length });

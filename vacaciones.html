@@ -70,6 +70,11 @@
         .form label { font-size: 12px; color: #6b7280; display: grid; gap: 4px; }
         .form input, .form select { font: inherit; padding: 8px; border: 1px solid #d1d5db; border-radius: 8px; background: white; width: 100%; min-width: 0; }
         .rojo { background: #fee2e2; color: #991b1b; }
+        .conf { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 0; border-top: 1px solid #f3f4f6; font-size: 13px; }
+        .conf b { flex: 1 0 100%; font-size: 14px; }
+        .conf label { display: flex; align-items: center; gap: 6px; }
+        .conf input { font: inherit; font-size: 16px; width: 76px; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 8px; }
+        .conf button { margin-left: auto; min-height: 36px; }
         .velo { position: fixed; inset: 0; background: rgba(17,24,39,.45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
         .hoja { background: white; border-radius: 14px; padding: 16px; width: 100%; max-width: 380px; display: grid; gap: 10px; }
         .hoja label { font-size: 13px; color: #6b7280; display: grid; gap: 4px; }
@@ -87,6 +92,12 @@
     <div class="controles">
         <div class="mes"><button class="plano" id="anioAntes" type="button" aria-label="Año anterior">‹</button><b id="anioTexto">—</b><button class="plano" id="anioDespues" type="button" aria-label="Año siguiente">›</button></div>
         <select id="selCentro" aria-label="Centro"></select>
+    </div>
+
+    <div class="card aviso hidden" id="confirmarCard" style="display:block">
+        <h2 class="seccion">Confirma lo que pasa de 2026</h2>
+        <p class="nota" style="margin:0 0 4px">Si alguien cogió vacaciones en 2026 que no están en la app, pon aquí los días que de verdad le quedan.</p>
+        <div id="confirmar"></div>
     </div>
 
     <div class="card aviso hidden" id="coincideCard"><div><b>Coinciden de vacaciones</b><br><span class="sub" id="coincideTexto"></span></div></div>
@@ -123,6 +134,8 @@
     <form class="hoja" id="hoja">
         <b id="hojaTitulo">Saldo</b>
         <label>Días de vacaciones que le tocan este año<input type="number" id="sVac" min="0" max="400" step="0.5"></label>
+        <label id="sArrastreL" class="hidden">Días de vacaciones que pasan del año anterior<input type="number" id="sArrastre" min="-400" max="400" step="0.5"></label>
+        <label id="sPreviosL" class="hidden">Festivos pendientes del año anterior. Vacío: pasan solos. Si pones un número, sustituye a lo arrastrado (no se suma).<input type="number" id="sPrevios" min="-400" max="400" step="0.5"></label>
         <div style="display:flex;gap:8px"><button class="gris" type="button" id="btnCerrar" style="flex:1">Cancelar</button><button class="azul" type="submit" style="flex:1">Guardar</button></div>
     </form>
 </div>

@@ -1,0 +1,107 @@
+{
+ "lunes": "2026-11-16",
+ "turnos": [
+  {
+   "trabajador_id": "alfa",
+   "fecha": "2026-11-16",
+   "inicio": 20,
+   "fin": 36,
+   "areas": [
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala"
+   ],
+   "extra": false
+  },
+  {
+   "trabajador_id": "alfa",
+   "fecha": "2026-11-17",
+   "inicio": 0,
+   "fin": 16,
+   "areas": [
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala"
+   ],
+   "extra": false
+  },
+  {
+   "trabajador_id": "zeta",
+   "fecha": "2026-11-16",
+   "inicio": 5,
+   "fin": 21,
+   "areas": [
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina",
+    "cocina"
+   ],
+   "extra": false
+  },
+  {
+   "trabajador_id": "extra1",
+   "fecha": "2026-11-20",
+   "inicio": 24,
+   "fin": 34,
+   "areas": [
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala",
+    "sala"
+   ],
+   "extra": true
+  }
+ ],
+ "huecos": [
+  {
+   "fecha": "2026-11-21",
+   "area": "sala",
+   "inicio": 23,
+   "fin": 31
+  }
+ ]
+}

@@ -26,8 +26,10 @@ import {
   esEncargadoOSuperior, nivelDesdeReq, auditar, sumarDias, partesEnZona,
   totalDesglose, semaforoCaja, prepararSesion,
 } from "./_tareas-lib.js";
+import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { avisarGerencia } from "./_avisos.js";
+import { responderFallo } from './_vigilancia.js';
 
 const TURNOS = ['manana', 'tarde'];
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -99,20 +101,36 @@ export async function progresoHoy(db, centro, hoy) {
 }
 
 /**
- * Empieza una apertura ('pendiente'). Si el turno pedido ya tiene una fila
- * hoy en este centro, la fecha se adelanta a mañana — mismo mecanismo de
- * "avance de día" que ya usaba cierrecaja para no chocar con la clave única.
+ * Lo que se responde cuando ese turno de ese día ya existe: a quien lo empezó,
+ * lo mismo que la primera vez (un reintento o un doble toque no abren nada más).
  */
+async function aperturaExistente(db, centro, turno, fecha, empleado) {
+  const r = await db.execute({
+    sql: `SELECT * FROM caja_turnos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND turno = ? AND fecha = ? LIMIT 1`,
+    args: [centro, turno, fecha],
+  });
+  const t = r.rows[0];
+  if (!t) return null;
+  if (t.estado === 'cerrado') {
+    return { ok: false, status: 409, error: "Ese turno de hoy ya está cerrado. Si hay que corregirlo, pide a gerencia que lo reabra." };
+  }
+  if (String(t.empleado).trim().toLowerCase() !== String(empleado).trim().toLowerCase()) {
+    return { ok: false, status: 409, error: `${t.empleado} ya ha abierto ese turno.` };
+  }
+  return {
+    ok: true, id: Number(t.id), fecha, repetido: true,
+    fondo_heredado: t.apertura_fondo_heredado, fondo_editable: !!t.apertura_fondo_editable,
+  };
+}
+
+/** Empieza una apertura ('pendiente'). Una por centro, día y turno. */
 export async function crearApertura(db, req, { centro, turno, empleado }) {
   if (!TURNOS.includes(turno)) return { ok: false, status: 422, error: "El turno debe ser 'manana' o 'tarde'" };
 
   const cfg = await getCentroCfg(db, centro);
-  const hoy = hoyEnCentro(cfg);
-  const yaHoy = await db.execute({
-    sql: `SELECT 1 FROM caja_turnos WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND turno = ? AND fecha = ? LIMIT 1`,
-    args: [centro, turno, hoy],
-  });
-  const fecha = yaHoy.rows.length ? sumarDias(hoy, 1) : hoy;
+  const fecha = hoyEnCentro(cfg);
+  const ya = await aperturaExistente(db, centro, turno, fecha, empleado);
+  if (ya) return ya;
 
   const fondoInfo = await obtenerFondoAnterior(db, centro, turno, fecha);
   if (fondoInfo.encontrado && !fondoInfo.cerrado) {
@@ -138,8 +156,10 @@ export async function crearApertura(db, req, { centro, turno, empleado }) {
       fondo_heredado: fondoInfo.fondo, fondo_editable: editable,
     };
   } catch (e) {
+    // Dos toques a la vez: el que llega segundo recibe la que ya se creó.
     if (String(e.message || '').includes('UNIQUE')) {
-      return { ok: false, status: 409, error: "Ya hay una apertura para ese turno y esa fecha. Recarga la pantalla." };
+      return await aperturaExistente(db, centro, turno, fecha, empleado)
+        || { ok: false, status: 409, error: "Ya hay una apertura para ese turno y esa fecha. Recarga la pantalla." };
     }
     throw e;
   }
@@ -333,6 +353,9 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET' && accion === 'activo') {
       const centro = await centroDeEmpleado(db, req.query.empleado || '', req.query.centro || '');
+      // Lleva el desglose del cajón: solo con sesión o desde el iPad del local.
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, quien);
       const cfg = await getCentroCfg(db, centro);
       const hoy = hoyEnCentro(cfg);
       const [activo, progreso] = await Promise.all([
@@ -345,7 +368,7 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && accion === 'crear-apertura') {
       const b = req.body || {};
       const empleado = String(b.empleado || '').trim();
-      const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '');
+      const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '', req, { exigirPin: true });
       if (!pin.ok) return res.status(403).json({ error: pin.motivo });
 
       const centro = await centroDeEmpleado(db, empleado, b.centro || '');
@@ -360,7 +383,7 @@ export default async function handler(req, res) {
     if (req.method === 'PUT' && accion === 'confirmar-apertura') {
       const b = req.body || {};
       const empleado = String(b.empleado || '').trim();
-      const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '');
+      const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '', req, { exigirPin: true });
       if (!pin.ok) return res.status(403).json({ error: pin.motivo });
 
       const id = Number(b.id);
@@ -379,7 +402,7 @@ export default async function handler(req, res) {
     if (req.method === 'PUT' && accion === 'guardar-cierre') {
       const b = req.body || {};
       const empleado = String(b.empleado || '').trim();
-      const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '');
+      const pin = await verificarPin(db, empleado, b.pin, b.sesion || req.headers['x-sesion'] || '', req, { exigirPin: true });
       if (!pin.ok) return res.status(403).json({ error: pin.motivo });
 
       const id = Number(b.id);
@@ -429,7 +452,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: "Method not allowed" });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'la caja', error);
   }
 }

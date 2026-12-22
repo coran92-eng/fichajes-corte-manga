@@ -2,7 +2,9 @@ from datetime import date
 
 from horarios.carga import cargar_cuadrante, cargar_datos, guardar_cuadrante
 
-from conftest import REF
+import pytest
+
+from conftest import GENTE, REF
 
 
 def test_dotacion_valores_clave(datos):
@@ -13,6 +15,7 @@ def test_dotacion_valores_clave(datos):
     assert d["L"]["cocina"][5] == 1 and datos.dotacion.franjas_produccion == {5, 6}
 
 
+@pytest.mark.datos_reales
 def test_plantilla_actual(datos):
     t = {x.id: x for x in datos.trabajadores}
     assert t["jecko"].produccion and t["jecko"].turno_preferido == (5, 21)
@@ -24,11 +27,17 @@ def test_plantilla_actual(datos):
 
 def test_cuadrante_referencia_ida_y_vuelta(tmp_path):
     c = cargar_cuadrante(REF)
-    assert len(c.turnos) == 44 and sum(t.horas for t in c.turnos if t.extra) == 48.5
     guardar_cuadrante(c, tmp_path / "c.json")
     assert cargar_cuadrante(tmp_path / "c.json") == c
 
 
+@pytest.mark.datos_reales
+def test_cuadrante_referencia_real():
+    c = cargar_cuadrante(REF)
+    assert len(c.turnos) == 44 and sum(t.horas for t in c.turnos if t.extra) == 48.5
+
+
+@pytest.mark.datos_reales
 def test_abren_solo_albert_carlos_maikel(datos):
     # Coran (7 dic): por las mañanas abren siempre Albert, Maikel o Carlos.
     assert {t.id for t in datos.trabajadores if t.puede_abrir} == {"albert", "carlos", "maikel"}
@@ -100,7 +109,7 @@ def test_semana_santa_como_semana_normal():
 
 def test_paola_solo_sala_y_viernes_sin_relevo_en_cocina(datos):
     # Coran (7 dic, 5ª revisión): Paola no puede entrar en cocina; viernes sin corte en cocina desde las 18:00.
-    paola = next(t for t in datos.trabajadores if t.id == "paola")
+    paola = next(t for t in datos.trabajadores if t.id == GENTE["solo_sala"].lower())
     assert paola.areas == frozenset({"sala"})
     # Claude lo extiende (mismo problema: relevos a las 21:00 del domingo, 23:30 del sábado y 20:00 del miércoles
     # en pruebas): de viernes a domingo desde las 18:00; de lunes a jueves desde las 19:00 (el relevo de las 19:00

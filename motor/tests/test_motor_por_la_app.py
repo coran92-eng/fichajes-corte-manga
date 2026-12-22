@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import DATOS
+from conftest import DATOS, GENTE
 from esquema import bd_sembrada, crear_esquema
 from horarios.bd import BdApp, BdSqlite
 from horarios.cifrado import cifrar
@@ -97,7 +97,7 @@ def test_la_plantilla_cifrada_se_siembra_con_lo_que_descifra_la_app(tmp_path):
     crear_esquema(b)
     assert asegurar_plantilla(b, carpeta, "Corte de Manga", descifrador=descifrador) == "sembrada"
     assert descifrados == [1]
-    assert {r["empleado"] for r in b.ejecutar("SELECT empleado FROM horario_fichas")} >= {"Paola", "Jecko"}
+    assert {r["empleado"] for r in b.ejecutar("SELECT empleado FROM horario_fichas")} >= {GENTE["solo_sala"], GENTE["produccion"]}
     assert b.ejecutar("SELECT COUNT(*) AS n FROM horario_ausencias")[0]["n"] > 0
 
 

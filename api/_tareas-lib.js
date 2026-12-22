@@ -364,6 +364,9 @@ export function minutosDeHora(hhmm) {
   return (h || 0) * 60 + (m || 0);
 }
 
+/** Fichado sin conexión, sin poder probar que estaba en el local, y gerencia aún no lo ha aprobado (ni corregido). */
+export const estaPorAprobar = (f) => Number(f.por_aprobar) === 1 && Number(f.corregido) !== 1;
+
 /**
  * Minutos trabajados a partir de las marcas de UNA persona, en orden
  * cronológico. Usado tanto en el resumen semanal de aviso-diario.js como en
@@ -371,9 +374,11 @@ export function minutosDeHora(hhmm) {
  * tenerlo escrito dos veces.
  */
 export function minutosTrabajados(eventos) {
-  let entradaTs = null, descansoIni = null, restar = 0, minutos = 0;
+  let entradaTs = null, descansoIni = null, restar = 0, minutos = 0, dudoso = false;
   for (const f of eventos) {
     const ts = Number(f.timestamp);
+    if (f.tipo === 'entrada') dudoso = false;
+    dudoso ||= estaPorAprobar(f);   // un fichaje sin aprobar aparta el turno entero
     if (f.tipo === 'entrada') {
       entradaTs = ts; descansoIni = null; restar = 0;
     } else if (f.tipo === 'inicio_descanso') {
@@ -383,9 +388,9 @@ export function minutosTrabajados(eventos) {
     } else if (f.tipo === 'salida') {
       if (entradaTs !== null) {
         if (descansoIni !== null) { restar += ts - descansoIni; descansoIni = null; }
-        minutos += Math.max(0, (ts - entradaTs - restar) / 60000);
+        if (!dudoso) minutos += Math.max(0, (ts - entradaTs - restar) / 60000);
       }
-      entradaTs = null; restar = 0;
+      entradaTs = null; restar = 0; dudoso = false;
     }
   }
   return minutos;
@@ -666,12 +671,94 @@ export function idDispositivo(req) {
   return String(req.headers['x-device-id'] || req.body?.device_id || '').trim().slice(0, 64);
 }
 
+// El identificador lo elige el propio navegador y la lista la pudo leer cualquiera (hasta el 22 dic
+// 2026), así que ya no basta: al marcarlo, el servidor crea uno al azar («ap_…») y le da al aparato
+// un testigo firmado, que viaja en X-Aparato. Los marcados antes («dev_…») solo valen desde la wifi
+// del local hasta que se pasan solos a testigo (pasarATestigo).
+const PREFIJO_APARATO = 'ap_';
+const secretoAparato = () => process.env.AUTH_SECRET || process.env.QR_SECRET || '';
+const firmaAparato = (texto) => crypto.createHmac('sha256', secretoAparato()).update(`aparato:v1:${texto}`).digest('base64url');
+const centroFirmado = (centro) => String(centro || '').trim().toLowerCase();
+
+export const aparatosDe = (cfg) => String(cfg?.dispositivos_confianza || '').split(',').map(x => x.trim()).filter(Boolean);
+export const conTestigo = (id) => String(id).startsWith(PREFIJO_APARATO);
+/** El mismo para un aparato antiguo en cada local: así varias peticiones a la vez no crean varios. */
+export const idDerivado = (centro, viejo) => PREFIJO_APARATO + firmaAparato(`id:${centroFirmado(centro)}:${viejo}`).slice(0, 22);
+
+export function testigoAparato(centro, id) {
+  const c = centroFirmado(centro);
+  return `${Buffer.from(c).toString('base64url')}.${id}.${firmaAparato(`testigo:${c}:${id}`).slice(0, 32)}`;
+}
+
+/** El aparato de la lista que presenta un testigo válido de este local, o ''. «Quitar» lo saca de la lista. */
+export function idDeTestigo(req, cfg) {
+  if (!secretoAparato()) return '';
+  const lista = aparatosDe(cfg);
+  // Puede traer varios: uno por local en el que se haya marcado.
+  for (const t of String(req.headers['x-aparato'] || '').split(',').slice(0, 8)) {
+    const id = t.split('.')[1] || '';
+    if (conTestigo(id) && lista.includes(id) && igualSeguro(t.trim(), testigoAparato(cfg.centro, id))) return id;
+  }
+  return '';
+}
+
 export function esDispositivoConfianza(req, cfg) {
+  if (idDeTestigo(req, cfg)) return true;
   const id = idDispositivo(req);
-  if (!id) return false;
-  return String(cfg?.dispositivos_confianza || '')
-    .split(',').map(x => x.trim()).filter(Boolean)
-    .includes(id);
+  if (!id || conTestigo(id) || !aparatosDe(cfg).includes(id)) return false;
+  // Sin wifi configurada sigue valiendo hasta que se vuelva a marcar: si no, el bar se quedaría sin iPad.
+  return esRedAutorizada(req, cfg).permitido;
+}
+
+// Cada cambio de la lista es una sola sentencia: dos aparatos a la vez no se pisan.
+export async function anadirAparato(db, centro, id, siEsta = '') {
+  const r = await db.execute({
+    sql: `UPDATE centros_cfg SET dispositivos_confianza =
+            CASE WHEN dispositivos_confianza = '' THEN ? ELSE dispositivos_confianza || ',' || ? END
+          WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))
+            AND INSTR(',' || dispositivos_confianza || ',', ',' || ? || ',') = 0
+            AND (? = '' OR INSTR(',' || dispositivos_confianza || ',', ',' || ? || ',') > 0)`,
+    args: [id, id, centro, id, siEsta, siEsta],
+  });
+  return r.rowsAffected > 0;
+}
+
+export async function quitarAparato(db, centro, id) {
+  await db.execute({
+    sql: `UPDATE centros_cfg SET dispositivos_confianza =
+            TRIM(REPLACE(',' || dispositivos_confianza || ',', ',' || ? || ',', ','), ',')
+          WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
+    args: [id, centro],
+  });
+}
+
+/** ¿Sabe la página guardar un testigo? Una antigua en caché lo perdería y se quedaría fuera. */
+export const aceptaTestigo = (req) => !!secretoAparato() && req.headers['x-aparato-acepta'] === '1';
+
+/**
+ * Pasa a testigo, sin que nadie haga nada, el iPad marcado antes: solo desde la wifi del local. El
+ * identificador viejo no se borra hasta que el aparato presenta el testigo: si la respuesta se pierde,
+ * lo vuelve a recibir en la siguiente petición.
+ */
+export async function pasarATestigo(db, req, res, cfg) {
+  const lista = aparatosDe(cfg);
+  const ya = idDeTestigo(req, cfg);
+  if (ya) {
+    for (const v of lista) if (!conTestigo(v) && idDerivado(cfg.centro, v) === ya) await quitarAparato(db, cfg.centro, v);
+    return;
+  }
+  const viejo = idDispositivo(req);
+  if (!aceptaTestigo(req) || !viejo || conTestigo(viejo) || !lista.includes(viejo)) return;
+  const red = esRedAutorizada(req, cfg);
+  if (red.sinConfigurar || !red.permitido) return;
+  const nuevo = idDerivado(cfg.centro, viejo);
+  if (await anadirAparato(db, cfg.centro, nuevo, viejo)) {
+    await auditar(db, req, {
+      tipo_evento: 'APARATO_CON_TESTIGO', entidad: 'centros_cfg', entidad_id: cfg.centro,
+      centro: cfg.centro, device_id: nuevo, payload: { anterior: viejo },
+    }).catch(() => {});
+  }
+  res.setHeader('X-Aparato-Nuevo', testigoAparato(cfg.centro, nuevo));
 }
 
 /**
@@ -704,10 +791,55 @@ export function exigirQr(req, cfg) {
 }
 
 // ── Identidad y turno ─────────────────────────────────────────
-export function hashPin(nombre, pin) {
-  return crypto.createHash('sha256')
-    .update(`${String(nombre).trim().toLowerCase()}:${String(pin)}`)
-    .digest('hex');
+// El PIN va a guardarse con scrypt y sal al azar: «s1$sal$hash», en vez del SHA-256 con el nombre, que
+// con seis cifras se revienta al instante si se filtra la base. En dos fases: esta versión ya sabe
+// COMPROBAR los dos formatos, pero sigue escribiendo el antiguo, que la versión anterior entiende.
+const GUARDAR_PIN_SCRYPT = false; // fase 2: poner a true cuando esta versión lleve una semana publicada (así se puede volver atrás)
+/** Las pruebas cambian esto para probar las dos fases. */
+export const AJUSTES_PIN = { guardarScrypt: GUARDAR_PIN_SCRYPT };
+const SCRYPT = { N: 8192, r: 8, p: 1 };   // unos 20 ms: al entrar se prueba contra toda la plantilla
+const textoPin = (nombre, pin) => `${String(nombre).trim().toLowerCase()}:${String(pin)}`;
+const derivarPin = (nombre, pin, sal) => crypto.scryptSync(textoPin(nombre, pin), sal, 32, SCRYPT).toString('base64url');
+const hashAntiguo = (nombre, pin) => crypto.createHash('sha256').update(textoPin(nombre, pin)).digest('hex');
+
+// Las sesiones van firmadas con el hash guardado: si al pasar a scrypt cambiara sin más, echaría a la
+// gente de su móvil. Se guarda el antiguo como cuarta parte, tapado con el secreto del servidor (quien
+// robe solo la base no lo puede leer), y la firma sigue usando ese. Un PIN nuevo no lo lleva.
+function tapar(bytes, sal) {
+  const mascara = crypto.createHmac('sha256', process.env.QR_SECRET).update(`pin-sello:v1:${sal}`).digest();
+  return Buffer.from(bytes.map((b, i) => b ^ mascara[i]));
+}
+
+export function hashPin(nombre, pin, anterior = '') {
+  if (!AJUSTES_PIN.guardarScrypt) return hashAntiguo(nombre, pin);
+  const sal = crypto.randomBytes(16).toString('base64url');
+  const hash = `s1$${sal}$${derivarPin(nombre, pin, sal)}`;
+  if (!anterior || !process.env.QR_SECRET) return hash;
+  return `${hash}$${tapar(Buffer.from(anterior, 'hex'), sal).toString('base64url')}`;
+}
+
+/** Lo que entra en la firma de las sesiones: solo cambia cuando cambia el PIN, no al pasar a scrypt. */
+export function selloDe(guardado) {
+  const [formato, sal, , sello] = String(guardado || '').split('$');
+  if (formato !== 's1' || !sello || !process.env.QR_SECRET) return String(guardado || '');
+  return tapar(Buffer.from(sello, 'base64url'), sal).toString('hex');
+}
+
+export function pinCoincide(guardado, nombre, pin) {
+  const [formato, sal, hash] = String(guardado || '').split('$');
+  if (formato === 's1') return igualSeguro(hash, derivarPin(nombre, pin, sal));
+  return igualSeguro(guardado, hashAntiguo(nombre, pin));
+}
+
+/** ¿Toca pasarlo a scrypt ahora que se ha acertado? En la fase 1, nunca. */
+const tocaRehash = (guardado) => AJUSTES_PIN.guardarScrypt && !String(guardado).startsWith('s1$');
+
+/** Tras acertar el PIN. Solo si no lo han cambiado entretanto; si no se puede escribir, se hará otra vez. */
+async function rehashEmpleado(db, nombre, pin, anterior) {
+  const nuevo = hashPin(nombre, pin, anterior);
+  await db.execute({ sql: 'UPDATE empleados SET pin_hash = ? WHERE nombre = ? AND pin_hash = ?', args: [nuevo, nombre, anterior] })
+    .catch((e) => console.error('Rehash del PIN:', e));
+  return nuevo;
 }
 
 export function hashArchivo(base64) {
@@ -724,9 +856,11 @@ export function hashArchivo(base64) {
  * asigna un PIN pasa a modo estricto y se exige siempre.
  * Si el móvil ya tiene sesión iniciada vale el testigo en lugar del número:
  * así la pantalla de tareas deja de pedir el PIN cada minuto y medio.
+ * Con `exigirPin` (tareas y caja) alguien sin PIN no se puede suplantar: solo
+ * pasa con su propia sesión o con la de encargado/gerencia.
  * Devuelve {ok, motivo, sinPin}.
  */
-export async function verificarPin(db, nombre, pin, sesion = '', req = { headers: {} }) {
+export async function verificarPin(db, nombre, pin, sesion = '', req = { headers: {} }, { exigirPin = false } = {}) {
   if (!nombre) return { ok: false, motivo: 'Falta el empleado' };
 
   if (sesion) {
@@ -743,7 +877,12 @@ export async function verificarPin(db, nombre, pin, sesion = '', req = { headers
   if (!r.rows.length) return { ok: false, motivo: 'Empleado no encontrado' };
 
   const hash = r.rows[0].pin_hash || '';
-  if (!hash) return { ok: true, sinPin: true };
+  if (!hash) {
+    if (exigirPin && !esEncargadoOSuperior(req)) {
+      return { ok: false, sinPin: true, motivo: 'Pide a gerencia tu PIN para poder hacer esto.' };
+    }
+    return { ok: true, sinPin: true };
+  }
 
   if (!pin) return { ok: false, motivo: 'Falta el PIN' };
 
@@ -753,13 +892,14 @@ export async function verificarPin(db, nombre, pin, sesion = '', req = { headers
   if ((await fallosDePinRecientes(db, req, 'PIN_FALLIDO_PERSONA', persona)).bloqueado) {
     return { ok: false, bloqueado: true, motivo: 'Demasiados intentos fallidos con este PIN. Espera unos minutos y vuelve a probar.' };
   }
-  if (!igualSeguro(hash, hashPin(persona, pin))) {
+  if (!pinCoincide(hash, persona, pin)) {
     await auditar(db, req, {
       tipo_evento: 'PIN_FALLIDO_PERSONA', entidad: 'empleados', empleado: persona,
       device_id: idDispositivo(req), ip: huellaRed(ipDeReq(req)),
     }).catch(() => {});
     return { ok: false, motivo: 'PIN incorrecto' };
   }
+  if (tocaRehash(hash)) await rehashEmpleado(db, persona, pin, hash);
   return { ok: true, sinPin: false };
 }
 
@@ -789,8 +929,8 @@ function igualSeguro(a, b) {
 /**
  * ¿De quién es este PIN?
  *
- * No se puede buscar el hash directamente: `hashPin` mezcla el nombre con el
- * número, así que hay que probarlo contra cada empleado. Con una decena de
+ * No se puede buscar el hash directamente: cada uno lleva su nombre y su sal,
+ * así que hay que probarlo contra cada empleado. Con una decena de
  * personas es instantáneo, y a cambio el hash de cada uno es distinto aunque
  * dos compartan número.
  *
@@ -811,9 +951,11 @@ export async function identificarPorPin(db, pin) {
   for (const e of r.rows) {
     // Se recorre la lista entera aunque ya haya coincidencia, para que el
     // tiempo de respuesta no delate en qué posición estaba el acierto.
-    if (igualSeguro(e.pin_hash, hashPin(e.nombre, limpio))) encontrado = e;
+    if (pinCoincide(e.pin_hash, e.nombre, limpio)) encontrado = e;
   }
-  return encontrado;
+  if (!encontrado || !tocaRehash(encontrado.pin_hash)) return encontrado;
+  const { nombre, centro, rol, pin_hash } = encontrado;
+  return { nombre, centro, rol, pin_hash: await rehashEmpleado(db, nombre, limpio, pin_hash) };
 }
 
 /** ¿Hay algún empleado (distinto de `salvo`) con este PIN? */
@@ -896,7 +1038,7 @@ export async function desvincularTelegram(db, chatId) {
 
 const CLAVE_PIN_ADMIN = 'pin_admin';
 
-/** El nombre fijo hace de sal, igual que con los empleados. */
+/** El nombre fijo distingue este PIN, igual que con los empleados. */
 export function hashPinAdmin(pin) {
   return hashPin('\u0000gerencia', pin);
 }
@@ -918,7 +1060,12 @@ export async function esPinAdmin(db, pin) {
   });
   const guardado = r.rows[0]?.valor || '';
   if (!guardado) return false;
-  return igualSeguro(guardado, hashPinAdmin(limpio));
+  if (!pinCoincide(guardado, '\u0000gerencia', limpio)) return false;
+  if (tocaRehash(guardado)) {
+    await db.execute({ sql: 'UPDATE mantenimiento SET valor = ? WHERE clave = ? AND valor = ?',
+      args: [hashPinAdmin(limpio), CLAVE_PIN_ADMIN, guardado] }).catch((e) => console.error('Rehash del PIN:', e));
+  }
+  return true;
 }
 
 export async function hayPinAdmin(db) {
@@ -935,9 +1082,22 @@ export async function hayPinAdmin(db) {
 // regenerar el PIN cierra automáticamente todas sus sesiones — que es la vía
 // para cuando alguien pierde el móvil o deja el trabajo.
 
+//
+// Caduca a los 90 días SIN USARLA: con más de 7, la app pide otra (api-cliente.js → auth?rol=renovar).
+// Las emitidas antes del 22 dic 2026 no caducaban: valen 60 días más y se cambian al primer uso.
+const SESION_DESDE = Date.parse('2026-12-22T00:00:00Z');
+const SESION_ANTIGUA_HASTA = SESION_DESDE + 60 * 86400_000;
+const SESION_SIN_USO_MS = 90 * 86400_000;
+const SESION_RENOVAR_MS = 7 * 86400_000;
+
+export function hayQueRenovarSesion(testigo) {
+  const emitido = Number(String(testigo || '').split('.')[1]);
+  return emitido < SESION_DESDE || Date.now() - emitido > SESION_RENOVAR_MS;
+}
+
 function firmaSesion(nombre, pinHash, emitido) {
   return crypto.createHmac('sha256', process.env.QR_SECRET || '')
-    .update(`emp|${String(nombre).trim().toLowerCase()}|${pinHash}|${emitido}`)
+    .update(`emp|${String(nombre).trim().toLowerCase()}|${selloDe(pinHash)}|${emitido}`)
     .digest('base64url')
     .slice(0, 24);
 }
@@ -958,6 +1118,7 @@ export async function validarSesionEmpleado(db, testigo) {
   try { nombre = Buffer.from(partes[0], 'base64url').toString(); } catch { return null; }
   const emitido = Number(partes[1]);
   if (!nombre || !Number.isFinite(emitido)) return null;
+  if (emitido < SESION_DESDE ? Date.now() >= SESION_ANTIGUA_HASTA : Date.now() - emitido > SESION_SIN_USO_MS) return null;
 
   const r = await db.execute({
     sql: "SELECT nombre, centro, rol, pin_hash FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))",
@@ -1279,7 +1440,7 @@ function cuentaDeTestigo([nivel, emitidoStr, firma, id]) {
   if (!Number.isFinite(emitido) || Date.now() - emitido > SESSION_MAX_EDAD_MS) return null;
   const c = CUENTAS.get(id);
   if (!c || c.activa !== 1 || !c.pin_hash || Date.now() - c.cargada > FRESCURA_CUENTA_MS) return null;
-  if (!igualSeguro(firma || '', firmaResponsable('ADMIN', `cuenta:${id}:${c.pin_hash}`, emitido))) return null;
+  if (!igualSeguro(firma || '', firmaResponsable('ADMIN', `cuenta:${id}:${selloDe(c.pin_hash)}`, emitido))) return null;
   return c;
 }
 
@@ -1299,7 +1460,7 @@ export async function prepararSesion(db, req) {
 export function emitirSesionCuenta(cuenta) {
   if (!hayAuthConfigurado()) return '';
   const emitido = Date.now();
-  return `ADMIN.${emitido}.${firmaResponsable('ADMIN', `cuenta:${cuenta.id}:${cuenta.pin_hash}`, emitido)}.${cuenta.id}`;
+  return `ADMIN.${emitido}.${firmaResponsable('ADMIN', `cuenta:${cuenta.id}:${selloDe(cuenta.pin_hash)}`, emitido)}.${cuenta.id}`;
 }
 
 /** La cuenta activa de ese PIN, o null. */
@@ -1307,11 +1468,17 @@ export async function cuentaPorPin(db, pin, { inactivas = false } = {}) {
   const limpio = String(pin || '').trim();
   if (!/^\d{4,8}$/.test(limpio)) return null;
   await prepararTablaCuentas(db);
-  const f = (await db.execute({
-    sql: `SELECT * FROM cuentas_gerencia WHERE pin_hash = ?${inactivas ? '' : ' AND activa = 1'} LIMIT 1`,
-    args: [hashPinCuenta(limpio)],
-  })).rows[0];
-  return f ? filaACuenta(f) : null;
+  const filas = (await db.execute(`SELECT * FROM cuentas_gerencia WHERE pin_hash <> ''${inactivas ? '' : ' AND activa = 1'}`)).rows;
+  const f = filas.find((x) => pinCoincide(x.pin_hash, '\u0000cuenta', limpio));
+  if (!f) return null;
+  const cuenta = filaACuenta(f);
+  if (tocaRehash(cuenta.pin_hash)) {
+    const nuevo = hashPin('\u0000cuenta', limpio, cuenta.pin_hash);
+    await db.execute({ sql: 'UPDATE cuentas_gerencia SET pin_hash = ? WHERE id = ? AND pin_hash = ?', args: [nuevo, cuenta.id, cuenta.pin_hash] })
+      .catch((e) => console.error('Rehash del PIN:', e));
+    cuenta.pin_hash = nuevo;
+  }
+  return cuenta;
 }
 
 /** Un PIN de seis dígitos que no sea de nadie (equipo, gerencia ni otra cuenta). */

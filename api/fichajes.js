@@ -1,17 +1,23 @@
+import { randomBytes } from "node:crypto";
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, esRedAutorizada, ipDeReq, huellaRed, auditar, distanciaMetros,
   emitirTokenQr, validarTokenQr, hayQrConfigurado, exigirQr,
   idDispositivo, esEncargadoOSuperior, verificarPin,
   esDispositivoConfianza, hayDispositivosDeConfianza, centroDeEmpleado,
-  claveAdmin, claveEncargado, claveCoincide, hayUbicacionConfigurada, prepararSesion,
-  fallosDePinRecientes,
+  claveAdmin, claveEncargado, claveCoincide, nivelDesdeReq, hayUbicacionConfigurada, prepararSesion,
+  fallosDePinRecientes, aparatosDe, conTestigo, idDerivado, idDeTestigo, testigoAparato,
+  anadirAparato, quitarAparato, aceptaTestigo, pasarATestigo,
+  validarSesionEmpleado, cuentaDesdeReq, telegramChatDeEmpleado,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
 import { olvidadosDelLocal } from "./_turnos-sin-cerrar.js";
-import { avisarGerencia, avisarSeguidores } from "./_avisos.js";
+import { avisarGerencia, avisarSeguidores, avisarPersona } from "./_avisos.js";
+import { avisarEmpleado } from "./_telegram-empleados.js";
+import { estaPorAprobar, SQL_POR_APROBAR } from "./_nominas.js";
 import { avisarLlegadaTarde } from "./_puntualidad.js";
+import { responderFallo } from './_vigilancia.js';
 
 // «Deshacer» del móvil: el propio empleado puede borrar su fichaje solo justo después de hacerlo.
 const DESHACER_MS = 2 * 60_000;
@@ -42,6 +48,20 @@ async function centroConocido(db, centro) {
   return r.rows.length > 0;
 }
 
+/** Los iPads que pasaron a testigo: identificador de ahora → el que tenían antes. */
+async function identificadoresAnteriores(db, centro) {
+  const mapa = new Map();
+  try {
+    const r = await db.execute({
+      sql: `SELECT device_id, payload FROM evento_auditoria
+            WHERE tipo_evento = 'APARATO_CON_TESTIGO' AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
+      args: [centro],
+    });
+    for (const f of r.rows) mapa.set(f.device_id, JSON.parse(f.payload || '{}').anterior || '');
+  } catch { /* sin auditoría */ }
+  return mapa;
+}
+
 /**
  * Redes y dispositivos del local (antes era api/red-local.js; fusionado aquí
  * para no gastar una función de Vercel más — llega por el rewrite de
@@ -64,6 +84,7 @@ async function handlerRed(req, res, db) {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = centro ? await getCentroCfg(db, centro) : { ips_autorizadas: '', dispositivos_confianza: '' };
     const red = esRedAutorizada(req, cfg);
+    if (centro) await pasarATestigo(db, req, res, cfg).catch((e) => console.error('Testigo del aparato:', e));
     // Lo que necesita el móvil o el iPad para fichar: solo sí/no sobre ESTA petición.
     const publico = {
       centro,
@@ -83,27 +104,34 @@ async function handlerRed(req, res, db) {
 
     // Cada aparato de confianza con cuándo se marcó, para poder quitar desde otro aparato uno
     // marcado por error (Coran, 18 dic 2026: «he marcado el iPad que no era, en el local que no era»).
-    const yo = idDispositivo(req);
+    const todos = aparatosDe(cfg);
+    // Un iPad a medio pasar a testigo está con sus dos identificadores: se enseña una vez.
+    const duplicados = new Set(todos.filter((v) => !conTestigo(v)).map((v) => idDerivado(cfg.centro, v)));
+    const visibles = todos.filter((id) => !duplicados.has(id));
+    const testigoId = idDeTestigo(req, cfg);
+    const anteriores = await identificadoresAnteriores(db, centro);
     const dispositivosInfo = [];
-    for (const id of listaCsv(cfg.dispositivos_confianza)) {
+    for (const id of visibles) {
       let marcado = 0;
       try {
         marcado = Number((await db.execute({
           sql: `SELECT MAX(ts_servidor) AS t FROM evento_auditoria WHERE tipo_evento = 'DISPOSITIVO_DE_CONFIANZA'
-                AND device_id = ? AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
-          args: [id, centro],
+                AND device_id IN (?, ?) AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
+          args: [id, anteriores.get(id) || id, centro],
         })).rows[0]?.t || 0);
       } catch { /* sin auditoría: sin fecha */ }
-      dispositivosInfo.push({ id, marcado_en: marcado, este: id === yo });
+      const este = id === idDispositivo(req) || (!!testigoId && (id === testigoId || idDerivado(cfg.centro, id) === testigoId));
+      // Sin wifi configurada no se puede pasar solo a testigo: hay que marcarlo otra vez.
+      dispositivosInfo.push({ id, marcado_en: marcado, este, volver_a_marcar: !conTestigo(id) && !!red.sinConfigurar });
     }
 
     return res.status(200).json({
       ...publico,
       red_actual: huellaRed(ipDeReq(req)),
       autorizadas: listaCsv(cfg.ips_autorizadas),
-      dispositivos: listaCsv(cfg.dispositivos_confianza),
+      dispositivos: visibles,
       dispositivos_info: dispositivosInfo,
-      este_dispositivo: yo,
+      este_dispositivo: dispositivosInfo.find((a) => a.este)?.id || testigoId || idDispositivo(req),
       ubicacion_lat: cfg.ubicacion_lat || '',
       ubicacion_lng: cfg.ubicacion_lng || '',
       radio_fichaje_m: cfg.radio_fichaje_m,
@@ -118,7 +146,7 @@ async function handlerRed(req, res, db) {
 
   const cfg = await getCentroCfg(db, centro);
   const actuales = listaCsv(cfg.ips_autorizadas);
-  const aparatos = listaCsv(cfg.dispositivos_confianza);
+  const aparatos = aparatosDe(cfg);
 
   // Modo estricto: solo el dispositivo de confianza puede fichar. Pensado
   // para cuando gerencia detecta trampas fichando desde el móvil y quiere
@@ -188,33 +216,41 @@ async function handlerRed(req, res, db) {
     const id = idDispositivo(req);
 
     if (req.method === "POST") {
-      if (!id) return res.status(422).json({ error: "Este aparato no tiene identificador" });
+      if (!id || id.includes(',')) return res.status(422).json({ error: "Este aparato no tiene identificador" });
       if (!esRedAutorizada(req, cfg).permitido) {
         return res.status(403).json({ error: "Solo se puede marcar de confianza estando en el local" });
       }
-      if (aparatos.includes(id)) {
+      const conT = aceptaTestigo(req);
+      if (idDeTestigo(req, cfg) || (!conT && aparatos.includes(id))) {
         return res.status(200).json({ success: true, ya_estaba: true, dispositivos: aparatos });
       }
-      const nuevos = [...aparatos, id];
-      await db.execute({
-        sql: "UPDATE centros_cfg SET dispositivos_confianza = ? WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))",
-        args: [nuevos.join(','), centro],
-      });
+      // Una página antigua en caché no guardaría el testigo: se marca como antes y se pasa solo después.
+      const nuevo = conT ? `ap_${randomBytes(16).toString('base64url')}` : id;
+      if (conT) {
+        await quitarAparato(db, centro, id);
+        await quitarAparato(db, centro, idDerivado(cfg.centro, id));
+      }
+      await anadirAparato(db, centro, nuevo);
+      const nuevos = aparatosDe(await getCentroCfg(db, centro));
       await auditar(db, req, {
         tipo_evento: 'DISPOSITIVO_DE_CONFIANZA', entidad: 'centros_cfg', entidad_id: centro,
-        centro, device_id: id, payload: { total: nuevos.length },
+        centro, device_id: nuevo, payload: { total: nuevos.length },
       });
+      if (conT) res.setHeader('X-Aparato-Nuevo', testigoAparato(cfg.centro, nuevo));
       return res.status(201).json({ success: true, dispositivos: nuevos });
     }
 
     if (req.method === "DELETE") {
       const quitar = req.query.id || req.body?.id || id;
       if (!quitar) return res.status(400).json({ error: "Dispositivo requerido" });
-      const nuevos = aparatos.filter(x => x !== quitar);
-      await db.execute({
-        sql: "UPDATE centros_cfg SET dispositivos_confianza = ? WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))",
-        args: [nuevos.join(','), centro],
-      });
+      // «Este aparato» llega con el identificador del navegador, no con el del testigo.
+      const fuera = new Set([quitar, quitar === id ? idDeTestigo(req, cfg) : '']);
+      for (const v of aparatos.filter((x) => !conTestigo(x))) {
+        const par = idDerivado(cfg.centro, v);
+        if (fuera.has(v) || fuera.has(par)) { fuera.add(v); fuera.add(par); }
+      }
+      for (const x of fuera) if (x) await quitarAparato(db, centro, x);
+      const nuevos = aparatosDe(await getCentroCfg(db, centro));
       await auditar(db, req, {
         tipo_evento: 'DISPOSITIVO_RETIRADO', entidad: 'centros_cfg', entidad_id: centro,
         centro, device_id: quitar, payload: { quedan: nuevos.length },
@@ -351,6 +387,10 @@ async function prepararEsquema(db) {
   try { await db.execute("ALTER TABLE fichajes ADD COLUMN sin_conexion INTEGER NOT NULL DEFAULT 0"); } catch {}
   try { await db.execute("ALTER TABLE fichajes ADD COLUMN id_cliente TEXT NOT NULL DEFAULT ''"); } catch {}
   try { await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_fichajes_cliente ON fichajes (id_cliente) WHERE id_cliente <> ''"); } catch {}
+
+  // Sin conexión y sin poder probar que estaba en el local: se guarda con su hora, pero sus horas no
+  // cuentan hasta que gerencia lo aprueba (22 dic 2026). La versión anterior no mira la columna.
+  try { await db.execute("ALTER TABLE fichajes ADD COLUMN por_aprobar INTEGER NOT NULL DEFAULT 0"); } catch {}
 
   // Todas las pantallas leen por rango de fechas o por empleado; sin índice
   // cada consulta recorría la tabla entera.
@@ -508,15 +548,18 @@ function jornadaDe(nombre, eventos, prev) {
   let entradaTs = null, descansoIni = null, restar = 0, minutos = 0;
   const descansos = [];
   let entrada = null, salida = null;
+  let dudoso = false, porAprobar = 0;   // del turno abierto, y los minutos ya apartados
 
   for (const f of eventos) {
     const ts = Number(f.timestamp);
     if (f.tipo === 'entrada') {
       if (!entrada) entrada = f;
-      entradaTs = ts; descansoIni = null; restar = 0;
+      entradaTs = ts; descansoIni = null; restar = 0; dudoso = estaPorAprobar(f);
     } else if (f.tipo === 'inicio_descanso') {
+      dudoso ||= estaPorAprobar(f);
       if (entradaTs !== null) descansoIni = f;
     } else if (f.tipo === 'fin_descanso') {
+      dudoso ||= estaPorAprobar(f);
       if (descansoIni) {
         const min = Math.round((ts - Number(descansoIni.timestamp)) / 60000);
         restar += ts - Number(descansoIni.timestamp);
@@ -527,7 +570,9 @@ function jornadaDe(nombre, eventos, prev) {
       salida = f;
       if (entradaTs !== null) {
         if (descansoIni) { restar += ts - Number(descansoIni.timestamp); descansoIni = null; }
-        minutos += Math.max(0, (ts - entradaTs - restar) / 60000);
+        const hechos = Math.max(0, (ts - entradaTs - restar) / 60000);
+        if (dudoso || estaPorAprobar(f)) porAprobar += hechos;
+        else minutos += hechos;
       }
       entradaTs = null; restar = 0;
     }
@@ -544,6 +589,7 @@ function jornadaDe(nombre, eventos, prev) {
     difEnt: hEnt && prev?.hora_entrada ? difMin(minutosDeHHMM(hEnt), minutosDeHHMM(prev.hora_entrada)) : null,
     difSal: hSal && prev?.hora_salida ? difMin(minutosDeHHMM(hSal), minutosDeHHMM(prev.hora_salida)) : null,
     minutos: Math.round(minutos),
+    ...(porAprobar ? { minutos_por_aprobar: Math.round(porAprobar) } : {}),
     // Un turno sin cerrar no suma horas: inventarle una salida las falsearía.
     abierto: entradaTs !== null,
     descansos,
@@ -564,7 +610,7 @@ async function resumenPanel(db, { centro, desde, hasta }) {
   // Solo las columnas que se usan: 'motivo' puede traer texto largo y no hace
   // falta más que en las salidas.
   const marcas = await db.execute({
-    sql: `SELECT empleado, tipo, hora, fecha, timestamp, motivo, device_id
+    sql: `SELECT empleado, tipo, hora, fecha, timestamp, motivo, device_id, por_aprobar, corregido
           FROM fichajes WHERE ${cond.join(' AND ')}
           ORDER BY timestamp ASC LIMIT 8000`,
     args,
@@ -626,7 +672,8 @@ async function resumenPanel(db, { centro, desde, hasta }) {
   if (centro) {
     try {
       const cfg = await getCentroCfg(db, centro);
-      confiados = String(cfg.dispositivos_confianza || '').split(',').map(x => x.trim()).filter(Boolean);
+      // Con el identificador de antes de tener testigo: sus fichajes viejos siguen siendo del iPad.
+      confiados = [...aparatosDe(cfg), ...(await identificadoresAnteriores(db, centro)).values()];
     } catch {}
   }
   const porDispositivo = {};
@@ -644,6 +691,76 @@ async function resumenPanel(db, { centro, desde, hasta }) {
     dias, previsto_dia: previstoDia, motivos, marcas_leidas: marcas.rows.length,
     dispositivos_compartidos: dispositivosCompartidos,
   };
+}
+
+const MOTIVO_RECHAZO_MAX = 300;
+
+/**
+ * Gerencia o el encargado deciden un fichaje sin conexión pendiente (desde «Hoy»). El encargado no
+ * va por local: su contraseña no dice de cuál es, igual que al aprobar correcciones o cambios.
+ * El UPDATE y el DELETE solo tocan lo que sigue pendiente: de dos a la vez, uno llega tarde.
+ */
+async function decidirPendiente(db, req, res) {
+  if (!esEncargadoOSuperior(req)) return res.status(403).json({ error: "No autorizado" });
+  const id = Number(req.body?.id);
+  const accion = req.body?.accion;
+  if (!Number.isInteger(id) || (accion !== 'aprobar' && accion !== 'rechazar')) {
+    return res.status(400).json({ error: "Indica qué fichaje y si se aprueba o se rechaza" });
+  }
+  const motivo = String(req.body?.motivo || '').trim().slice(0, MOTIVO_RECHAZO_MAX);
+  if (accion === 'rechazar' && !motivo) return res.status(400).json({ error: "Escribe por qué se rechaza: lo verá la persona" });
+
+  const yaResuelto = () => res.status(409).json({ error: "Ya estaba resuelto" });
+  const fila = (await db.execute({ sql: "SELECT * FROM fichajes WHERE id = ?", args: [id] })).rows[0];
+  if (!fila || !estaPorAprobar(fila)) return yaResuelto();
+
+  // Nadie aprueba lo suyo, cuando se sabe quién es: su cuenta de gerencia o el PIN de ese móvil.
+  const cuenta = cuentaDesdeReq(req);
+  const testigo = req.headers?.['x-sesion-empleado'];
+  const persona = testigo ? await validarSesionEmpleado(db, testigo) : null;
+  if (accion === 'aprobar' && [cuenta?.nombre, persona?.nombre].some((n) => n && mismoNombre(n, fila.empleado))) {
+    return res.status(403).json({ error: "No puedes aprobar un fichaje tuyo: que lo haga otra persona de gerencia." });
+  }
+
+  const r = await db.execute({
+    sql: accion === 'aprobar'
+      ? `UPDATE fichajes SET por_aprobar = 0 WHERE id = ? AND ${SQL_POR_APROBAR}`
+      : `DELETE FROM fichajes WHERE id = ? AND ${SQL_POR_APROBAR}`,
+    args: [id],
+  });
+  if (r.rowsAffected !== 1) return yaResuelto();
+
+  const por = nivelDesdeReq(req) === 'ADMIN' ? 'gerencia' : 'encargado';
+  await auditar(db, req, {
+    tipo_evento: accion === 'aprobar' ? 'FICHAJE_APROBADO' : 'FICHAJE_BORRADO', entidad: 'fichajes', entidad_id: String(id),
+    empleado: por.toUpperCase(), centro: fila.centro || '',
+    payload: { fila: { ...fila }, por, ...(motivo && accion === 'rechazar' ? { motivo } : {}) },
+  });
+
+  if (accion === 'rechazar') {
+    const [, m, d] = String(fila.fecha).split('-');
+    const que = String(fila.tipo).replace(/_/g, ' ').replace('inicio', 'inicio de').replace('fin ', 'fin de ');
+    const texto = `Tu ${que} del ${d}/${m} a las ${String(fila.hora).slice(0, 5)} no se ha aprobado: ${motivo}. `
+      + 'Si no estás de acuerdo, pide una corrección en «Mis horas».';
+    await avisarPersona(db, fila.empleado, { titulo: 'Fichaje sin conexión rechazado', cuerpo: texto, url: '/mis-horas.html' },
+      `fichaje-rechazado|${id}`).catch((e) => console.error('Push del rechazo:', e));
+    const chatId = await telegramChatDeEmpleado(db, fila.empleado);
+    if (chatId) await avisarEmpleado(chatId, `❌ ${escTelegram(texto)}`);
+  }
+  // Sin su entrada, la salida de ese turno se queda suelta: que gerencia lo sepa al momento.
+  let aviso = '';
+  if (accion === 'rechazar' && fila.tipo === 'entrada') {
+    const sig = (await db.execute({
+      sql: `SELECT tipo, fecha, hora FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo IN ('entrada', 'salida')
+              AND timestamp > ? AND timestamp <= ? ORDER BY timestamp LIMIT 1`,
+      args: [fila.empleado, Number(fila.timestamp), Number(fila.timestamp) + 16 * 3600000],
+    })).rows[0];
+    if (sig?.tipo === 'salida') {
+      const [, m, d] = String(sig.fecha).split('-');
+      aviso = `Rechazado. Su salida del ${d}/${m} a las ${String(sig.hora).slice(0, 5)} se queda sin entrada: arréglala en «Arreglar fichajes».`;
+    }
+  }
+  return res.status(200).json({ success: true, ...(aviso ? { aviso } : {}) });
 }
 
 export default async function handler(req, res) {
@@ -681,6 +798,8 @@ export default async function handler(req, res) {
       if (!red.permitido && !esEncargadoOSuperior(req)) {
         return res.status(403).json({ error: "Este código solo se puede mostrar desde el local" });
       }
+      // Es la petición que el iPad del bar hace todo el día: aquí recibe su testigo. Si fallara, el código sale igual.
+      await pasarATestigo(db, req, res, cfg).catch((e) => console.error('Testigo del aparato:', e));
 
       res.setHeader('Cache-Control', 'no-store');
       return res.status(200).json(emitirTokenQr(centro));
@@ -748,10 +867,17 @@ export default async function handler(req, res) {
         conditions.push("timestamp < ?");
         args.push(hasta);
       }
+      // Página siguiente: lo que va después de la última fila recibida (su timestamp y su id, que
+      // desempata a los que ficharon en el mismo instante).
+      const antes = entero(req.query.antes_de), antesId = entero(req.query.antes_id);
+      if (antes !== undefined && antesId !== undefined) {
+        conditions.push("(timestamp < ? OR (timestamp = ? AND id < ?))");
+        args.push(antes, antes, antesId);
+      }
 
       let query = "SELECT * FROM fichajes";
       if (conditions.length) query += " WHERE " + conditions.join(" AND ");
-      query += " ORDER BY timestamp DESC";
+      query += " ORDER BY timestamp DESC, id DESC";
 
       // Techo siempre presente: sin él, una llamada sin filtros se traía la
       // tabla entera y crecía con el uso hasta colgar la pantalla. Va inline
@@ -762,7 +888,13 @@ export default async function handler(req, res) {
       const result = await db.execute({ sql: query, args });
       res.setHeader('X-Ms-Esquema', String(msEsquema));
       res.setHeader('X-Ms-Total', String(Date.now() - t0));
-      return res.status(200).json(quien.rol === 'responsable' ? result.rows : sinSensibles(result.rows, quien.nombre));
+      if (quien.rol === 'responsable') return res.status(200).json(result.rows);
+      // Lo que un compañero tiene por aprobar tampoco es cosa del resto.
+      return res.status(200).json(sinSensibles(result.rows, quien.nombre).map((f) => {
+        if (quien.nombre && mismoNombre(f.empleado, quien.nombre)) return f;
+        const { por_aprobar, ...resto } = f;
+        return resto;
+      }));
     }
     else if (req.method === "POST") {
       const {
@@ -780,9 +912,9 @@ export default async function handler(req, res) {
       const sinConexion = req.body.sin_conexion === true;
       const idCliente = String(req.body.id_cliente || '').trim().slice(0, 64);
       if (idCliente) {
-        const ya = (await db.execute({ sql: "SELECT id, timestamp, fecha, hora FROM fichajes WHERE id_cliente = ? LIMIT 1", args: [idCliente] })).rows[0];
+        const ya = (await db.execute({ sql: "SELECT id, timestamp, fecha, hora, por_aprobar, corregido FROM fichajes WHERE id_cliente = ? LIMIT 1", args: [idCliente] })).rows[0];
         if (ya) {
-          return res.status(200).json({ success: true, repetido: true, id: String(ya.id), timestamp: Number(ya.timestamp), fecha: ya.fecha, hora: ya.hora });
+          return res.status(200).json({ success: true, repetido: true, id: String(ya.id), timestamp: Number(ya.timestamp), fecha: ya.fecha, hora: ya.hora, por_aprobar: estaPorAprobar(ya) });
         }
       }
 
@@ -987,18 +1119,19 @@ export default async function handler(req, res) {
         porUbicacion !== null ? `Fichado por ubicación, a ${porUbicacion} m del local.` : '',
         presenciaSinComprobar ? 'No se ha podido comprobar que estuviera en el local (ni la wifi ni la ubicación).' : '']
         .filter(Boolean).join(' ').slice(0, 500);
+      const porAprobar = sinConexion && (qrSinConexionDudoso || presenciaSinComprobar);
 
       let result;
       try {
         result = await db.execute({
-          sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro, hora_prevista, motivo, qr_ventana, device_id, sin_conexion, id_cliente) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          args: [empleado, tipo, fechaGuardada, horaGuardada, ts, centro, hora_prevista, motivoGuardado, ventanaQrUsada, idDispositivo(req), sinConexion ? 1 : 0, idCliente],
+          sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro, hora_prevista, motivo, qr_ventana, device_id, sin_conexion, id_cliente, por_aprobar) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          args: [empleado, tipo, fechaGuardada, horaGuardada, ts, centro, hora_prevista, motivoGuardado, ventanaQrUsada, idDispositivo(req), sinConexion ? 1 : 0, idCliente, porAprobar ? 1 : 0],
         });
       } catch (e) {
         // Dos envíos del mismo fichaje a la vez: el segundo choca con el índice.
         if (idCliente && /UNIQUE/i.test(String(e?.message))) {
-          const ya = (await db.execute({ sql: "SELECT id, timestamp, fecha, hora FROM fichajes WHERE id_cliente = ? LIMIT 1", args: [idCliente] })).rows[0];
-          return res.status(200).json({ success: true, repetido: true, id: String(ya?.id ?? ''), timestamp: Number(ya?.timestamp), fecha: ya?.fecha, hora: ya?.hora });
+          const ya = (await db.execute({ sql: "SELECT id, timestamp, fecha, hora, por_aprobar, corregido FROM fichajes WHERE id_cliente = ? LIMIT 1", args: [idCliente] })).rows[0];
+          return res.status(200).json({ success: true, repetido: true, id: String(ya?.id ?? ''), timestamp: Number(ya?.timestamp), fecha: ya?.fecha, hora: ya?.hora, por_aprobar: estaPorAprobar(ya || {}) });
         }
         throw e;
       }
@@ -1013,12 +1146,13 @@ export default async function handler(req, res) {
         }).catch(() => {});
         const que = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'fin de descanso' }[tipo] || tipo;
         await avisarGerencia(db, {
-          nivel: qrSinConexionDudoso || presenciaSinComprobar ? 'momento' : 'resumen', tipo: 'sin_conexion', centro, empleado,
+          nivel: porAprobar ? 'momento' : 'resumen', tipo: 'sin_conexion', centro, empleado,
           titulo: `${empleado} fichó sin conexión`,
           texto: `Su ${que} de las ${horaGuardada.slice(0, 5)}, enviada a las ${horaEnvio}`
             + (qrSinConexionDudoso ? ', sin el código del bar: revisa que estuviera en el local.'
-              : presenciaSinComprobar ? ': no se ha podido comprobar que estuviera en el local (ni la wifi ni la ubicación).' : '.'),
-          url: '/panel.html',
+              : presenciaSinComprobar ? ': no se ha podido comprobar que estuviera en el local (ni la wifi ni la ubicación).' : '.')
+            + (porAprobar ? ' Hay que aprobarlo en «Hoy»: hasta entonces sus horas no cuentan.' : ''),
+          url: porAprobar ? '/hoy.html' : '/panel.html',
         }).catch(() => {});
       }
 
@@ -1073,9 +1207,13 @@ export default async function handler(req, res) {
         fuera_de_red: fueraDeRed,
         por_qr: ventanaQrUsada !== null,
         sin_conexion: sinConexion,
+        por_aprobar: porAprobar,
         timestamp: timestampGuardado, fecha: fechaGuardada, hora: horaGuardada,
       });
     } 
+    else if (req.method === "PUT") {
+      return await decidirPendiente(db, req, res);
+    }
     else if (req.method === "DELETE") {
       // El registro de jornada se guarda cuatro años (art. 34.9 ET): no hay
       // borrado total, y cada borrado suelto queda en la auditoría con la fila
@@ -1107,7 +1245,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'fichar', error);
   }
 }

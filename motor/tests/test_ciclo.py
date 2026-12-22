@@ -75,7 +75,7 @@ def test_ordenes_de_consola(tmp_path, capsys):
     from horarios.bd import BdSqlite
     ruta = tmp_path / "c.db"
     crear_esquema(BdSqlite(ruta))
-    assert main(["sembrar", "--sqlite", str(ruta), "--centro", CENTRO]) == 0
+    assert main(["sembrar", "--sqlite", str(ruta), "--centro", CENTRO, "--datos", str(DATOS)]) == 0
     assert "No están en Fichajes" in capsys.readouterr().out  # la base no tiene empleados
     assert main(["ciclo", "--sqlite", str(ruta), "--centro", CENTRO, "--abrir", "2027-01-11",
                  "--ahora", "2026-12-10T12:00"]) == 0

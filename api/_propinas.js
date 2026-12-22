@@ -200,22 +200,24 @@ export async function cerrarReparto(db, { centro, periodo, tarjeta, efectivo, no
   if (!personas.length) return [400, { error: 'No hay horas de horario validado en ese periodo.' }];
   const lineas = repartir(tc + ec, personas);
 
-  await db.execute({
-    sql: `INSERT INTO propinas_repartos (centro, periodo, desde, hasta, tarjeta_cent, efectivo_cent, estado, nota, cerrado_en, cerrado_por)
-          VALUES (?, ?, ?, ?, ?, ?, 'cerrado', ?, ?, ?)
-          ON CONFLICT(centro, periodo) DO UPDATE SET tarjeta_cent = excluded.tarjeta_cent, efectivo_cent = excluded.efectivo_cent,
-            estado = 'cerrado', nota = excluded.nota, cerrado_en = excluded.cerrado_en, cerrado_por = excluded.cerrado_por,
-            desde = excluded.desde, hasta = excluded.hasta`,
-    args: [centro, periodo, p.desde, p.hasta, tc, ec, String(nota || '').slice(0, 200), ahora, por || ''],
-  });
+  // Todo o nada: si falla una línea no puede quedar un reparto cerrado al que le falta gente.
+  const esteReparto = '(SELECT id FROM propinas_repartos WHERE centro = ? AND periodo = ?)';
+  await db.batch([
+    {
+      sql: `INSERT INTO propinas_repartos (centro, periodo, desde, hasta, tarjeta_cent, efectivo_cent, estado, nota, cerrado_en, cerrado_por)
+            VALUES (?, ?, ?, ?, ?, ?, 'cerrado', ?, ?, ?)
+            ON CONFLICT(centro, periodo) DO UPDATE SET tarjeta_cent = excluded.tarjeta_cent, efectivo_cent = excluded.efectivo_cent,
+              estado = 'cerrado', nota = excluded.nota, cerrado_en = excluded.cerrado_en, cerrado_por = excluded.cerrado_por,
+              desde = excluded.desde, hasta = excluded.hasta`,
+      args: [centro, periodo, p.desde, p.hasta, tc, ec, String(nota || '').slice(0, 200), ahora, por || ''],
+    },
+    { sql: `DELETE FROM propinas_lineas WHERE reparto_id = ${esteReparto}`, args: [centro, periodo] },
+    ...lineas.map((l) => ({
+      sql: `INSERT INTO propinas_lineas (reparto_id, empleado, minutos, importe_cent) VALUES (${esteReparto}, ?, ?, ?)`,
+      args: [centro, periodo, l.empleado, l.minutos, l.importe_cent],
+    })),
+  ], 'write');
   const id = (await guardado(db, centro, periodo)).id;
-  await db.execute({ sql: 'DELETE FROM propinas_lineas WHERE reparto_id = ?', args: [id] });
-  for (const l of lineas) {
-    await db.execute({
-      sql: 'INSERT INTO propinas_lineas (reparto_id, empleado, minutos, importe_cent) VALUES (?, ?, ?, ?)',
-      args: [id, l.empleado, l.minutos, l.importe_cent],
-    });
-  }
   await auditar(db, req || { headers: {} }, {
     tipo_evento: 'PROPINAS_CERRADAS', entidad: 'propinas', entidad_id: String(id), centro,
     payload: {

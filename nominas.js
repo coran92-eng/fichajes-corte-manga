@@ -59,6 +59,20 @@ async function cargar() {
     pintar(datos);
 }
 
+/** Aviso de arriba del todo: fichajes sin conexión sin aprobar. Sin texto, se quita. */
+function avisoPorAprobar(texto) {
+    let caja = $('porAprobarCard');
+    if (!caja) {
+        caja = document.createElement('div');
+        caja.id = 'porAprobarCard';
+        caja.innerHTML = '<div><b></b><br><span class="sub">Fichajes sin conexión que gerencia aún no ha aprobado.</span></div>'
+            + '<a class="boton azul" href="/hoy.html">Aprobar</a>';
+        $('abiertosCard').before(caja);
+    }
+    caja.className = texto ? 'card aviso' : 'card aviso hidden';
+    caja.querySelector('b').textContent = texto;
+}
+
 function pintar(inf) {
     if (!inf.dias_contados) {
         $('periodo').textContent = 'Este mes aún no tiene días cerrados.';
@@ -71,15 +85,23 @@ function pintar(inf) {
             $('periodo').textContent += `. Falta la semana del ${d}/${m}: aún no ha terminado.`;
         }
     }
-    const filas = inf.filas.filter((f) => f.contrato_semanal_h || f.trabajado_h || f.horario_h || f.ausencias_dias);
+    const filas = inf.filas.filter((f) => f.contrato_semanal_h || f.trabajado_h || f.horario_h || f.ausencias_dias || f.por_aprobar_turnos);
     const abiertos = filas.reduce((n, f) => n + f.turnos_abiertos, 0);
     $('abiertosCard').classList.toggle('hidden', !abiertos);
     $('abiertosTexto').textContent = `${abiertos} ${abiertos === 1 ? 'turno sin cerrar' : 'turnos sin cerrar'} este mes`;
 
-    const suma = (k, lista = filas) => lista.reduce((n, f) => n + f[k], 0);
+    // Sin conexión y sin aprobar: no suman; se avisa arriba. Si solo se ve una visita, la suya.
+    const pendientes = filas.filter((f) => f.por_aprobar_turnos);
+    const propiasPend = pendientes.filter((f) => !f.visitante);
+    const horasPend = (propiasPend.length ? propiasPend : pendientes).reduce((n, f) => n + f.por_aprobar_h, 0);
+    avisoPorAprobar(pendientes.length ? `${num(horasPend)} h por aprobar (no sumadas): ${pendientes.map((f) => f.nombre).join(', ')}` : '');
+
+    // Las visitas ya están en la fila de su local: no suman en los totales.
+    const propias = filas.filter((f) => !f.visitante);
+    const suma = (k, lista = propias) => lista.reduce((n, f) => n + f[k], 0);
     const total = { esperado: suma('esperado_h'), horario: suma('horario_h'), trabajado: suma('trabajado_h') };
     // La diferencia solo tiene sentido con contrato: quien no tiene ficha no suma ni resta.
-    const dif = suma('diferencia_h', filas.filter((f) => f.contrato_semanal_h));
+    const dif = suma('diferencia_h', propias.filter((f) => f.contrato_semanal_h));
     const fuera = filas.filter((f) => f.contrato_semanal_h && Math.abs(f.diferencia_h) >= 1).length;
     $('resumen').innerHTML = [
         ['Trabajadas', `${num(total.trabajado)} h`],
@@ -98,7 +120,9 @@ function pintar(inf) {
         return `<span class="${c}">${conSigno(f.diferencia_h)}</span>`;
     };
     const etiquetas = (f) => [
+        f.visitante ? `<span class="etiqueta e-gris">visita · se paga en ${esc(f.local_origen)}</span>` : '',
         f.sin_ficha ? '<span class="etiqueta e-gris">sin ficha</span>' : '',
+        f.por_aprobar_turnos ? `<span class="etiqueta e-ambar">${num(f.por_aprobar_h)} h por aprobar</span>` : '',
         f.turnos_abiertos ? `<span class="etiqueta e-ambar">${f.turnos_abiertos} sin cerrar</span>` : '',
     ].join('');
     const ausencias = (f) => f.ausencias_dias
@@ -110,7 +134,7 @@ function pintar(inf) {
     $('tabla').innerHTML = `<table>
         <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th>${hayEncima ? '<th title="Horas del horario validado por encima de su contrato, semana a semana. Jornada completa: extraordinarias. Media jornada: complementarias.">Por encima del contrato</th>' : ''}<th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
         <tbody>${filas.map((f) => `<tr>
-            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button></td>
+            <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button>${(f.otros_locales || []).map((o) => `<br><small>de ellas, ${num(o.trabajado_h)} h en ${esc(o.centro)}</small>`).join('')}</td>
             <td><b>${num(f.trabajado_h)}</b></td>
             <td>${num(f.esperado_h)}</td>
             <td>${celdaDif(f)}</td>

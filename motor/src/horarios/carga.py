@@ -33,7 +33,7 @@ def _trabajador(d: dict, local: str) -> Trabajador:
         preferencia=d.get("preferencia"),
         turno_preferido=tuple(tp) if tp else None,
         alta=date.fromisoformat(d["alta"]), baja=_fecha(d.get("baja")),
-        local=d.get("local", local),
+        local=d.get("local", local), solo=d.get("solo"),
     )
 
 

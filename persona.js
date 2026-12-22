@@ -64,7 +64,7 @@ function pintar() {
 
     const v = p.saldo?.vacaciones;
     $('saldo').innerHTML = v ? [
-        ['Vacaciones quedan', `${num(v.quedan)} de ${num(v.tocan)}`], ['Cogidas · planificadas', `${v.cogidas} · ${v.planificadas}`],
+        ['Vacaciones quedan', `${num(v.quedan)} de ${num(v.tocan)}${v.arrastre ? ` <small>(de ${new Date().getFullYear() - 1}: ${num(v.arrastre)} días)</small>` : ''}${v.arrastre_sin_confirmar ? ` <small>(de ${new Date().getFullYear() - 1}: por confirmar)</small>` : ''}`], ['Cogidas · planificadas', `${v.cogidas} · ${v.planificadas}`],
         ['Semanas · sueltos', `${v.semanas_completas} · ${v.sueltos}`],
     ].map(([t, x]) => `<div class="dato"><span>${t}</span><b>${x}</b></div>`).join('') : '<div class="vacio">Sin datos.</div>';
 
@@ -136,7 +136,8 @@ async function apuntar() {
 async function editarSaldo() {
     const anio = new Date().getFullYear();
     const vac = prompt(`Días de vacaciones de ${p.nombre} en ${anio}:`, p.saldo?.vacaciones.tocan ?? 30);
-    if (vac === null) return;
+    // Sin cambiarlo no se guarda: quedaría fijado y dejaría de ir en proporción al alta.
+    if (vac === null || vac === String(p.saldo?.vacaciones.tocan ?? 30)) return;
     const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: p.nombre, anio, vacaciones_dias: vac });
     toast(r.ok ? 'Guardado.' : (r.datos.error || 'No se ha podido guardar.'));
     if (r.ok) cargar();

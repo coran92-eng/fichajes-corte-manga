@@ -2,9 +2,11 @@ import { getDbClient } from "./_db.js";
 import {
   hashPin, esEncargadoOSuperior, pinYaEnUso, auditar, PIN_DIGITOS,
   guardarPinAdmin, hayPinAdmin, esPinAdmin, nivelDesdeReq, centroCanonico, prepararSesion, cuentaDesdeReq,
+  idDispositivo,
 } from "./_tareas-lib.js";
 import { quienPide, sinAcceso, mismoNombre } from "./_acceso.js";
 import crypto from "node:crypto";
+import { responderFallo } from './_vigilancia.js';
 
 const DEFAULTS = ['Albert','Maikel','Carlos','Jecko','Pol','Sonia','Nacho','Claudia'];
 
@@ -259,15 +261,20 @@ export default async function handler(req, res) {
         args
       });
 
+      let registrado;
       if (pin !== undefined) {
+        // Quién lo hizo: la cuenta propia por su nombre; con las claves compartidas, su nivel.
+        const por = cuentaDesdeReq(req)?.nombre || (nivelDesdeReq(req) === 'ADMIN' ? 'gerencia' : 'encargado');
+        const cuando = Date.now();
         await auditar(db, req, {
           tipo_evento: pinGenerado ? 'PIN_GENERADO' : 'PIN_CAMBIADO',
           entidad: 'empleados', entidad_id: nombre.trim(), empleado: nombre.trim(),
-        }).catch(() => {});
+          device_id: idDispositivo(req), payload: { hecho_por: por },
+        }).then(() => { registrado = { por, cuando }; }).catch((e) => console.error('Auditoría del PIN:', e));
       }
 
       // El PIN viaja en la respuesta una sola vez, para poder enseñárselo.
-      return res.status(200).json({ success: true, pin: pinGenerado || undefined });
+      return res.status(200).json({ success: true, pin: pinGenerado || undefined, registrado });
     }
     else if (req.method === "DELETE") {
       // Igual que el alta: borrar un empleado estaba al alcance de cualquiera.
@@ -288,7 +295,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'los empleados', error);
   }
 }

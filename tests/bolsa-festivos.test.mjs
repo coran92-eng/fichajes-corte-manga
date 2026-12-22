@@ -12,7 +12,7 @@ const { initSchema, emitirSesionResponsable, emitirSesionEmpleado } = await impo
 const { prepararEsquemaHorarios } = await import('../api/_horarios-esquema.js');
 const { msDeMadrid } = await import('../api/_reloj.js');
 const { atenderModulo } = await import('../api/_horarios-modulos.js');
-const { cargarFestivosOficiales, festivosDelCentro, bolsaDe, prepararBolsa } = await import('../api/_festivos.js');
+const { cargarFestivosOficiales, festivosDelCentro, bolsaDe, bolsasDelCentro, prepararBolsa } = await import('../api/_festivos.js');
 
 const db = baseDePrueba();
 const CM = 'Corte de Manga';
@@ -63,7 +63,7 @@ test('cada local tiene sus festivos oficiales; lo que ya estaba apuntado se resp
   assert.ok(cm.some((f) => f.fecha === '2026-09-24') && !mdr.some((f) => f.fecha === '2026-09-24'), 'la Mercè, solo Barcelona');
   assert.ok(mdr.some((f) => f.fecha === '2026-05-15') && !cm.some((f) => f.fecha === '2026-05-15'), 'San Isidro, solo Madrid');
   assert.ok(cm.some((f) => f.fecha === '2026-12-08') && mdr.some((f) => f.fecha === '2026-12-08'), 'la Inmaculada, los dos');
-  assert.equal(cm.length, 14 + 12, '14 en 2026 y los 12 ya oficiales de 2027');
+  assert.equal(cm.length, 14 + 14, '14 en 2026 y 14 en 2027 (con los dos locales)');
   const navidad = (await db.execute("SELECT nombre, modo, centros FROM horario_festivos WHERE fecha = '2026-12-25'")).rows[0];
   assert.deepEqual([navidad.nombre, navidad.modo, navidad.centros], ['Navidad', 'normal', '']);
   const antes = (await db.execute('SELECT COUNT(*) AS n FROM horario_festivos')).rows[0].n;
@@ -103,7 +103,7 @@ test('en Madrid cuentan los festivos de Madrid, no los de Barcelona', async () =
 });
 
 test('al apuntar una compensación que no le llega con su saldo, se avisa', async () => {
-  const r = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Jecko', desde: '2027-02-01', hasta: '2027-02-14', tipo: 'compensacion' } }, 'gestion');
+  const r = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Jecko', desde: '2027-02-01', hasta: '2027-02-21', tipo: 'compensacion' } }, 'gestion'); // 3 semanas = 15 días
   assert.equal(r.statusCode, 200);
   assert.ok(r.body.avisos.some((a) => /no le llega/i.test(a)), JSON.stringify(r.body.avisos));
 });
@@ -117,4 +117,37 @@ test('quién ve y quién toca la bolsa', async () => {
   assert.equal(suya.body.saldo_h, 106.5);
   const mis = await llamar(JECKO, { query: { mes: '2026-12' } }, 'mis-horas');
   assert.equal(mis.body.bolsa.saldo_h, 106.5, '«Mis horas» enseña su bolsa');
+});
+
+test('las bolsas de un local se leen de una vez: mismo resultado que persona a persona y menos de 40 consultas para 10', async () => {
+  const b = baseDePrueba();
+  const gente = Array.from({ length: 10 }, (_, i) => `P${i}`);
+  await crearEmpleados(b, gente.map((n) => [n, 'h']));
+  await initSchema(b);
+  await prepararEsquemaHorarios(b, { forzar: true });
+  await b.execute(`CREATE TABLE IF NOT EXISTS fichajes (id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT NOT NULL, tipo TEXT NOT NULL,
+    fecha TEXT NOT NULL, hora TEXT NOT NULL, timestamp INTEGER NOT NULL, centro TEXT NOT NULL DEFAULT '', corregido INTEGER NOT NULL DEFAULT 0)`);
+  await prepararBolsa(b);
+  await cargarFestivosOficiales(b);
+  for (const [i, n] of gente.entries()) {
+    await b.execute({ sql: 'INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato, activo) VALUES (?, ?, ?, ?, 1)', args: [n, CM, 'sala', 20 + i * 2] });
+    for (const [t, f, h] of [['entrada', '2026-12-08', '18:00'], ['salida', '2026-12-09', '01:00'], ['entrada', '2026-12-25', '10:00'], ['inicio_descanso', '2026-12-25', '12:00'], ['fin_descanso', '2026-12-25', '12:30'], ['salida', '2026-12-25', `1${i % 8}:00`], ['entrada', '2026-12-26', '10:00']]) {
+      await b.execute({ sql: 'INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES (?, ?, ?, ?, ?, ?)', args: [n, t, f, h, msDeMadrid(f, h), CM] });
+    }
+    await b.execute({ sql: "INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES (?, '2026-12-14', '2026-12-18', 'compensacion')", args: [n] });
+    await b.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES (?, ?, '2026-12-14', '10:00', '19:00', 'x', 'validado', 1)", args: [n, CM] });
+    await b.execute({ sql: "INSERT INTO festivos_movimientos (empleado, fecha, horas, tipo, nota, creado_en) VALUES (?, '2026-12-20', ?, 'ajuste', 'x', 1)", args: [n, i] });
+    await b.execute({ sql: "INSERT INTO festivos_declaraciones (empleado, fecha, tipo, horas, estado, creado_en) VALUES (?, '2025-12-26', 'trabajado', 5, 'pendiente', 1)", args: [n] });
+  }
+  const sueltas = [];
+  for (const n of gente) {
+    const x = await bolsaDe(b, { nombre: n, ahora: AHORA });
+    sueltas.push([n, x.saldo_h, x.saldo_tras_planificado_h, x.generado_h, x.consumido_h]);
+  }
+  let consultas = 0;
+  const contar = (f) => (...a) => { consultas++; return f.apply(b, a); };
+  const contada = { execute: contar(b.execute), batch: contar(b.batch) };
+  const lote = await bolsasDelCentro(contada, CM, AHORA);
+  assert.deepEqual(lote.personas.map((x) => [x.nombre, x.saldo_h, x.saldo_tras_planificado_h, x.generado_h, x.consumido_h]), sueltas);
+  assert.ok(consultas < 40, `${consultas} consultas`);
 });

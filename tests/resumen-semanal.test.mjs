@@ -9,7 +9,7 @@ import { crearEmpleados, peticion, respuesta } from './ayuda.mjs';
 
 const url = 'file:' + join(mkdtempSync(join(tmpdir(), 'horarios-')), 'prueba.db');
 Object.assign(process.env, { TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: 'x', TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' });
-delete process.env.CRON_SECRET;
+process.env.CRON_SECRET = 'cron';
 delete process.env.TELEGRAM_EMPLEADOS_BOT_TOKEN;
 
 const { initSchema, getCentroCfg } = await import('../api/_tareas-lib.js');
@@ -39,7 +39,7 @@ test('el lunes, las horas esperadas son las de lunes a domingo (40 h, no 45,7)',
     return { ok: true, status: 200, json: async () => ({ ok: true, result: {} }) };
   });
   const res = respuesta();
-  await handler(peticion(), res);
+  await handler(peticion({ headers: { authorization: 'Bearer cron' } }), res);
   assert.deepEqual(res.body.fallos, []);
   const semanal = mensajes.find((m) => /Resumen de la semana/.test(m));
   assert.match(semanal, /Jecko: 40 h de 40$/m);

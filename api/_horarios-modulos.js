@@ -12,8 +12,9 @@
  */
 import {
   validarSesionEmpleado, nivelDesdeReq, esEncargadoOSuperior, telegramChatDeEmpleado,
-  prepararSesion, cuentaDesdeReq, pinNuevoParaCuenta, auditar,
+  prepararSesion, cuentaDesdeReq, pinNuevoParaCuenta, auditar, initSchema,
 } from './_tareas-lib.js';
+import { comprobarPublicacion } from './_reglas-semana.js';
 import { prepararTablaCuentas, filaACuenta } from './_cuentas.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
 import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana } from './_horarios-reglas.js';
@@ -36,7 +37,7 @@ import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovim
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
-import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, MAX_DIAS_REGISTRO } from './_registro.js';
+import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, borrarAusencia, MAX_DIAS_REGISTRO } from './_registro.js';
 
 // El reloj lo pueden pedir varios a la vez (GitHub, el iPad, cualquier móvil): como mucho una pasada cada 4 min.
 const RELOJ_CADA_MS = 4 * 60_000;
@@ -359,7 +360,13 @@ async function verGestion(db, q) {
     const semana = s.rows[0] ? { ...s.rows[0], resumen: jsonSeguro(s.rows[0].resumen) } : null;
     // Cómo va a cubrir el generador cada día (festivos, vísperas, días especiales).
     const dias = lunesValido(q.lunes) ? await tiposDeDia(db, centro, q.lunes) : [];
-    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas }];
+    const sinPublicar = lunesValido(q.lunes) ? (await db.execute({
+      sql: `SELECT semana, COUNT(*) AS n FROM horarios WHERE LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
+            AND fecha BETWEEN ? AND ? AND estado = 'pendiente' GROUP BY semana ORDER BY n DESC`,
+      args: [centro, q.lunes, sumarDiasIso(q.lunes, 6)],
+    })).rows[0] : null;
+    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas,
+      sinPublicar: sinPublicar ? { turnos: Number(sinPublicar.n), semana: String(sinPublicar.semana) } : null }];
   }
   if (q.que === 'fichas') {
     const f = await db.execute({ sql: 'SELECT * FROM horario_fichas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY activo DESC, empleado', args: [centro] });
@@ -482,6 +489,14 @@ function refuerzoEnFranjas(r = {}) {
   return { desde, hasta, area, personas };
 }
 
+const NOMBRE_AUSENCIA = {
+  vacaciones: { apuntada: 'vacaciones apuntadas', suya: 'sus vacaciones' },
+  baja: { apuntada: 'una baja apuntada', suya: 'su baja' },
+  compensacion: { apuntada: 'una compensación apuntada', suya: 'su compensación' },
+};
+const fechaCortaEs = (f) => new Date(`${f}T12:00:00Z`).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', timeZone: 'UTC' }).replace('.', '');
+const tramoAusencia = (a) => (a.hasta ? `del ${fechaCortaEs(a.desde)} al ${fechaCortaEs(a.hasta)}` : `desde el ${fechaCortaEs(a.desde)}, sin fecha de vuelta`);
+
 async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   const q = req.query || {};
   const b = req.body || {};
@@ -562,17 +577,29 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
   }
   if (q.que === 'restriccion') return guardarRestriccion(db, req, d);
   if (q.que === 'ausencia') {
-    if (req.method === 'DELETE') { await db.execute({ sql: 'DELETE FROM horario_ausencias WHERE id = ?', args: [Number(q.id) || 0] }); return [200, { ok: true }]; }
+    if (req.method === 'DELETE') { await borrarAusencia(db, req, q.id); return [200, { ok: true }]; }
     if (!b.empleado || !/^\d{4}-\d{2}-\d{2}$/.test(b.desde || '')) return [400, { error: 'Falta la persona o la fecha de inicio.' }];
     if (b.hasta && (!/^\d{4}-\d{2}-\d{2}$/.test(b.hasta) || b.hasta < b.desde)) return [400, { error: '«Hasta» no puede ser antes que «Desde».' }];
     const tipo = ['vacaciones', 'baja', 'compensacion'].includes(b.tipo) ? b.tipo : 'vacaciones';
     // Compensación de festivo: horas que gasta cada día (vacío = las de su turno ese día, o su contrato ÷ 5).
     const horasDia = tipo === 'compensacion' && b.horas_dia !== '' && b.horas_dia != null && Number(b.horas_dia) > 0 ? Number(b.horas_dia) : null;
     await prepararBolsa(db);
+    const pisadas = (await db.execute({
+      sql: `SELECT tipo, desde, hasta FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
+            AND desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde`,
+      args: [b.empleado, b.hasta || '9999-12-31', b.desde],
+    })).rows;
+    const repetida = pisadas.find((a) => a.tipo === tipo);
+    if (repetida) return [409, { error: `${String(b.empleado).trim()} ya tiene ${NOMBRE_AUSENCIA[tipo].apuntada} ${tramoAusencia(repetida)}. Quítala antes si quieres cambiar las fechas.` }];
     await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo, horas_dia) VALUES (?, ?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo, horasDia] });
     // La norma es que no libren dos a la vez: se apunta igual, pero se dice con quién coincide.
     let avisos = [];
     try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
+    // Encima de otra de distinto tipo: vale, pero cada día cuenta una sola vez (baja, luego compensación, luego vacaciones).
+    for (const a of pisadas) {
+      const gana = [tipo, a.tipo].includes('baja') ? 'baja' : 'compensación';
+      avisos.push(`Se pisa con ${NOMBRE_AUSENCIA[a.tipo]?.suya || 'otra ausencia'} ${tramoAusencia(a)}: esos días cuentan como ${gana}.`);
+    }
     if (tipo === 'compensacion') {
       try { avisos.push(...await avisoSaldoCompensacion(db, { empleado: b.empleado }, d.ahora())); } catch { /* sin datos */ }
     }
@@ -833,15 +860,74 @@ async function atenderAviso(db, body, d) {
     return [200, { ok: true }];
   }
   if (body.tipo === 'error') {
-    const motivo = String(body.error || '').slice(0, 300);
+    let motivo = String(body.error || '').slice(0, 300);
+    let semanas = lunes ? [lunes] : [];
+    let clave;
+    if (body.pasada) {
+      // El workflow entero ha fallado o se ha cortado: las semanas a medias se quedaron en «generando».
+      if (!semanas.length) {
+        semanas = (await db.execute({
+          sql: "SELECT lunes FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND estado = 'generando' ORDER BY lunes",
+          args: [centro],
+        })).rows.map((f) => String(f.lunes));
+      }
+      motivo = 'La pasada del motor ha fallado o se ha cortado. Se reintenta sola; si se repite, revisa la pestaña Actions de GitHub.';
+      // Una vez al día por local y semanas: el motor pasa cada 15 minutos.
+      clave = `motor_pasada:${centro}:${semanas.join(',')}:${fechaMadrid(d.ahora())}`;
+    }
+    const deQue = semanas.map(ddmm).join(' y ');
+    const titulo = deQue ? `No se pudo generar el horario del ${deQue}` : 'El motor de horarios ha fallado';
     await avisarGerencia(db, {
-      nivel: 'momento', tipo: 'motor_error', centro,
-      titulo: `No se pudo generar el horario del ${ddmm(lunes)}`, texto: motivo, url: '/horarios-gestion.html',
-      telegram: { html: `⚠️ <b>No se pudo generar</b> el horario de la semana del ${ddmm(lunes)}: ${escTelegram(motivo)}` },
+      nivel: 'momento', tipo: 'motor_error', centro, clave,
+      titulo, texto: motivo, url: '/horarios-gestion.html',
+      telegram: { html: `⚠️ <b>${titulo}</b> (${escTelegram(centro)}): ${escTelegram(motivo)}` },
     }, d);
     return [200, { ok: true }];
   }
   return [400, { error: 'Aviso desconocido' }];
+}
+
+// ── publicar ───────────────────────────────────────────────────────────────────────────────
+/**
+ * Las reglas de las personas sobre lo que se va a publicar. → { error, requiere_confirmacion, incidencias }.
+ * `error` se entiende solo: las pantallas que no saben confirmar enseñan eso.
+ */
+export async function revisarAntesDePublicar(db, que) {
+  let incidencias;
+  try {
+    await prepararEsquemaHorarios(db);
+    incidencias = await comprobarPublicacion(db, que);
+  } catch (e) {
+    console.error('Reglas al publicar:', e);
+    incidencias = [{ codigo: 'SIN_COMPROBAR', empleado: '', fecha: null, detalle: String(e.message || e),
+      texto: 'No se han podido comprobar las reglas de la semana.' }];
+  }
+  if (!incidencias.length) return { incidencias };
+  const primeras = incidencias.slice(0, 4).map((i) => i.texto).join(' · ');
+  const resto = incidencias.length > 4 ? ` · y ${incidencias.length - 4} más` : '';
+  return {
+    requiere_confirmacion: true, incidencias,
+    error: `Sin publicar: ${incidencias.length === 1 ? 'una regla sin cumplir' : `${incidencias.length} reglas sin cumplir`}. ${primeras}${resto}. `
+      + 'Corrígelo, o publícalo igualmente desde Horarios automáticos (abre la semana y «Validar y publicar»).',
+  };
+}
+
+/** Quién ha publicado a sabiendas, y con qué reglas sin cumplir. */
+export async function apuntarPublicacion(db, req, { ids, semana, centro }, incidencias) {
+  const evento = {
+    tipo_evento: 'HORARIO_PUBLICADO_CON_AVISOS', entidad: 'horarios', entidad_id: semana || (ids || []).join(','), centro,
+    payload: {
+      semana: semana || '', ids: ids || null, confirmado_por: nivelDesdeReq(req) === 'ADMIN' ? 'Gerencia' : 'Encargado',
+      reglas: incidencias.map(({ codigo, empleado, fecha, detalle }) => ({ codigo, empleado, fecha, detalle })),
+    },
+  };
+  try {
+    await auditar(db, req, evento);
+  } catch (e) {
+    if (!/no such table/i.test(String(e?.message))) throw e;
+    await initSchema(db);
+    await auditar(db, req, evento);
+  }
 }
 
 /** Al validar una semana en la pantalla de horarios: aviso a cada uno y la semana queda publicada. */
@@ -1018,13 +1104,22 @@ export async function atenderModulo(db, req, res, deps = {}) {
   }
 
   if (q.modulo === 'nominas') {
-    // Horas para nóminas: contrato, horario y trabajado por persona. Solo gerencia.
-    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    // Horas para nóminas: contrato, horario y trabajado por persona. El encargado solo recibe lo que ya
+    // veía en «Horas del mes» (lo previsto y lo trabajado), sin contratos, saldos ni el CSV.
+    const gerencia = nivelDesdeReq(req) === 'ADMIN';
+    if (!gerencia && (!esEncargadoOSuperior(req) || q.formato === 'csv')) return responder([403, { error: 'Solo gerencia.' }]);
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
     let informe;
     try { informe = await horasDelMes(db, { mes: q.mes, centro: q.centro, ahora: d.ahora() }); }
     catch (e) { return responder([400, { error: e.message }]); }
+    if (!gerencia) {
+      const ver = ['nombre', 'rol', 'horario_h', 'trabajado_h', 'turnos_abiertos', 'por_aprobar_h', 'visitante', 'local_origen'];
+      return responder([200, {
+        mes: informe.mes, centro: informe.centro, desde: informe.desde, hasta: informe.hasta, cerrado: informe.cerrado,
+        filas: informe.filas.map((f) => Object.fromEntries(ver.filter((k) => k in f).map((k) => [k, f[k]]))),
+      }]);
+    }
     if (q.formato === 'csv') {
       const nombre = `horas-${informe.mes}-${String(q.centro).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -1080,7 +1175,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
     if (req.method === 'PUT' && q.accion === 'saldo') {
       if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia cambia los saldos.' }]);
-      return responder(await guardarSaldo(db, req.body || {}, d.ahora()));
+      return responder(await guardarSaldo(db, req.body || {}, d.ahora(), req));
     }
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
@@ -1238,7 +1333,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
         if (!r.enviados) return responder([404, { error: 'No tienes los avisos activados en ningún móvil. Toca «Activar avisos».' }]);
         return responder([200, { enviados: r.enviados }]);
       }
-      if (req.method === 'POST') { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); return responder([200, { ok: true }]); }
+      if (req.method === 'POST') {
+        try { await guardarSuscripcion(db, emp.nombre, req.body?.suscripcion); } catch (e) { return responder([400, { error: e.message }]); }
+        return responder([200, { ok: true }]);
+      }
       if (req.method === 'DELETE') { await borrarSuscripcion(db, String(req.body?.endpoint || q.endpoint || '')); return responder([200, { ok: true }]); }
     }
     if (q.modulo === 'preferencias' && req.method === 'PUT') return responder(await guardarPreferencias(db, emp, req.body));

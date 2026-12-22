@@ -7,6 +7,7 @@ import { avisarGerencia } from "./_avisos.js";
 import { msDeMadrid } from "./_reloj.js";
 import { prepararRegistro } from "./_registro.js";
 import { auditar, nivelDesdeReq } from "./_tareas-lib.js";
+import { responderFallo } from './_vigilancia.js';
 
 const TIPOS_SOLICITUD = ['modificar', 'crear', 'eliminar'];
 const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
@@ -220,29 +221,111 @@ export async function resolverSolicitud(db, id, estado, notaAdmin = '', por = ''
   return { ok: true, sol };
 }
 
+export async function prepararSolicitudes(db) {
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS solicitudes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      empleado TEXT NOT NULL,
+      centro TEXT NOT NULL DEFAULT '',
+      tipo_solicitud TEXT NOT NULL,
+      fichaje_id INTEGER,
+      tipo_fichaje TEXT NOT NULL,
+      fecha TEXT NOT NULL,
+      hora_original TEXT NOT NULL DEFAULT '',
+      hora_propuesta TEXT NOT NULL DEFAULT '',
+      motivo TEXT NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'pendiente',
+      nota_admin TEXT NOT NULL DEFAULT '',
+      creado_en INTEGER NOT NULL,
+      resuelto_en INTEGER
+    )
+  `);
+}
+
+const faltanCampos = (d) => !d.empleado || !d.tipo_solicitud || !d.tipo_fichaje || !d.fecha || !d.motivo;
+
+/**
+ * Valida, guarda y avisa de una solicitud de corrección. La usan el POST de abajo y el bot del equipo,
+ * para que las dos vías exijan lo mismo. Quién puede pedirla lo comprueba cada llamador.
+ * Devuelve { ok: true, id, centro } o { ok: false, status, error }.
+ */
+export async function crearSolicitud(db, datos, { via = '' } = {}) {
+  const {
+    empleado, centro = '', tipo_solicitud, fichaje_id = null, tipo_fichaje, fecha,
+    hora_original = '', hora_propuesta = '', motivo,
+  } = datos;
+  if (faltanCampos(datos)) return { ok: false, status: 400, error: "Faltan campos requeridos" };
+  if (!TIPOS_SOLICITUD.includes(tipo_solicitud)) {
+    return { ok: false, status: 400, error: "tipo_solicitud no válido" };
+  }
+  if (!TIPOS_FICHAJE.includes(tipo_fichaje)) {
+    return { ok: false, status: 400, error: "tipo_fichaje no válido" };
+  }
+  if ((tipo_solicitud === 'crear' || tipo_solicitud === 'modificar') && !hora_propuesta) {
+    return { ok: false, status: 400, error: "Falta la hora propuesta" };
+  }
+
+  // Lo escrito acaba en la pantalla de gerencia y en el registro: nada raro.
+  if (!esFecha(fecha)) {
+    return { ok: false, status: 400, error: "Fecha no válida (AAAA-MM-DD)" };
+  }
+  if ([hora_propuesta, hora_original].some((h) => h && !HORA_VALIDA.test(String(h)))) {
+    return { ok: false, status: 400, error: "Hora no válida (HH:MM)" };
+  }
+  if (typeof motivo !== 'string' || motivo.length > MOTIVO_MAX) {
+    return { ok: false, status: 400, error: `El motivo puede tener como mucho ${MOTIVO_MAX} caracteres` };
+  }
+  if (fichaje_id != null) {
+    if (!/^\d+$/.test(String(fichaje_id))) return { ok: false, status: 400, error: "fichaje_id no válido" };
+    const fichaje = await leerFichaje(db, Number(fichaje_id));
+    if (!fichaje || !mismo(fichaje.empleado, empleado)) {
+      return { ok: false, status: 403, error: "Ese fichaje no es tuyo o ya no existe." };
+    }
+  }
+
+  const centroResuelto = await centroDeEmpleado(db, empleado, centro);
+
+  const result = await db.execute({
+    sql: `INSERT INTO solicitudes
+      (empleado, centro, tipo_solicitud, fichaje_id, tipo_fichaje, fecha, hora_original, hora_propuesta, motivo, estado, creado_en)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`,
+    args: [
+      empleado, centroResuelto, tipo_solicitud, fichaje_id, tipo_fichaje, fecha,
+      hora_original, hora_propuesta, motivo, Date.now(),
+    ],
+  });
+
+  // Toda solicitud de corrección avisa: es el empleado pidiendo que
+  // alguien con acceso al panel revise y apruebe o rechace un fichaje.
+  const campo = String(tipo_fichaje).replace(/_/g, ' ');
+  const verbo = tipo_solicitud === 'crear'
+    ? `crear un fichaje de ${campo} el ${fecha} a las ${hora_propuesta}`
+    : tipo_solicitud === 'modificar'
+      ? `corregir su ${campo} del ${fecha}` + (hora_original
+          ? ` (${hora_original} → ${hora_propuesta})`
+          : ` a las ${hora_propuesta}`)
+      : `eliminar su ${campo} del ${fecha}` + (hora_original ? ` (${hora_original})` : '');
+
+  await avisarGerencia(db, {
+    nivel: 'momento', tipo: 'correccion', centro: centroResuelto,
+    titulo: `${empleado} pide ${verbo.split(' ')[0]} un fichaje`,
+    texto: `Quiere ${verbo}. Motivo: ${motivo}`, url: '/hoy.html',
+    telegram: { html: conEnlacePanel(
+      `✏️ <b>${escTelegram(empleado)}</b> ha pedido ${escTelegram(verbo)} en ${escTelegram(centroResuelto || 'la app')}${via}.\n`
+      + `Motivo: ${escTelegram(motivo)}`,
+      centroResuelto
+    ) },
+  });
+
+  return { ok: true, id: result.lastInsertRowid.toString(), centro: centroResuelto };
+}
+
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
     await prepararSesion(db, req);   // cuentas de gerencia propias (api/_cuentas.js)
 
-    await db.execute(`
-      CREATE TABLE IF NOT EXISTS solicitudes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        empleado TEXT NOT NULL,
-        centro TEXT NOT NULL DEFAULT '',
-        tipo_solicitud TEXT NOT NULL,
-        fichaje_id INTEGER,
-        tipo_fichaje TEXT NOT NULL,
-        fecha TEXT NOT NULL,
-        hora_original TEXT NOT NULL DEFAULT '',
-        hora_propuesta TEXT NOT NULL DEFAULT '',
-        motivo TEXT NOT NULL,
-        estado TEXT NOT NULL DEFAULT 'pendiente',
-        nota_admin TEXT NOT NULL DEFAULT '',
-        creado_en INTEGER NOT NULL,
-        resuelto_en INTEGER
-      )
-    `);
+    await prepararSolicitudes(db);
 
     try {
       await db.execute("ALTER TABLE fichajes ADD COLUMN corregido INTEGER NOT NULL DEFAULT 0");
@@ -292,7 +375,7 @@ export default async function handler(req, res) {
         motivo,
       } = req.body;
 
-      if (!empleado || !tipo_solicitud || !tipo_fichaje || !fecha || !motivo) {
+      if (faltanCampos(req.body)) {
         return res.status(400).json({ error: "Faltan campos requeridos" });
       }
       // Antes cualquiera, sin sesión, podía pedir correcciones en nombre de
@@ -303,69 +386,11 @@ export default async function handler(req, res) {
       if (quien.rol === 'empleado' && quien.nombre.trim().toLowerCase() !== String(empleado).trim().toLowerCase()) {
         return res.status(403).json({ error: "Solo puedes pedir correcciones de tus propios fichajes." });
       }
-      if (!TIPOS_SOLICITUD.includes(tipo_solicitud)) {
-        return res.status(400).json({ error: "tipo_solicitud no válido" });
-      }
-      if (!TIPOS_FICHAJE.includes(tipo_fichaje)) {
-        return res.status(400).json({ error: "tipo_fichaje no válido" });
-      }
-      if ((tipo_solicitud === 'crear' || tipo_solicitud === 'modificar') && !hora_propuesta) {
-        return res.status(400).json({ error: "Falta la hora propuesta" });
-      }
-
-      // Lo escrito acaba en la pantalla de gerencia y en el registro: nada raro.
-      if (!esFecha(fecha)) {
-        return res.status(400).json({ error: "Fecha no válida (AAAA-MM-DD)" });
-      }
-      if ([hora_propuesta, hora_original].some((h) => h && !HORA_VALIDA.test(String(h)))) {
-        return res.status(400).json({ error: "Hora no válida (HH:MM)" });
-      }
-      if (typeof motivo !== 'string' || motivo.length > MOTIVO_MAX) {
-        return res.status(400).json({ error: `El motivo puede tener como mucho ${MOTIVO_MAX} caracteres` });
-      }
-      if (fichaje_id != null) {
-        if (!/^\d+$/.test(String(fichaje_id))) return res.status(400).json({ error: "fichaje_id no válido" });
-        const fichaje = await leerFichaje(db, Number(fichaje_id));
-        if (!fichaje || !mismo(fichaje.empleado, empleado)) {
-          return res.status(403).json({ error: "Ese fichaje no es tuyo o ya no existe." });
-        }
-      }
-
-      const centroResuelto = await centroDeEmpleado(db, empleado, centro);
-
-      const result = await db.execute({
-        sql: `INSERT INTO solicitudes
-          (empleado, centro, tipo_solicitud, fichaje_id, tipo_fichaje, fecha, hora_original, hora_propuesta, motivo, estado, creado_en)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`,
-        args: [
-          empleado, centroResuelto, tipo_solicitud, fichaje_id, tipo_fichaje, fecha,
-          hora_original, hora_propuesta, motivo, Date.now(),
-        ],
+      const r = await crearSolicitud(db, {
+        empleado, centro, tipo_solicitud, fichaje_id, tipo_fichaje, fecha, hora_original, hora_propuesta, motivo,
       });
-
-      // Toda solicitud de corrección avisa: es el empleado pidiendo que
-      // alguien con acceso al panel revise y apruebe o rechace un fichaje.
-      const campo = String(tipo_fichaje).replace(/_/g, ' ');
-      const verbo = tipo_solicitud === 'crear'
-        ? `crear un fichaje de ${campo} el ${fecha} a las ${hora_propuesta}`
-        : tipo_solicitud === 'modificar'
-          ? `corregir su ${campo} del ${fecha}` + (hora_original
-              ? ` (${hora_original} → ${hora_propuesta})`
-              : ` a las ${hora_propuesta}`)
-          : `eliminar su ${campo} del ${fecha}` + (hora_original ? ` (${hora_original})` : '');
-
-      await avisarGerencia(db, {
-        nivel: 'momento', tipo: 'correccion', centro: centroResuelto,
-        titulo: `${empleado} pide ${verbo.split(' ')[0]} un fichaje`,
-        texto: `Quiere ${verbo}. Motivo: ${motivo}`, url: '/hoy.html',
-        telegram: { html: conEnlacePanel(
-          `✏️ <b>${escTelegram(empleado)}</b> ha pedido ${escTelegram(verbo)} en ${escTelegram(centroResuelto || 'la app')}.\n`
-          + `Motivo: ${escTelegram(motivo)}`,
-          centroResuelto
-        ) },
-      });
-
-      return res.status(201).json({ success: true, id: result.lastInsertRowid.toString() });
+      if (!r.ok) return res.status(r.status).json({ error: r.error });
+      return res.status(201).json({ success: true, id: r.id });
     }
     else if (req.method === "PUT") {
       // Aprobar o rechazar una solicitud inserta/modifica/borra fichajes de
@@ -387,7 +412,6 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: "Method not allowed" });
     }
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'las correcciones', error);
   }
 }

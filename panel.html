@@ -8,10 +8,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#111827">
     <title>Cómo va el bar</title>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/vendor/lucide.js" defer></script>
     <script src="auth-cliente.js"></script>
+    <script src="/sesion-volver.js"></script>
     <script>
-        const TOKEN = sessionStorage.getItem('adminToken') || '';
+        // También el encargado: con la cabecera vacía el panel le cerraba la sesión.
+        const TOKEN = sessionStorage.getItem('adminToken') || sessionStorage.getItem('encargadoToken') || '';
         exigirSesion('login.html');
     </script>
     <style>
@@ -235,25 +237,6 @@ function difMin(a, b) {
 }
 const horas = m => Math.round(m / 6) / 10;   // minutos → horas con un decimal
 const fmtH = h => `${String(h).replace('.', ',')} h`;
-
-/** Minutos realmente trabajados, descontando descansos. Un turno sin cerrar
- *  no suma: inventarle una salida falsearía las horas. */
-function minutosTrabajados(eventos) {
-    let ent = null, desc = null, restar = 0, total = 0, abierto = false;
-    for (const f of eventos) {
-        const ts = Number(f.timestamp);
-        if (f.tipo === 'entrada') { ent = ts; desc = null; restar = 0; }
-        else if (f.tipo === 'inicio_descanso') { if (ent !== null) desc = ts; }
-        else if (f.tipo === 'fin_descanso') { if (desc !== null) { restar += ts - desc; desc = null; } }
-        else if (f.tipo === 'salida' && ent !== null) {
-            if (desc !== null) { restar += ts - desc; desc = null; }
-            total += Math.max(0, (ts - ent - restar) / 60000);
-            ent = null; restar = 0;
-        }
-    }
-    if (ent !== null) abierto = true;
-    return { minutos: total, abierto };
-}
 
 /**
  * Devuelve {datos, fallo}. Un mensaje de error que no dice qué ha fallado
@@ -574,14 +557,14 @@ function pintar(d, avisos = [], tiempos = null) {
                 <span class="pers-dato">${g.descansoAbierto
                     ? '<span class="tag ojo">descanso sin cerrar</span>'
                     : g.descansos.length
-                        ? `<span class="tag">descanso ${g.descansoMin} min</span>`
+                        ? `<span class="tag">descanso ${esc(g.descansoMin)} min</span>`
                         : '<span class="tag ojo">sin descanso</span>'}</span>
                 <span class="pers-dato">${g.abierto ? '<span class="tag mal">sin cerrar</span>' : fmtH(horas(g.minutos))}</span>
             </div>`).join('');
 
         return `
         <div class="dia ${color}">
-            <div class="dia-cab" data-dia="${x.fecha}" role="button" tabindex="0">
+            <div class="dia-cab" data-dia="${esc(x.fecha)}" role="button" tabindex="0">
                 <span class="dia-nombre">${nom}${x.esHoy ? ' · hoy' : ''}</span>
                 <span class="dia-horas">${fmtH(horas(x.minutos))}</span>
                 ${x.minPrev ? `<span class="dia-prev">previsto ${fmtH(horas(x.minPrev))}</span>` : ''}
@@ -589,7 +572,7 @@ function pintar(d, avisos = [], tiempos = null) {
             </div>
             <div class="dia-tags">${tags.join('')}</div>
             <div class="barra-h"><span style="width:${Math.round(x.minutos / maxMin * 100)}%"></span></div>
-            ${gente ? `<div class="dia-gente" id="g-${x.fecha}">${gente}</div>` : ''}
+            ${gente ? `<div class="dia-gente" id="g-${esc(x.fecha)}">${gente}</div>` : ''}
         </div>`;
     }).join('');
 
@@ -634,7 +617,7 @@ function pintar(d, avisos = [], tiempos = null) {
 /** "19:00 → 19:04  +4" con el color según se pase o no de la tolerancia. */
 function marcaHora(letra, prev, real, dif, tolerancia) {
     if (!prev && !real) return `<span class="tag">${letra} —</span>`;
-    const cuerpo = prev && real ? `${prev}→${real}` : (real || `${prev}→—`);
+    const cuerpo = esc(prev && real ? `${prev}→${real}` : (real || `${prev}→—`));
     if (dif === null || dif === undefined) return `<span class="tag">${letra} ${cuerpo}</span>`;
     const fuera = Math.abs(dif) > tolerancia;
     const signo = dif > 0 ? '+' : '';
@@ -787,17 +770,17 @@ async function cargarTareasSemana() {
             <div class="tf">
                 <span class="tf-nom">${esc(t.nombre)}${t.criticidad === 'BLOQUEANTE' ? ' <span class="tag mal">imprescindible</span>' : ''}</span>
                 <span class="tf-quien">${t.completada_por ? esc(t.completada_por) : '—'}</span>
-                <span class="tag ${ETIQUETA_ESTADO[t.estado] || ''}">${TEXTO_ESTADO[t.estado] || t.estado}</span>
+                <span class="tag ${ETIQUETA_ESTADO[t.estado] || ''}">${esc(TEXTO_ESTADO[t.estado] || t.estado)}</span>
             </div>`).join('');
 
         return `
         <div class="dia ${color}">
-            <div class="dia-cab" data-tdia="${d.fecha}" role="button" tabindex="0">
+            <div class="dia-cab" data-tdia="${esc(d.fecha)}" role="button" tabindex="0">
                 <span class="dia-nombre">${nom}${d.esHoy ? ' · hoy' : ''}</span>
                 ${d.tareas.length ? '<span class="dia-flecha">▾</span>' : ''}
             </div>
             <div class="dia-tags">${tags.join('')}</div>
-            ${filas ? `<div class="dia-gente" id="td-${d.fecha}">${filas}</div>` : ''}
+            ${filas ? `<div class="dia-gente" id="td-${esc(d.fecha)}">${filas}</div>` : ''}
         </div>`;
     }).join('');
 
@@ -831,7 +814,7 @@ async function cargarFotos() {
     }
 
     cont.innerHTML = `<div class="fotos-grid">${fotos.map(f => `
-        <button type="button" class="foto-tile${f.sospechosa ? ' sospechosa' : ''}" data-id="${f.id}"
+        <button type="button" class="foto-tile${f.sospechosa ? ' sospechosa' : ''}" data-id="${esc(f.id)}"
                 title="${esc(f.tarea)} · ${esc(f.empleado || '—')} · ${esc(f.fecha_operativa)}">
             ${f.sospechosa ? '<span class="foto-flag">sin verificar</span>' : ''}
         </button>`).join('')}</div>`;

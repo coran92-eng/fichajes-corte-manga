@@ -406,11 +406,19 @@ $('acciones').addEventListener('click', async (e) => {
     if (b.hasAttribute('data-validar')) {
         if (!confirm(`¿Validar y publicar la semana del ${fechaCorta(datos.lunes)}? A cada uno le llegará su horario.`)) return;
         b.disabled = true;
-        const r = await fetch('/api/horarios', {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ semana: semanaIso(datos.lunes), centro: datos.centro, estado: 'validado' }),
-        }).catch(() => null);
-        const d = r ? await r.json().catch(() => ({})) : {};
+        const publicar = async (confirmar) => {
+            const r = await fetch('/api/horarios', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ semana: semanaIso(datos.lunes), centro: datos.centro, estado: 'validado', confirmar }),
+            }).catch(() => null);
+            return [r, r ? await r.json().catch(() => ({})) : {}];
+        };
+        let [r, d] = await publicar(false);
+        if (d.requiere_confirmacion) {
+            const lista = d.incidencias.slice(0, 8).map((i) => `• ${i.texto}`).join('\n') + (d.incidencias.length > 8 ? `\n• y ${d.incidencias.length - 8} más` : '');
+            if (!confirm(`Sin publicar todavía: hay reglas sin cumplir.\n\n${lista}\n\n¿Publicar igualmente? Queda apuntado quién lo confirma.`)) { b.disabled = false; return; }
+            [r, d] = await publicar(true);
+        }
         if (!r || !r.ok) alert(d.error || 'No se ha podido validar.');
         cargar();
     }

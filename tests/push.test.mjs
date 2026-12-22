@@ -4,7 +4,7 @@ import { baseDePrueba } from './ayuda.mjs';
 import { prepararEsquemaHorarios } from '../api/_horarios-esquema.js';
 import { enviarPush, guardarSuscripcion } from '../api/_push.js';
 
-const sub = (n) => ({ endpoint: `https://push.example/${n}`, keys: { p256dh: `p${n}`, auth: `a${n}` } });
+const sub = (n) => ({ endpoint: `https://fcm.googleapis.com/${n}`, keys: { p256dh: `p${n}`, auth: `a${n}` } });
 
 test('los avisos llegan a quien toca y las suscripciones caducadas se borran', async () => {
   const db = baseDePrueba();
@@ -19,9 +19,9 @@ test('los avisos llegan a quien toca y las suscripciones caducadas se borran', a
   };
   const r = await enviarPush(db, [' paola'], { titulo: 'Ya está tu horario', cuerpo: '', url: '/' }, { enviar });
   assert.deepEqual(r, { enviados: 1, borrados: 1 });
-  assert.deepEqual(llegan, [['https://push.example/1', 'Ya está tu horario']]);
+  assert.deepEqual(llegan, [['https://fcm.googleapis.com/1', 'Ya está tu horario']]);
   const quedan = await db.execute('SELECT endpoint FROM push_suscripciones ORDER BY endpoint');
-  assert.deepEqual(quedan.rows.map((f) => f.endpoint), ['https://push.example/1', 'https://push.example/3']);
+  assert.deepEqual(quedan.rows.map((f) => f.endpoint), ['https://fcm.googleapis.com/1', 'https://fcm.googleapis.com/3']);
   const todos = await enviarPush(db, 'todos', { titulo: 'Plazo abierto' }, { enviar });
   assert.equal(todos.enviados, 2);
 });

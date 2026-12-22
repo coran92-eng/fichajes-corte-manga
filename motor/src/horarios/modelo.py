@@ -171,6 +171,7 @@ class Turno:
 @dataclass(frozen=True)
 class Historial:
     turnos_semana_anterior: tuple[Turno, ...] = ()
+    turnos_semana_siguiente: tuple[Turno, ...] = ()  # solo su lunes: descanso de 12 h desde el domingo
     fines_trabajados: dict[str, int] = field(default_factory=dict)
     domingos_libres_3_semanas: dict[str, int] = field(default_factory=dict)
 
@@ -192,6 +193,11 @@ class DatosSemana:
     disponibilidad: tuple[Disponibilidad, ...] = ()
     horas_mas_pedidas: dict[str, float] = field(default_factory=dict)
     horas_mas_anio: dict[str, float] = field(default_factory=dict)
+    # Turnos de la semana que no se rehacen (a mano o publicados): el generador cuenta con ellos. Los de
+    # alguien que no está en la plantilla van con extra=True.
+    fijos: tuple[Turno, ...] = ()
+    # (persona, día) con un turno puesto a mano y rechazado: ahí no se le pone otro.
+    vetados: frozenset[tuple[str, date]] = frozenset()
 
     @property
     def dias(self) -> tuple[date, ...]:

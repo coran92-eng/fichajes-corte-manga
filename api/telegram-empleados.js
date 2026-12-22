@@ -52,7 +52,7 @@ import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, fechaOperativaDe, epochDesdeLocal, auditar,
   identificarPorPin, identificarPorTelegramChatId, vincularTelegram, desvincularTelegram,
-  minutosTrabajados, esDelRol, generarInstancias, marcarVencidas, turnoAbierto, estaEnDescanso,
+  esDelRol, generarInstancias, marcarVencidas, turnoAbierto, estaEnDescanso,
   hayUbicacionConfigurada, distanciaMetros, centroDeEmpleado, DENOMINACIONES,
 } from "./_tareas-lib.js";
 import {
@@ -60,7 +60,12 @@ import {
   crearApertura as cajaCrearApertura, confirmarApertura as cajaConfirmarApertura,
   guardarCierre as cajaGuardarCierre,
 } from "./caja.js";
-import { avisarGerencia } from './_avisos.js';
+import { avisarGerencia, avisarSeguidores } from './_avisos.js';
+import { minutosTrabajadosDe } from './_nominas.js';
+import { msDeMadrid } from './_reloj.js';
+import { avisarLlegadaTarde } from './_puntualidad.js';
+import { crearSolicitud, prepararSolicitudes } from './solicitudes.js';
+import { claveIgual, registrarFallo } from './_vigilancia.js';
 import { avisarEmpleado, hayBotEmpleadosConfigurado, responderCallbackEmpleado } from "./_telegram-empleados.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 
@@ -266,18 +271,8 @@ async function responderHoras(db, empleado, chatId, cfg) {
   const inicioSemana = lunesDe(hoy);
   const inicioMes = `${hoy.slice(0, 7)}-01`;
 
-  async function minutosDesde(fechaDesdeISO) {
-    const desdeTs = epochDesdeLocal(fechaDesdeISO, cfg.inicio_jornada, cfg.zona_horaria);
-    const f = await db.execute({
-      sql: `SELECT tipo, timestamp FROM fichajes
-            WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
-              AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
-              AND timestamp >= ?
-            ORDER BY timestamp ASC`,
-      args: [empleado.nombre, empleado.centro || '', desdeTs],
-    });
-    return minutosTrabajados(f.rows);
-  }
+  // La misma cuenta que «Mis horas»: días de calendario y en cualquier local.
+  const minutosDesde = (fecha) => minutosTrabajadosDe(db, { nombre: empleado.nombre, desde: msDeMadrid(fecha, '00:00'), hasta: Date.now() + 1 });
 
   const horas = m => (m / 60).toFixed(1).replace('.', ',');
   const minSemana = await minutosDesde(inicioSemana);
@@ -524,7 +519,8 @@ async function guardarFichajePendiente(db, chatId, tipo) {
 
 async function limpiarFichajePendiente(db, chatId) {
   await initFichajePendiente(db);
-  await db.execute({ sql: `DELETE FROM telegram_fichaje_pendiente WHERE chat_id = ?`, args: [String(chatId)] });
+  const r = await db.execute({ sql: `DELETE FROM telegram_fichaje_pendiente WHERE chat_id = ?`, args: [String(chatId)] });
+  return r.rowsAffected > 0;
 }
 
 /** "10/09/2026" y "14:32:07" en la zona horaria del centro. */
@@ -597,8 +593,18 @@ async function ficharPorUbicacion(db, req, empleado, chatId, message) {
   }
   const tipo = p.rows[0].tipo;
 
-  if (message.forward_date || message.forward_origin || message.forward_from) {
+  if (message.forward_date || message.forward_origin || message.forward_from || message.forward_from_chat
+    || message.forward_sender_name || message.is_automatic_forward) {
     await avisarEmpleado(chatId, '❌ Esa ubicación viene reenviada, no compartida ahora mismo. No se ha registrado el fichaje.');
+    return;
+  }
+  if (message.venue || message.via_bot) {
+    await avisarEmpleado(chatId, '❌ Eso es un sitio elegido de una lista, no dónde estás. Envía tu ubicación actual. No se ha registrado el fichaje.');
+    return;
+  }
+  // Un mensaje que llega tarde ficharía a una hora en la que quizá ya no estabas.
+  if (message.date && Date.now() - message.date * 1000 > 5 * 60_000) {
+    await avisarEmpleado(chatId, '❌ Esa ubicación es de hace rato. Envíala de nuevo. No se ha registrado el fichaje.');
     return;
   }
 
@@ -612,6 +618,14 @@ async function ficharPorUbicacion(db, req, empleado, chatId, message) {
   if (!hayUbicacionConfigurada(cfg)) {
     await limpiarFichajePendiente(db, chatId);
     await avisarEmpleado(chatId, 'El fichaje por Telegram ya no está activado para tu centro.');
+    return;
+  }
+
+  // La misma regla que la app. Un punto puesto a mano en el mapa no trae precisión.
+  const precision = Number(message.location.horizontal_accuracy);
+  if (!(precision > 0) || precision > Math.max(100, cfg.radio_fichaje_m)) {
+    await avisarEmpleado(chatId, '❌ Esa ubicación no dice lo bastante bien dónde estás (un punto elegido en el mapa no vale). '
+      + 'Activa la ubicación precisa y toca 📎 → Ubicación → Compartir mi ubicación en tiempo real. No se ha registrado el fichaje.');
     return;
   }
 
@@ -635,7 +649,8 @@ async function ficharPorUbicacion(db, req, empleado, chatId, message) {
     return;
   }
 
-  await limpiarFichajePendiente(db, chatId);
+  // Dos ubicaciones a la vez: solo ficha la que se lleva el pendiente.
+  if (!await limpiarFichajePendiente(db, chatId)) return;
 
   const ahora = Date.now();
   const { fecha, hora } = fechaYHoraLocal(ahora, cfg.zona_horaria);
@@ -663,58 +678,31 @@ async function ficharPorUbicacion(db, req, empleado, chatId, message) {
     titulo: `${empleado.nombre} fichó su ${VERBO_CORTO[tipo]} por Telegram`,
     texto: `A las ${hora.slice(0, 5)}, a ${distanciaRedondeada} m del local.`, url: '/panel.html',
   });
+  // Igual que al fichar en la app: parte a quien sigue a la persona y aviso si llega tarde.
+  await avisarSeguidores(db, { empleado: empleado.nombre, centro, tipo, hora, detalle: 'por Telegram' });
+  if (tipo === 'entrada') {
+    try { await avisarLlegadaTarde(db, { empleado: empleado.nombre, centro, timestamp: ahora }); } catch (e) {
+      console.error('Aviso de llegada tarde:', e);
+      await registrarFallo(db, 'el aviso de llegada tarde', e);
+    }
+  }
 }
 
 // ── Solicitud de corrección de fichaje desde el chat ──────────
 const TIPOS_FICHAJE_CORREGIR = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
 
-async function initSolicitudes(db) {
-  // Copia exacta del esquema de api/solicitudes.js: cualquiera de las dos
-  // rutas puede ser la primera en tocar esta tabla.
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS solicitudes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      empleado TEXT NOT NULL,
-      centro TEXT NOT NULL DEFAULT '',
-      tipo_solicitud TEXT NOT NULL,
-      fichaje_id INTEGER,
-      tipo_fichaje TEXT NOT NULL,
-      fecha TEXT NOT NULL,
-      hora_original TEXT NOT NULL DEFAULT '',
-      hora_propuesta TEXT NOT NULL DEFAULT '',
-      motivo TEXT NOT NULL,
-      estado TEXT NOT NULL DEFAULT 'pendiente',
-      nota_admin TEXT NOT NULL DEFAULT '',
-      creado_en INTEGER NOT NULL,
-      resuelto_en INTEGER
-    )
-  `);
-}
-
-/** Núcleo compartido por la vía directa (una línea) y el asistente guiado. */
+/** Núcleo compartido por la vía directa (una línea) y el asistente guiado. Mismas reglas que la app. */
 async function guardarSolicitudCorreccion(db, req, empleado, chatId, fecha, tipoFichaje, hora, motivo) {
-  await initSolicitudes(db);
-  const centro = empleado.centro || '';
-  const r = await db.execute({
-    sql: `INSERT INTO solicitudes (empleado, centro, tipo_solicitud, tipo_fichaje, fecha, hora_propuesta, motivo, estado, creado_en)
-          VALUES (?, ?, 'modificar', ?, ?, ?, ?, 'pendiente', ?)`,
-    args: [empleado.nombre, centro, tipoFichaje, fecha, `${hora}:00`, motivo, Date.now()],
-  });
+  await prepararSolicitudes(db);
+  const r = await crearSolicitud(db, {
+    empleado: empleado.nombre, centro: empleado.centro || '', tipo_solicitud: 'modificar', tipo_fichaje: tipoFichaje,
+    fecha, hora_propuesta: `${hora}:00`, motivo,
+  }, { via: ' (por Telegram)' });
+  if (!r.ok) { await avisarEmpleado(chatId, `❌ ${escTelegram(r.error)}`); return; }
 
   await auditar(db, req, {
-    tipo_evento: 'SOLICITUD_CREADA', entidad: 'solicitudes', entidad_id: r.lastInsertRowid?.toString(),
-    empleado: empleado.nombre, centro, payload: { tipo_fichaje: tipoFichaje, fecha, hora_propuesta: hora, origen: 'telegram' },
-  });
-
-  await avisarGerencia(db, {
-    nivel: 'momento', tipo: 'correccion', centro,
-    titulo: `${empleado.nombre} pide corregir un fichaje`,
-    texto: `Su ${tipoFichaje.replace(/_/g, ' ')} del ${fecha} a las ${hora}. Motivo: ${motivo}`, url: '/hoy.html',
-    telegram: { html: conEnlacePanel(
-      `✏️ <b>${escTelegram(empleado.nombre)}</b> ha pedido corregir su ${escTelegram(tipoFichaje.replace(/_/g, ' '))} `
-      + `del ${fecha} a las ${escTelegram(hora)} (por Telegram).\nMotivo: ${escTelegram(motivo)}`,
-      centro
-    ) },
+    tipo_evento: 'SOLICITUD_CREADA', entidad: 'solicitudes', entidad_id: r.id,
+    empleado: empleado.nombre, centro: r.centro, payload: { tipo_fichaje: tipoFichaje, fecha, hora_propuesta: hora, origen: 'telegram' },
   });
   await avisarEmpleado(chatId, '✅ Solicitud enviada. Te aviso en cuanto se resuelva.');
 }
@@ -869,7 +857,7 @@ async function intentarContinuarFlujo(db, req, empleado, chatId, texto) {
       return true;
     }
     if (flujo.paso === 'hora') {
-      if (!/^\d{1,2}:\d{2}$/.test(valor)) {
+      if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(valor)) {
         await avisarEmpleado(chatId, '❌ La hora debe ser HH:MM.');
         return true;
       }
@@ -879,6 +867,8 @@ async function intentarContinuarFlujo(db, req, empleado, chatId, texto) {
     }
     if (flujo.paso === 'motivo') {
       if (!valor) { await avisarEmpleado(chatId, '❌ Falta el motivo.'); return true; }
+      // Se puede escribir otra vez sin empezar de cero.
+      if (valor.length > 500) { await avisarEmpleado(chatId, '❌ El motivo puede tener como mucho 500 caracteres. Resúmelo.'); return true; }
       await limpiarFlujo(db, chatId);
       const { fecha, tipoFichaje, hora } = flujo.datos;
       await guardarSolicitudCorreccion(db, req, empleado, chatId, fecha, tipoFichaje, hora, valor);
@@ -903,7 +893,7 @@ async function intentarContinuarFlujo(db, req, empleado, chatId, texto) {
 // ── Incidencias y faltas desde el chat ─────────────────────────
 async function initTurnoNotas(db) {
   // Copia exacta del esquema de api/turno-notas.js, por la misma razón que
-  // initSolicitudes: cualquiera de las dos rutas puede llegar primero.
+  // prepararSolicitudes: cualquiera de las dos rutas puede llegar primero.
   await db.execute(`
     CREATE TABLE IF NOT EXISTS turno_notas (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1290,11 +1280,13 @@ async function manejarUbicacion(db, req, message) {
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
-  // Mismo criterio que el webhook de gerencia: sin el secreto puesto se
-  // acepta igual, para no bloquear el despliegue antes de haber corrido
-  // setWebhook (que es cuando se le dice a Telegram qué secreto mandar).
+  // Sin secreto no hay forma de saber que es Telegram: no se atiende a nadie.
   const secreto = process.env.TELEGRAM_EMPLEADOS_WEBHOOK_SECRET;
-  if (secreto && req.headers['x-telegram-bot-api-secret-token'] !== secreto) {
+  if (!secreto) {
+    console.error('telegram-empleados: falta TELEGRAM_EMPLEADOS_WEBHOOK_SECRET en Vercel; no se atiende.');
+    return res.status(503).json({ error: "Sin configurar" });
+  }
+  if (!claveIgual(req.headers['x-telegram-bot-api-secret-token'], secreto)) {
     return res.status(401).json({ error: "No autorizado" });
   }
 
@@ -1302,11 +1294,11 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
-  const db = getDbClient();
-  await initSchema(db);
-
   const update = req.body || {};
+  let db = null;
   try {
+    db = getDbClient();
+    await initSchema(db);
     if (update.callback_query) await manejarCallback(db, req, update.callback_query);
     else if (update.message?.location) await manejarUbicacion(db, req, update.message);
     else if (update.message?.text) await manejarMensaje(db, req, update.message);
@@ -1314,6 +1306,7 @@ export default async function handler(req, res) {
     return res.status(200).json({ ok: true });
   } catch (error) {
     console.error("API Error:", error);
+    await registrarFallo(db, 'el bot del equipo', error);
     return res.status(200).json({ ok: true });
   }
 }

@@ -8,10 +8,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2563eb">
     <title>Reportes - Fichaje</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/vendor/lucide.js" defer></script>
     <script src="auth-cliente.js"></script>
+    <script src="/sesion-volver.js"></script>
     <script>
         // Modo oscuro
         const prefiereOscuro = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -385,6 +384,15 @@
         .filtro-grupo input {
             padding: 8px;
             font-size: 14px;
+        }
+
+        .aviso-registros {
+            background: #fef3c7;
+            color: #92400e;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 13px;
+            margin-bottom: 15px;
         }
 
         .btn-limpiar-filtros {
@@ -881,6 +889,7 @@
             border: 1px solid #e5e7eb;
             padding: 14px;
             margin-bottom: 12px;
+            overflow-x: auto;   /* las tablas anchas se deslizan aquí, no la página */
         }
         .horario-grupo-header {
             display: flex;
@@ -1092,6 +1101,8 @@
             <button class="btn-limpiar-filtros" id="btnLimpiarFiltros" aria-label="Limpiar todos los filtros">Limpiar filtros</button>
         </div>
 
+        <p id="avisoRegistros" class="aviso-registros" role="status" hidden></p>
+
         <nav class="tabs" id="tabs" role="tablist" aria-label="Pestañas de reportes"></nav>
 
         <div id="tabsContent" role="tabpanel"></div>
@@ -1160,7 +1171,7 @@
         });
     })();
     </script>
-    <script type="module" src="admin.js?v=15"></script>
+    <script type="module" src="admin.js?v=16"></script>
 
     <!-- Red del local: desde dónde se puede fichar -->
     <div id="modalHabitual2" style="display:none"></div>

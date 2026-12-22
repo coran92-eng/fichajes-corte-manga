@@ -53,44 +53,38 @@ test('vacaciones: el mes siguiente a diciembre es enero del año siguiente, y al
   assert.equal(el('anioTexto').textContent, 2026);
 });
 
-/** Carga horas-mes.html con unos fichajes y horarios, y devuelve lo pintado del mes. */
-async function horasMes(mes, { fichajes = [], horarios = [] }) {
+/** Carga horas-mes.html con la respuesta del cierre del mes y devuelve lo pintado y lo pedido. */
+async function horasMes(mes, respuesta) {
   const codigo = [...leer('horas-mes.html').matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('cargarResumen'));
+  const pedidas = [];
   const { el, documento } = pagina(codigo, {
     hoy: msDeMadrid('2026-12-22', '12:00'),
     fetch: async (url) => {
-      const u = new URL(url, 'http://x');
-      const q = Object.fromEntries(u.searchParams);
-      if (u.pathname === '/config.json') return json({ centros: ['Corte de Manga'] });
-      if (u.pathname === '/api/empleados') return json([{ nombre: 'Carlos', rol: 'sala' }]);
-      // Como las APIs: filtran por rango y los horarios, sin él, devuelven solo los 2000 más viejos.
-      if (u.pathname === '/api/horarios') {
-        return json(horarios.filter((h) => (!q.fecha_desde || h.fecha >= q.fecha_desde) && (!q.fecha_hasta || h.fecha <= q.fecha_hasta)).slice(0, 2000));
-      }
-      return json(fichajes.filter((f) => f.timestamp >= Number(q.desde) && f.timestamp < Number(q.hasta)).reverse());
+      pedidas.push(url);
+      return url === '/config.json' ? json({ centros: ['Corte de Manga'] }) : respuesta;
     },
   });
   await documento.manejadores.DOMContentLoaded();
   el('inpMes').value = mes;
   el('selCentro').value = 'Corte de Manga';
   await el('selCentro').manejadores.change();
-  const celdas = [...el('tablaContainer').innerHTML.match(/<tfoot>[\s\S]*<\/tfoot>/)[0].matchAll(/class="mono[^"]*">([^<]*)</g)].map((m) => m[1]);
-  return { previsto: celdas[0], real: celdas[1] };
+  return { el, pedidas };
 }
-const F = (tipo, fecha, hora) => ({ empleado: 'Carlos', tipo, timestamp: msDeMadrid(fecha, hora) });
 
-test('horas del mes: el turno de la última noche cuenta en el mes de su entrada', async () => {
-  const fichajes = [
-    F('entrada', '2026-11-30', '18:00'), F('inicio_descanso', '2026-11-30', '23:45'),
-    F('fin_descanso', '2026-12-01', '00:15'), F('salida', '2026-12-01', '02:00'),
-    F('entrada', '2026-12-01', '18:00'), F('salida', '2026-12-01', '20:00'),
-  ];
-  assert.equal((await horasMes('2026-11', { fichajes })).real, '7h 30m');
-  assert.equal((await horasMes('2026-12', { fichajes })).real, '2h 00m');
+test('horas del mes: enseña las cifras del cierre del mes, sin calcular por su cuenta', async () => {
+  const fila = (o) => ({ rol: 'sala', turnos_abiertos: 0, ...o });
+  const { el, pedidas } = await horasMes('2026-12', json({ mes: '2026-12', desde: '2026-12-01', hasta: '2026-12-21', cerrado: false, filas: [
+    fila({ nombre: 'Carlos', horario_h: 40, trabajado_h: 42.5 }),
+    fila({ nombre: 'Marta', horario_h: 0, trabajado_h: 6, visitante: true, local_origen: 'La Sastreria BCN' }),
+  ] }));
+  assert.deepEqual(pedidas.filter((u) => u.startsWith('/api/')), ['/api/horarios?modulo=nominas&mes=2026-12&centro=Corte%20de%20Manga']);
+  const pie = el('tablaContainer').innerHTML.match(/<tfoot>[\s\S]*<\/tfoot>/)[0];
+  assert.deepEqual([...pie.matchAll(/class="mono[^"]*">([^<]*)</g)].map((m) => m[1]), ['40 h', '48,5 h', '+2,5 h']);
+  assert.match(el('tablaContainer').innerHTML, /hasta el 21\/12/);
 });
 
-test('horas del mes: «Previsto» pide solo el mes y no se pierde con muchos turnos antiguos', async () => {
-  const viejo = { empleado: 'Carlos', fecha: '2026-01-02', hora_entrada: '10:00', hora_salida: '11:00' };
-  const horarios = [...Array(2000).fill(viejo), { empleado: 'Carlos', fecha: '2026-12-31', hora_entrada: '18:00', hora_salida: '01:30' }];
-  assert.equal((await horasMes('2026-12', { horarios })).previsto, '7h 30m');
+test('horas del mes: si el servidor no deja, se dice por qué', async () => {
+  const { el } = await horasMes('2026-12', { ok: false, status: 403, json: async () => ({ error: 'Solo gerencia.' }) });
+  assert.equal(el('status').textContent, 'Solo gerencia.');
+  assert.equal(el('tablaContainer').innerHTML, '');
 });

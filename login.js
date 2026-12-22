@@ -60,7 +60,7 @@ async function intentarLogin() {
 
         mostrarMensaje('✓ Acceso correcto. Redirigiendo...', 'success');
         setTimeout(() => {
-            window.location.href = 'hoy.html';
+            window.location.href = window.paginaDeVuelta?.() || 'hoy.html';
         }, 500);
 
     } catch (error) {

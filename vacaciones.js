@@ -52,6 +52,7 @@ async function cargar() {
 }
 
 function pintar() {
+    pintarConfirmar();
     $('sub').textContent = `${datos.festivos.length} festivos de este local en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario)');
     $('coincideCard').classList.toggle('hidden', !datos.coincidencias.length);
     $('coincideTexto').innerHTML = datos.coincidencias.map((c) => `${esc(c.personas.join(' y '))}: ${c.desde === c.hasta ? `el ${corta(c.desde)}` : `del ${corta(c.desde)} al ${corta(c.hasta)}`}`).join('<br>');
@@ -61,11 +62,11 @@ function pintar() {
             ${esGerencia ? '<th></th>' : ''}</tr></thead>
         <tbody>${datos.personas.map((p) => `<tr>
             <td><b>${esc(p.nombre)}</b></td>
-            <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b></td>
+            <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b>${arrastreTexto(p)}</td>
             ${(() => { const b = bolsas.get(p.nombre); return b
                 ? `<td><b>${n(b.saldo_h)} h</b> <button class="mini" type="button" data-bolsa="${esc(p.nombre)}">Ver</button>${b.avisos ? ' <span class="etiqueta e-ambar">revisar</span>' : ''}</td><td class="${b.saldo_tras_planificado_h < 0 ? 'menos' : ''}">${n(b.saldo_tras_planificado_h)} h</td>`
                 : '<td>—</td><td>—</td>'; })()}
-            <td>${n(p.vacaciones.tocan)}</td><td>${p.vacaciones.cogidas}</td><td>${p.vacaciones.planificadas}</td>
+            <td>${n(p.vacaciones.tocan)}${p.sin_fecha_alta ? '<br><small>sin fecha de alta</small>' : ''}</td><td>${p.vacaciones.cogidas}</td><td>${p.vacaciones.planificadas}</td>
             <td>${p.vacaciones.semanas_completas} · ${p.vacaciones.sueltos}</td>
             ${esGerencia ? `<td><button class="mini" type="button" data-editar="${esc(p.nombre)}">Editar</button></td>` : ''}
         </tr>`).join('')}</tbody></table>` : '<div class="vacio">No hay nadie en este local.</div>';
@@ -77,6 +78,57 @@ function pintar() {
     $('lista').innerHTML = delAnio.length ? `<table><thead><tr><th>Persona</th><th>Tipo</th><th>Desde</th><th>Hasta</th><th></th></tr></thead><tbody>
         ${delAnio.map((a) => `<tr><td>${esc(a.empleado)}</td><td>${TIPO[a.tipo] || esc(a.tipo)}</td><td>${corta(a.desde)}</td><td>${a.hasta ? corta(a.hasta) : 'sin fecha'}</td>
             <td><button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Nada apuntado este año.</div>';
+}
+
+// Lo tecleado en otras filas no se pierde al confirmar una.
+const escrito = new Map();
+
+/** Gerencia: lo que pasa de 2026 no cuenta hasta que lo confirma, persona a persona. */
+function pintarConfirmar() {
+    const lista = esGerencia ? datos.por_confirmar || [] : [];
+    // Nunca relleno: lo que dice la app va escrito al lado y el número lo pone gerencia.
+    const campo = (p, cual, texto) => `<label>${texto} <input type="number" inputmode="decimal" min="-400" max="400" step="0.5" required data-de="${esc(p.nombre)}|${cual}" value="${esc(escrito.get(`${p.nombre}|${cual}`) ?? '')}"> días</label>`;
+    const cambiado = (x) => `<span>Ha cambiado desde que lo confirmaste: confirmaste ${n(x.confirmado)}, ahora saldrían ${n(x.propuesta)}</span>`;
+    $('confirmarCard').classList.toggle('hidden', !lista.length);
+    $('confirmar').innerHTML = lista.map((p) => `<div class="conf">
+        <b>${esc(p.nombre)}</b>
+        ${!p.vac ? `<span>Vacaciones que pasan: ${n(p.vacaciones)}</span>`
+        : `${p.vac.confirmado !== null ? cambiado(p.vac) : `<span>${p.vac.propuesta === null ? 'No hay vacaciones apuntadas en 2026: pon el número real' : `Según la app: ${n(p.vac.propuesta)} (${n(p.dias_2026)} apuntadas)`}</span>`}
+        ${campo(p, 'vac', 'Pasan')}`}
+        ${!p.fest ? `<span>Festivos que pasan: ${n(p.festivos)}</span>`
+        : `${p.fest.confirmado !== null ? cambiado(p.fest) : `<span>Festivos según la app: ${n(p.fest.propuesta)}</span>`}
+        ${campo(p, 'fest', 'Festivos')}`}
+        <button class="azul" type="button" data-confirmar="${esc(p.nombre)}">Confirmar</button>
+    </div>`).join('');
+}
+
+async function confirmarArrastre(boton) {
+    const nombre = boton.dataset.confirmar;
+    const inputs = [...boton.closest('.conf').querySelectorAll('input')];
+    if (inputs.some((i) => i.value === '')) return toast('Pon un número (puede ser 0).');
+    const cuerpo = { empleado: nombre, anio: 2027 };
+    const preguntas = [];
+    for (const i of inputs) {
+        const vac = i.dataset.de.endsWith('|vac');
+        cuerpo[vac ? 'arrastre_vacaciones' : 'festivos_previos'] = i.value;
+        preguntas.push(`¿Sumar ${n(Number(i.value))} días ${vac ? 'a las vacaciones' : 'a los festivos'} de 2027 de ${nombre}?`);
+    }
+    if (!confirm(preguntas.join('\n'))) return;
+    boton.disabled = true;
+    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', cuerpo);
+    if (!r.ok) { boton.disabled = false; return toast(r.datos.error || 'No se ha podido guardar.'); }
+    for (const i of inputs) escrito.delete(i.dataset.de);
+    toast(`Confirmado: ${nombre}.`);
+    cargar();
+}
+
+/** Lo que viene del año anterior, ya sumado en «Quedan» y en los festivos pendientes. */
+function arrastreTexto(p) {
+    const v = p.vacaciones.arrastre;
+    const f = p.festivos.arrastre;
+    const de = datos.anio - 1;
+    return (p.vacaciones.arrastre_sin_confirmar ? `<br><small>de ${de}: por confirmar</small>` : v ? `<br><small>de ${de}: ${n(v)} días</small>` : '')
+        + (p.festivos.arrastre_sin_confirmar ? `<br><small>festivos de ${de}: por confirmar</small>` : f ? `<br><small>festivos ${p.festivos.origen === 'a mano' ? 'puestos a mano' : `de ${de}`}: ${n(f)} días</small>` : '');
 }
 
 function pintarCalendario() {
@@ -120,14 +172,24 @@ function abrirSaldo(nombre) {
     editando = nombre;
     $('hojaTitulo').textContent = `${nombre} · ${anio}`;
     $('sVac').value = p.vacaciones.tocan;
+    $('sArrastreL').classList.toggle('hidden', p.vacaciones.arrastre === undefined);
+    $('sArrastre').value = p.vacaciones.arrastre_a_mano ? p.vacaciones.arrastre : '';
+    $('sArrastre').placeholder = p.vacaciones.arrastre_sin_confirmar ? 'por confirmar' : `automático: ${p.vacaciones.arrastre}`;
+    // Solo desde 2027: vacío = se arrastra solo lo que quedara del año anterior.
+    $('sPreviosL').classList.toggle('hidden', !p.festivos.origen);
+    $('sPrevios').value = p.festivos.origen === 'a mano' ? p.festivos.arrastre : '';
+    $('sPrevios').placeholder = p.festivos.origen === 'automático' ? `automático: ${p.festivos.arrastre}` : 'automático';
+    alAbrir = Object.fromEntries(CAMPOS.map(([id]) => [id, $(id).value]));
     $('velo').classList.remove('hidden');
 }
 
+const CAMPOS = [['sVac', 'vacaciones_dias'], ['sArrastre', 'arrastre_vacaciones'], ['sPrevios', 'festivos_previos']];
+let alAbrir = {};
+
 async function guardarSaldo(e) {
     e.preventDefault();
-    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', {
-        empleado: editando, anio, vacaciones_dias: $('sVac').value,
-    });
+    const cambiados = CAMPOS.filter(([id]) => $(id).value !== alAbrir[id]).map(([id, campo]) => [campo, $(id).value]);
+    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: editando, anio, ...Object.fromEntries(cambiados) });
     if (!r.ok) return toast(r.datos.error || 'No se ha podido guardar.');
     $('velo').classList.add('hidden');
     toast('Guardado.');
@@ -149,6 +211,8 @@ $('mesAntes').addEventListener('click', () => cambiarMes(-1));
 $('mesDespues').addEventListener('click', () => cambiarMes(1));
 $('selCentro').addEventListener('change', () => { localStorage.setItem('vacacionesCentro', $('selCentro').value); cargar(); });
 $('btnApuntar').addEventListener('click', apuntar);
+$('confirmar').addEventListener('input', (e) => { escrito.set(e.target.dataset.de, e.target.value); });
+$('confirmar').addEventListener('click', (e) => { const b = e.target.closest('[data-confirmar]'); if (b) confirmarArrastre(b); });
 $('tabla').addEventListener('click', (e) => {
     const b = e.target.closest('[data-editar]'); if (b) abrirSaldo(b.dataset.editar);
     const v = e.target.closest('[data-bolsa]'); if (v) abrirBolsa(v.dataset.bolsa);

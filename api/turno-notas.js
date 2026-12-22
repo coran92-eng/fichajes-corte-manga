@@ -1,10 +1,12 @@
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, fechaOperativaDe, auditar, hashArchivo,
-  esEncargadoOSuperior, centroDeEmpleado, centroCanonico, prepararSesion,
+  centroDeEmpleado, centroCanonico, prepararSesion,
 } from "./_tareas-lib.js";
+import { quienPide, sinAcceso } from "./_acceso.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { avisarGerencia } from "./_avisos.js";
+import { responderFallo } from './_vigilancia.js';
 
 const MAX_FOTO_B64 = 700 * 1024;
 const PRIORIDADES = ['baja', 'normal', 'alta'];
@@ -66,6 +68,34 @@ async function initNotas(db) {
   `);
 }
 
+/** El nombre tal como está en la ficha, o '' si no es nadie del equipo. */
+async function nombreDeFicha(db, nombre) {
+  const r = await db.execute({
+    sql: "SELECT nombre FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?)) LIMIT 1",
+    args: [String(nombre || '')],
+  });
+  return r.rows[0]?.nombre || '';
+}
+
+/**
+ * La nota y quién la pide, con su regla de visibilidad. Si algo no cuadra ya
+ * responde y devuelve null. El iPad solo cuenta como «el local» en su centro.
+ */
+async function notaVisible(db, req, res, id) {
+  const r = await db.execute({
+    sql: "SELECT centro, tipo, visibilidad, foto_b64 FROM turno_notas WHERE id = ?",
+    args: [id],
+  });
+  const nota = r.rows[0];
+  const quien = await quienPide(db, req, nota?.centro || '');
+  if (!quien) { sinAcceso(res, quien); return null; }
+  if (!nota || (quien.rol !== 'responsable' && (nota.visibilidad || 'equipo') !== 'equipo')) {
+    res.status(404).json({ error: "No encontrado" });
+    return null;
+  }
+  return { nota, quien };
+}
+
 export default async function handler(req, res) {
   try {
     const db = getDbClient();
@@ -79,12 +109,10 @@ export default async function handler(req, res) {
 
       // Foto de una nota o incidencia concreta
       if (req.query.foto) {
-        const f = await db.execute({
-          sql: "SELECT foto_b64 FROM turno_notas WHERE id = ?",
-          args: [req.query.foto],
-        });
-        if (!f.rows.length || !f.rows[0].foto_b64) return res.status(404).json({ error: "Sin foto" });
-        const buf = Buffer.from(String(f.rows[0].foto_b64).replace(/^data:[^;]+;base64,/, ''), 'base64');
+        const v = await notaVisible(db, req, res, req.query.foto);
+        if (!v) return;
+        if (!v.nota.foto_b64) return res.status(404).json({ error: "Sin foto" });
+        const buf = Buffer.from(String(v.nota.foto_b64).replace(/^data:[^;]+;base64,/, ''), 'base64');
         res.setHeader('Content-Type', 'image/jpeg');
         res.setHeader('Cache-Control', 'private, max-age=300');
         return res.status(200).send(buf);
@@ -92,14 +120,16 @@ export default async function handler(req, res) {
 
       const centro = req.query.centro;
       if (!centro) return res.status(400).json({ error: "Centro requerido" });
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, quien);
 
       const cfg = await getCentroCfg(db, centro);
       const fechaOperativa = req.query.fecha_operativa || fechaOperativaDe(Date.now(), cfg);
       const dias = Math.min(Number(req.query.dias || 2), 14);
 
-      // La pantalla de fichaje del local no lleva token: ve solo lo del
-      // equipo. Las de encargado y gerencia ven además lo suyo.
-      const verTodo = esEncargadoOSuperior(req) ? 1 : 0;
+      // El equipo y el iPad ven solo lo del equipo; encargado y gerencia,
+      // además lo suyo.
+      const verTodo = quien.rol === 'responsable' ? 1 : 0;
 
       // Notas: las de la jornada pedida y las de los días anteriores que se
       // indiquen, para que el turno entrante vea lo que dejó el saliente.
@@ -165,6 +195,16 @@ export default async function handler(req, res) {
       const tipo = TIPOS.includes(b.tipo) ? b.tipo : 'nota';
 
       if (!centro) return res.status(400).json({ error: "Centro requerido" });
+      const quien = await quienPide(db, req, centro);
+      if (!quien) return sinAcceso(res, quien);
+      // Con sesión de empleado firma la sesión, no lo que mande el móvil. Desde
+      // el iPad vale el nombre elegido, pero tiene que ser alguien del equipo.
+      let autor = String(b.autor || '');
+      if (quien.rol === 'empleado') autor = quien.nombre;
+      else if (quien.rol === 'local') {
+        autor = await nombreDeFicha(db, autor);
+        if (!autor) return res.status(422).json({ error: "Indica quién avisa" });
+      }
       if (!texto) return res.status(422).json({ error: "Escribe el aviso" });
       if (texto.length > 1000) return res.status(422).json({ error: "El texto es demasiado largo" });
       if (b.foto_b64 && String(b.foto_b64).length > MAX_FOTO_B64) {
@@ -174,8 +214,8 @@ export default async function handler(req, res) {
       // El centro se resuelve contra la ficha del autor: si no hay autor no
       // hay ficha a la que acudir, y se cae en solo traducir a la forma dada
       // de alta (mejor que guardar la variante cruda que llegó del cliente).
-      const centroResuelto = b.autor
-        ? await centroDeEmpleado(db, b.autor, centro)
+      const centroResuelto = autor
+        ? await centroDeEmpleado(db, autor, centro)
         : await centroCanonico(db, centro);
 
       const cfg = await getCentroCfg(db, centroResuelto);
@@ -187,7 +227,7 @@ export default async function handler(req, res) {
               (centro, fecha_operativa, tipo, texto, autor, prioridad, estado,
                foto_b64, hash_sha256, device_id, creado_en)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [centroResuelto, fechaOperativa, tipo, texto, b.autor || '', prioridad,
+        args: [centroResuelto, fechaOperativa, tipo, texto, autor, prioridad,
                tipo === 'nota' ? '' : 'abierta',
                b.foto_b64 || null, b.foto_b64 ? hashArchivo(b.foto_b64) : '',
                b.device_id || '', Date.now()],
@@ -197,7 +237,7 @@ export default async function handler(req, res) {
         tipo_evento: tipo === 'incidencia' ? 'INCIDENCIA_ABIERTA'
                    : tipo === 'falta' ? 'FALTA_PRODUCTO' : 'NOTA_TURNO',
         entidad: 'turno_notas', entidad_id: r.lastInsertRowid?.toString(),
-        empleado: b.autor || '', centro: centroResuelto, device_id: b.device_id,
+        empleado: autor, centro: centroResuelto, device_id: b.device_id,
         payload: { texto: texto.slice(0, 200), prioridad },
       });
 
@@ -210,9 +250,9 @@ export default async function handler(req, res) {
         // Prioridad alta: al momento. Normal o baja: al resumen de la mañana.
         await avisarGerencia(db, {
           nivel: prioridad === 'alta' ? 'momento' : 'resumen', tipo, centro: centroResuelto,
-          titulo: `${titulo} en ${centroResuelto}`, texto: `${texto} (${b.autor || 'sin autor'})`, url: '/hoy.html',
+          titulo: `${titulo} en ${centroResuelto}`, texto: `${texto} (${autor || 'sin autor'})`, url: '/hoy.html',
           telegram: { html: conEnlacePanel(
-            `${emoji} ${titulo} en ${escTelegram(centroResuelto)}: ${escTelegram(texto)}.\n(${escTelegram(b.autor || 'Sin autor')})`,
+            `${emoji} ${titulo} en ${escTelegram(centroResuelto)}: ${escTelegram(texto)}.\n(${escTelegram(autor || 'Sin autor')})`,
             centroResuelto
           ) },
         });
@@ -226,10 +266,16 @@ export default async function handler(req, res) {
       const b = req.body || {};
       const id = b.id;
       if (!id) return res.status(400).json({ error: "id requerido" });
+      // Marcar leído y resolver lo puede hacer quien ve la nota en pantalla.
+      const v = await notaVisible(db, req, res, id);
+      if (!v) return;
+      const { quien } = v;
 
       // Acuse de lectura de una nota
       if (b.accion === 'visto') {
-        const empleado = String(b.empleado || '').trim();
+        let empleado = String(b.empleado || '').trim();
+        if (quien.rol === 'empleado') empleado = quien.nombre;
+        else if (quien.rol === 'local') empleado = await nombreDeFicha(db, empleado);
         if (!empleado) return res.status(422).json({ error: "Indica quién la ha leído" });
         await db.execute({
           sql: `INSERT OR IGNORE INTO turno_notas_vistos (nota_id, empleado, ts) VALUES (?, ?, ?)`,
@@ -243,19 +289,28 @@ export default async function handler(req, res) {
         return res.status(422).json({ error: "Estado no válido" });
       }
 
+      // Quién lo resuelve: la sesión manda; desde el iPad puede ir sin nombre
+      // (como hasta ahora), pero no con uno inventado.
+      let resuelve = String(b.empleado || '').trim();
+      if (quien.rol === 'empleado') resuelve = quien.nombre;
+      else if (quien.rol === 'local' && resuelve) {
+        resuelve = await nombreDeFicha(db, resuelve);
+        if (!resuelve) return res.status(422).json({ error: "Esa persona no está en el equipo" });
+      }
+
       await db.execute({
         sql: `UPDATE turno_notas
               SET estado = ?, resolucion = ?,
                   resuelto_por = CASE WHEN ? = 'resuelta' THEN ? ELSE resuelto_por END,
                   resuelto_en = CASE WHEN ? = 'resuelta' THEN ? ELSE resuelto_en END
               WHERE id = ? AND tipo IN ('incidencia','falta')`,
-        args: [estado, String(b.resolucion || ''), estado, b.empleado || '',
+        args: [estado, String(b.resolucion || ''), estado, resuelve,
                estado, Date.now(), id],
       });
 
       await auditar(db, req, {
         tipo_evento: 'INCIDENCIA_ESTADO', entidad: 'turno_notas', entidad_id: id,
-        empleado: b.empleado || '', centro: b.centro || '', device_id: b.device_id,
+        empleado: resuelve, centro: v.nota.centro, device_id: b.device_id,
         payload: { estado, resolucion: String(b.resolucion || '').slice(0, 200) },
       });
 
@@ -264,7 +319,6 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: "Method not allowed" });
   } catch (error) {
-    console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return responderFallo(res, 'el parte del turno', error);
   }
 }

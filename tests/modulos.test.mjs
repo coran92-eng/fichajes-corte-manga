@@ -189,7 +189,7 @@ test('aviso de prueba sin avisos activados en ningún móvil: lo dice claro', as
 // ── Fase 1: avisos de gerencia y reloj ───────────────────────────────────────
 const gerenciaH = () => ({ 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') });
 const encargadoH = () => ({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') });
-const subG = { endpoint: 'https://push.example/gerencia', keys: { p256dh: 'p', auth: 'a' } };
+const subG = { endpoint: 'https://fcm.googleapis.com/gerencia', keys: { p256dh: 'p', auth: 'a' } };
 
 test('push de gerencia: solo gerencia puede darse de alta, y la prueba le llega a ella', async () => {
   const enc = await llamar(peticion({ method: 'POST', query: { modulo: 'push-gerencia' }, headers: encargadoH(), body: { suscripcion: subG } }));

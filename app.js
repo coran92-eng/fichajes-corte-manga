@@ -1,7 +1,4 @@
-const EMPLEADOS_DEFAULT = [
-    'Albert', 'Maikel', 'Carlos', 'Jecko',
-    'Pol', 'Sonia', 'Nacho', 'Claudia'
-];
+import { estadoDeFichar, botonesDe, NOTA_DUDOSO } from './estado-fichaje.js?v=1';
 
 const params = new URLSearchParams(window.location.search);
 // Deja de ser fijo: con sesión iniciada, el centro lo trae el propio empleado.
@@ -460,7 +457,7 @@ function mostrarTecladoPin() {
             // de fichaje. Mismo teclado, dos destinos.
             if (r.ok && d.nivel === 'admin' && d.token) {
                 window.SesionGestion.guardar({ adminToken: d.token });
-                window.location.href = d.destino || 'hoy.html';
+                window.location.href = window.paginaDeVuelta?.() || d.destino || 'hoy.html';
                 return;
             }
 
@@ -546,11 +543,12 @@ window.elegirCentro = function(centro) {
 
 function inicializar() {
     if (esIpadDelLocal()) prepararPanelTablet(); else comprobarQrExigible();
+    // Antes de la lista: al elegir a la persona ya se pinta su estado y no hay que pisarlo.
+    actualizarEstadoBotones(null);
     cargarEmpleados();
     configurarNFC();
     configurarBotones();
 
-    actualizarEstadoBotones(null);
     pintarAvisoCodigo();
     setInterval(pintarAvisoCodigo, 1000);
     if (centroActual) { iniciarPanelTurno(); configurarNotas(); }
@@ -621,65 +619,73 @@ function escucharAviso(caja) {
 }
 
 async function cargarEmpleados() {
-    let empleados = EMPLEADOS_DEFAULT.map(n => ({ nombre: n, centro: '' }));
+    const cont = document.getElementById('empleadosBotones');
+    // En el móvil de cada uno la persona sale de su sesión, sin esperar a la red.
+    const sesion = sesionEmpleado();
+    if (sesion && cont) pintarPersonaDeLaSesion(cont, sesion);
+
+    let empleados = null;
     try {
         const url = centroActual ? `/api/empleados?centro=${encodeURIComponent(centroActual)}` : '/api/empleados';
         const response = await fetch(url);
         if (response.ok) {
             const raw = await response.json();
-            if (raw.length > 0) {
-                empleados = raw.map(e => typeof e === 'string' ? { nombre: e, centro: '' } : e);
-            }
+            empleados = raw.map(e => typeof e === 'string' ? { nombre: e, centro: '' } : e);
         }
     } catch (e) {
         console.error('Error cargando empleados:', e);
     }
 
-    const cont = document.getElementById('empleadosBotones');
     if (!cont) return;
-
-    if (empleados.length === 0) {
-        cont.innerHTML = '<span style="color:#9ca3af;font-size:13px;grid-column:1/-1">Sin empleados en este centro</span>';
+    if (!empleados?.length) {
+        // Sin lista no se inventa ninguna: con sesión ya está quien es.
+        if (!sesion) cont.innerHTML = `<span style="color:#9ca3af;font-size:13px;grid-column:1/-1">${empleados ? 'Sin empleados en este centro' : 'Sin conexión: no se puede cargar la lista'}</span>`;
         return;
     }
 
     listaEmpleados = empleados.map(e => e.nombre);
-    cont.innerHTML = '';
     empleados.forEach(({ nombre, rol, horario_habitual }) => {
         rolPorEmpleado[nombre] = (rol || '').toLowerCase();
         habitualPorEmpleado[nombre] = horario_habitual || '';
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn-emp';
-        btn.textContent = nombre;
-        btn.addEventListener('click', () => seleccionarEmpleado(nombre, btn));
+    });
+    if (sesion) { actualizarBadgeTareas(); return; }
+
+    cont.innerHTML = '';
+    empleados.forEach(({ nombre }) => {
+        const btn = botonEmpleado(nombre);
         cont.appendChild(btn);
         if (nombre === duenoDelMovil()) btn.dataset.dueno = '1';
     });
+    const suyo = cont.querySelector('[data-dueno="1"]');
+    if (suyo) seleccionarEmpleado(suyo.textContent, suyo);
+    pintarAvisoCodigo();
+}
 
-    // Con sesión iniciada la lista sobra: la app ya sabe de quién es el móvil.
-    // En el iPad del bar se deja entera, que es una pantalla compartida.
-    const sesion = sesionEmpleado();
-    if (sesion) {
-        const suyo = [...cont.querySelectorAll('.btn-emp')]
-            .find(b => b.textContent === sesion.nombre);
-        if (suyo) {
-            cont.innerHTML = '';
-            cont.appendChild(suyo);
-            seleccionarEmpleado(sesion.nombre, suyo);
-            const salir = document.createElement('button');
-            salir.type = 'button';
-            salir.className = 'btn-nosoyyo';
-            salir.textContent = 'No soy yo';
-            salir.addEventListener('click', () => {
-                if (confirm('Se cerrará la sesión en este móvil. ¿Seguro?')) cerrarSesionEmpleado();
-            });
-            cont.parentElement.appendChild(salir);
-        }
-    } else {
-        const suyo = cont.querySelector('[data-dueno="1"]');
-        if (suyo) seleccionarEmpleado(suyo.textContent, suyo);
-    }
+function botonEmpleado(nombre) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-emp';
+    btn.textContent = nombre;
+    btn.addEventListener('click', () => seleccionarEmpleado(nombre, btn));
+    return btn;
+}
+
+/** Con sesión iniciada la lista sobra: la app ya sabe de quién es el móvil. */
+function pintarPersonaDeLaSesion(cont, sesion) {
+    listaEmpleados = [sesion.nombre];
+    rolPorEmpleado[sesion.nombre] = (sesion.rol || '').toLowerCase();
+    const suyo = botonEmpleado(sesion.nombre);
+    cont.innerHTML = '';
+    cont.appendChild(suyo);
+    const salir = document.createElement('button');
+    salir.type = 'button';
+    salir.className = 'btn-nosoyyo';
+    salir.textContent = 'No soy yo';
+    salir.addEventListener('click', () => {
+        if (confirm('Se cerrará la sesión en este móvil. ¿Seguro?')) cerrarSesionEmpleado();
+    });
+    cont.parentElement.appendChild(salir);
+    seleccionarEmpleado(sesion.nombre, suyo);
     pintarAvisoCodigo();
 }
 
@@ -819,6 +825,7 @@ function configurarBotones() {
                 );
                 if (res.ok) {
                     mostrarMensaje('Registro deshecho', 'info');
+                    guardarConocido(ultimoFichaje.empleado, null);
                     actualizarUltimaAccion();
                 } else {
                     mostrarMensaje('No se pudo deshacer. Inténtalo de nuevo.', 'error');
@@ -858,6 +865,67 @@ function quitarDeCola(idCliente) {
     return true;
 }
 
+// ── Último fichaje conocido ───────────────────────────────────
+// Lo último que el servidor sabe de cada persona, guardado para pintar bien los botones sin red.
+// Lo que está sin enviar no va aquí: sale de la cola, y si el servidor lo rechaza deja de contar.
+const claveConocido = (empleado) => `ultimoFichaje:${empleado}`;
+function leerConocido(empleado) {
+    try { return JSON.parse(localStorage.getItem(claveConocido(empleado)) || 'null'); } catch { return null; }
+}
+function guardarConocido(empleado, f) {
+    try {
+        if (!f) { localStorage.removeItem(claveConocido(empleado)); return; }
+        const { tipo, hora, fecha, timestamp, centro } = f;
+        localStorage.setItem(claveConocido(empleado), JSON.stringify({ tipo, hora, fecha, timestamp: Number(timestamp), centro }));
+    } catch { /* sin almacenamiento */ }
+}
+/** Un fichaje que el servidor acaba de aceptar. Uno atrasado de la cola no pisa a otro más nuevo. */
+function confirmarConocido(fichaje, guardado = {}) {
+    const f = { ...fichaje, ...(guardado.timestamp ? { timestamp: Number(guardado.timestamp) } : {}),
+        ...(guardado.hora ? { hora: guardado.hora, fecha: guardado.fecha } : {}) };
+    if (!(Number(leerConocido(f.empleado)?.timestamp) > Number(f.timestamp))) guardarConocido(f.empleado, f);
+}
+
+// ── Fichajes que el servidor ha rechazado ─────────────────────
+// No se borran: se quedan a la vista hasta que la persona pide la corrección o los descarta.
+const CLAVE_RECHAZADOS = 'fichajesRechazados';
+let rechazadoEnCorreccion = null;
+function rechazados() {
+    try { return JSON.parse(localStorage.getItem(CLAVE_RECHAZADOS) || '[]'); } catch { return []; }
+}
+function guardarRechazados(lista) {
+    try { localStorage.setItem(CLAVE_RECHAZADOS, JSON.stringify(lista)); } catch {}
+    pintarRechazados();
+}
+const quitarRechazado = (idCliente) => guardarRechazados(rechazados().filter((x) => x.fichaje.id_cliente !== idCliente));
+
+function pintarRechazados() {
+    const caja = document.getElementById('fichajesRechazados');
+    if (!caja) return;
+    const nombre = sesionEmpleado()?.nombre;
+    const lista = rechazados().filter((x) => !nombre || x.fichaje.empleado === nombre);
+    caja.hidden = !lista.length;
+    caja.innerHTML = lista.map(({ fichaje: f, motivo }) => `
+        <div class="rechazado" data-id="${escapeHtml(f.id_cliente)}">
+            <p><b>Fichaje rechazado:</b> ${escapeHtml(ETIQUETA_TIPO[f.tipo] || f.tipo)} del ${escapeHtml(diaLargo(Number(f.timestamp)))} a las ${escapeHtml(String(f.hora).slice(0, 5))}.<br>${escapeHtml(motivo)}</p>
+            <div><button type="button" data-corregir>Pedir corrección</button><button type="button" data-descartar>Descartar</button></div>
+        </div>`).join('');
+    caja.querySelectorAll('.rechazado').forEach((el) => {
+        const x = lista.find((r) => r.fichaje.id_cliente === el.dataset.id);
+        el.querySelector('[data-descartar]').addEventListener('click', () => {
+            if (confirm('Este fichaje no está registrado. Si lo descartas, se borra del móvil. ¿Seguro?')) quitarRechazado(el.dataset.id);
+        });
+        el.querySelector('[data-corregir]').addEventListener('click', () => {
+            pedidoCierreDe = null;
+            abrirModalSolicitud({
+                caso: 'crear', tipo: x.fichaje.tipo, fecha: x.fichaje.fecha, hora: String(x.fichaje.hora).slice(0, 5),
+                motivo: `El móvil no pudo registrarlo: ${x.motivo}`.slice(0, 300),
+            });
+            rechazadoEnCorreccion = el.dataset.id;
+        });
+    });
+}
+
 function pintarCola() {
     const n = colaFichajes().length;
     let aviso = document.getElementById('colaFichajes');
@@ -872,7 +940,7 @@ function pintarCola() {
         document.body.prepend(aviso);
     }
     aviso.style.display = n ? 'block' : 'none';
-    aviso.textContent = `📶 ${n} ${n === 1 ? 'fichaje guardado' : 'fichajes guardados'} sin conexión. Se enviará${n === 1 ? '' : 'n'} al volver la red · Toca para reintentar`;
+    aviso.textContent = `📶 ${n} ${n === 1 ? 'fichaje guardado' : 'fichajes guardados'} en el móvil, sin enviar. Se enviará${n === 1 ? '' : 'n'} solo${n === 1 ? '' : 's'} · Toca para reintentar`;
 }
 
 function guardarSinConexion(tipo, fichaje) {
@@ -891,7 +959,7 @@ function guardarSinConexion(tipo, fichaje) {
         });
     }
     if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
-    mostrarMensaje('📶 Sin conexión: tu fichaje queda guardado en el móvil con esta hora y se enviará solo al volver la red.', 'info');
+    mostrarMensaje('📶 No se ha podido enviar: tu fichaje queda guardado en el móvil con esta hora y se enviará solo.', 'info');
     fichaje.enCola = true;
     actualizarEstadoBotones(tipo, fichaje);
     mostrarUndoToast(tipo, fichaje);
@@ -904,6 +972,7 @@ async function enviarPendientes(aMano = false) {
     if (!cola.length) return;
     enviandoCola = true;
     let enviados = 0;
+    let porAprobar = false;
     try {
         for (const item of cola) {
             let r;
@@ -914,18 +983,36 @@ async function enviarPendientes(aMano = false) {
                     body: JSON.stringify({ ...item.fichaje, sin_conexion: true }),
                 });
             } catch { break; }           // sigue sin red: se reintenta luego
-            if (r.status >= 500) break;
-            quitarDeCola(item.fichaje.id_cliente);
-            if (r.ok) { enviados++; continue; }
+            // 408 y 429 son «ahora no», no «no»: se queda en la cola.
+            if (r.status >= 500 || r.status === 408 || r.status === 429) break;
             const d = await r.json().catch(() => ({}));
+            // Deshecho mientras se enviaba: ya no está en la cola y no hay que avisar de nada.
+            const seguia = colaFichajes().some((x) => x.fichaje.id_cliente === item.fichaje.id_cliente);
+            if (r.ok) {
+                confirmarConocido(item.fichaje, d);
+                quitarDeCola(item.fichaje.id_cliente);
+                enviados++;
+                porAprobar ||= !!d.por_aprobar;
+                continue;
+            }
+            if (!seguia) continue;
+            const motivo = d.error || 'El servidor no lo ha aceptado.';
+            // Primero se guarda como rechazado y luego sale de la cola: nunca se queda en ningún sitio.
+            guardarRechazados([...rechazados().filter((x) => x.fichaje.id_cliente !== item.fichaje.id_cliente),
+                { fichaje: item.fichaje, motivo }]);
+            quitarDeCola(item.fichaje.id_cliente);
             const hora = String(item.fichaje.hora || '').slice(0, 5);
-            mostrarMensaje(`✗ No se pudo enviar tu ${ETIQUETA_TIPO[item.fichaje.tipo] || 'fichaje'} de las ${hora}: `
-                + (d.error || 'pide una corrección en «Mis horas».'), 'error');
+            mostrarMensaje(`✗ No se pudo enviar tu ${ETIQUETA_TIPO[item.fichaje.tipo] || 'fichaje'} de las ${hora}: ${motivo}`, 'error');
+            actualizarUltimaAccion();
         }
     } finally {
         enviandoCola = false;
     }
-    if (enviados) {
+    if (porAprobar) {
+        // Más tiempo en pantalla que un «enviado»: tiene que leerse.
+        mostrarMensaje('Guardado. Como no se pudo comprobar que estabas en el local, gerencia tiene que aprobarlo.', 'error');
+        actualizarUltimaAccion();
+    } else if (enviados) {
         mostrarMensaje(`✓ ${enviados === 1 ? 'Enviado el fichaje' : `Enviados ${enviados} fichajes`} que tenías guardado${enviados === 1 ? '' : 's'}`, 'success');
         actualizarUltimaAccion();
     } else if (aMano && colaFichajes().length) {
@@ -936,7 +1023,7 @@ async function enviarPendientes(aMano = false) {
 window.addEventListener('online', () => enviarPendientes());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') enviarPendientes(); });
 setInterval(() => { if (colaFichajes().length) enviarPendientes(); }, 30000);
-document.addEventListener('DOMContentLoaded', () => { pintarCola(); enviarPendientes(); });
+document.addEventListener('DOMContentLoaded', () => { pintarCola(); pintarRechazados(); enviarPendientes(); });
 
 // Mientras un fichaje está en marcha no se puede lanzar otro: con mala cobertura, un segundo
 // toque creaba un segundo registro. `serieFichaje` cambia al empezar y al acabar, para descartar
@@ -944,18 +1031,19 @@ document.addEventListener('DOMContentLoaded', () => { pintarCola(); enviarPendie
 let fichajeEnCurso = null;   // tipo que se está enviando
 let serieFichaje = 0;
 const ESPERA_FICHAJE_MS = 12000;   // pasado esto, el fichaje va a la cola sin conexión
+const ESPERA_HISTORIAL_MS = 6000;
 
 async function conFichajeEnCurso(tipo, tarea) {
     if (fichajeEnCurso) return;
     fichajeEnCurso = tipo;
     serieFichaje++;
-    actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
+    actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo, estadoBotones.dudoso);
     try {
         await tarea();
     } finally {
         fichajeEnCurso = null;
         serieFichaje++;
-        actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
+        actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo, estadoBotones.dudoso);
     }
 }
 
@@ -1033,7 +1121,8 @@ async function enviarFichaje(tipo, horaPrevista = '', passwordResponsable = '', 
             guardarSinConexion(tipo, fichaje);
             return;
         }
-        if (response.status >= 502) { guardarSinConexion(tipo, fichaje); return; }
+        // Cualquier 5xx es cosa del servidor, no del fichaje: a la cola con el mismo id_cliente.
+        if (response.status >= 500) { guardarSinConexion(tipo, fichaje); return; }
 
         // Fichaje fuera de la red del local (§7): se ofrece la excepción con
         // contraseña de responsable, para que un trabajo real nunca se quede
@@ -1083,6 +1172,7 @@ async function enviarFichaje(tipo, horaPrevista = '', passwordResponsable = '', 
         // «Deshacer» tiene que usar la que quedó guardada.
         const guardado = await response.json().catch(() => ({}));
         if (guardado.timestamp) fichaje.timestamp = Number(guardado.timestamp);
+        confirmarConocido(fichaje, guardado);
 
         reproducirSonidoConfirmacion();
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
@@ -1133,7 +1223,7 @@ async function enviarFichaje(tipo, horaPrevista = '', passwordResponsable = '', 
     } finally {
         clearTimeout(corte);
         btnElements.forEach(btn => btn.disabled = false);
-        actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo);
+        actualizarEstadoBotones(estadoBotones.tipo, estadoBotones.ultimo, estadoBotones.dudoso);
     }
 }
 
@@ -1146,6 +1236,7 @@ function actualizarVisibilidadHora() {
 
 function abrirModalSolicitud(pre = null) {
     if (!pre) pedidoCierreDe = null;
+    rechazadoEnCorreccion = null;
     const empleado = document.getElementById('empleado').value;
     if (!empleado) {
         mostrarMensaje('Selecciona tu nombre primero', 'error');
@@ -1252,6 +1343,7 @@ async function enviarSolicitud() {
         if (!response.ok) throw new Error();
         cerrarModalSolicitud();
         mostrarMensaje('✓ Solicitud enviada, pendiente de aprobación', 'success');
+        if (rechazadoEnCorreccion) { quitarRechazado(rechazadoEnCorreccion); rechazadoEnCorreccion = null; }
         if (pedidoCierreDe && tipo_solicitud === 'crear' && tipo_fichaje === 'salida') {
             try { localStorage.setItem(clavePedidoCierre(pedidoCierreDe.empleado, pedidoCierreDe.ultimo), String(Date.now())); } catch { /* sin almacenamiento */ }
             pedidoCierreDe = null;
@@ -1287,41 +1379,55 @@ function actualizarUltimaAccion() {
 
     lastActionEl.innerHTML = 'Cargando último registro...';
 
+    // Lo que se sabe en el móvil: el último que dio el servidor y lo que está sin enviar.
+    const enElMovil = (sinServidor) => estadoDeFichar({
+        conocido: leerConocido(empleado), cola: colaFichajes().map((x) => x.fichaje), empleado, sinServidor,
+    });
+
+    const pintar = ({ ultimo, tipo, dudoso }, sinServidor) => {
+        const tipos = {
+            'entrada': 'Entrada',
+            'salida': 'Salida',
+            'inicio_descanso': 'Inicio de Descanso',
+            'fin_descanso': 'Fin de Descanso'
+        };
+        if (ultimo && !dudoso) {
+            lastActionEl.innerHTML = `<strong>Último registro:</strong><br>${tipos[ultimo.tipo]}<br>${ultimo.hora}`;
+            lastActionEl.className = 'last-action has-data';
+        } else {
+            lastActionEl.innerHTML = sinServidor ? 'No se ha podido cargar tu historial' : 'No tienes registros aún';
+            lastActionEl.className = 'last-action';
+        }
+        actualizarEstadoBotones(tipo, ultimo, dudoso);
+    };
+
     const fetchUltimaAccion = async () => {
+        const serie = serieFichaje;
+        // Con mala señal la petición se puede quedar colgada: se corta y se pinta lo del móvil.
+        const ctrl = new AbortController();
+        const corte = setTimeout(() => ctrl.abort(), ESPERA_HISTORIAL_MS);
         try {
-            const serie = serieFichaje;
-            const response = await fetch(`/api/fichajes?empleado=${encodeURIComponent(empleado)}&limit=1`);
+            const response = await fetch(`/api/fichajes?empleado=${encodeURIComponent(empleado)}&limit=1`, { signal: ctrl.signal });
             if (!response.ok) throw new Error();
             const data = await response.json();
             // Pedido antes o durante un fichaje: es viejo y volvería a encender botones.
-            if (serie !== serieFichaje) return;
-
+            if (serie !== serieFichaje || document.getElementById('empleado').value !== empleado) return;
+            guardarConocido(empleado, data[0] || null);
             // Un fichaje guardado en el móvil, más nuevo que lo que sabe el servidor, manda.
-            const pendiente = colaFichajes().map((x) => x.fichaje).filter((f) => f.empleado === empleado).pop();
-            const ultimo = pendiente && !(data[0]?.timestamp >= pendiente.timestamp)
-                ? { ...pendiente, enCola: true } : data[0];
-
-            if (ultimo) {
-                const tipos = {
-                    'entrada': 'Entrada',
-                    'salida': 'Salida',
-                    'inicio_descanso': 'Inicio de Descanso',
-                    'fin_descanso': 'Fin de Descanso'
-                };
-                lastActionEl.innerHTML = `<strong>Último registro:</strong><br>${tipos[ultimo.tipo]}<br>${ultimo.hora}`;
-                lastActionEl.className = 'last-action has-data';
-                actualizarEstadoBotones(ultimo.tipo, ultimo);
-                cargarHorarioHoy(empleado);
-            } else {
-                lastActionEl.innerHTML = 'No tienes registros aún';
-                lastActionEl.className = 'last-action';
-                actualizarEstadoBotones(null);
-                cargarHorarioHoy(empleado);
-            }
+            pintar(enElMovil(false), false);
+            cargarHorarioHoy(empleado);
         } catch {
-            lastActionEl.innerHTML = 'Error al cargar historial';
+            if (serie !== serieFichaje || document.getElementById('empleado').value !== empleado) return;
+            pintar(enElMovil(true), true);
+        } finally {
+            clearTimeout(corte);
         }
     };
+
+    // Mientras contesta, lo que ya se sabe; sin red, directamente.
+    const local = enElMovil(true);
+    if (!local.dudoso || navigator.onLine === false) pintar(local, true);
+    else actualizarEstadoBotones(null);
 
     fetchUltimaAccion();
     pollingInterval = setInterval(fetchUltimaAccion, 10000);
@@ -1364,8 +1470,7 @@ function turnoCercaDe(ms, maxHoras = 8) {
 /**
  * Carga el cuadrante de ayer, hoy y mañana. Se cogen tres días porque un turno
  * de noche sigue en marcha después de medianoche y su fila es la del día
- * anterior. Se aceptan los horarios pendientes de validar: el cuadrante que
- * sube el encargado es ya la referencia real del equipo.
+ * anterior.
  */
 let horarioCargadoDe = '';   // empleado y momento del último cuadrante cargado
 let horarioCargadoEn = 0;
@@ -1396,7 +1501,8 @@ async function cargarHorarioHoy(empleado, forzar = false) {
         const data = await res.json();
 
         horariosCerca = data
-            .filter(h => (h.estado || '').toLowerCase() !== 'rechazado')
+            // Solo lo publicado, como «Tu día» y «Mi semana»: un borrador aún puede cambiar.
+            .filter(h => (h.estado || '').toLowerCase() === 'validado')
             .map(tramoDeHorario)
             .filter(Boolean);
 
@@ -1509,7 +1615,8 @@ function mostrarUndoToast(tipo, fichaje) {
     msg.textContent = etiquetas[tipo] || 'Registro guardado';
     toast.classList.add('visible');
     if (undoTimer) clearTimeout(undoTimer);
-    undoTimer = setTimeout(() => toast.classList.remove('visible'), 8000);
+    // El servidor deja deshacer durante 2 minutos (DESHACER_MS en api/fichajes.js).
+    undoTimer = setTimeout(() => toast.classList.remove('visible'), 20000);
 }
 
 // ── Panel turno activo ────────────────────────────────────────
@@ -1983,7 +2090,8 @@ function renderizarResumen(lista, items, vacioMsg) {
  * quedó un turno sin cerrar de otro día: la app no deja fichar la entrada
  * otra vez, con toda la razón, pero eso no se veía en ningún sitio.
  */
-function notaDeEstado(tipo, ultimo) {
+function notaDeEstado(tipo, ultimo, dudoso) {
+    if (dudoso) return NOTA_DUDOSO;
     if (tipo !== 'entrada' && tipo !== 'fin_descanso') return '';
     if (esOlvidado(tipo, ultimo)) return ''; // lo dice el aviso grande de arriba
     // Por timestamp, no por la fecha de calendario que guarda el fichaje: la
@@ -2069,10 +2177,10 @@ function pintarAvisoOlvidado(tipo, ultimo) {
 
 // El último estado pintado: al terminar un fichaje (bien o mal) se vuelve a él,
 // en vez de dejar todos los botones encendidos.
-let estadoBotones = { tipo: null, ultimo: null };
+let estadoBotones = { tipo: null, ultimo: null, dudoso: false };
 
-function actualizarEstadoBotones(tipo, ultimo = null) {
-    estadoBotones = { tipo, ultimo };
+function actualizarEstadoBotones(tipo, ultimo = null, dudoso = false) {
+    estadoBotones = { tipo, ultimo, dudoso };
     const btnEntrada = document.getElementById('btnEntrada');
     const btnSalida = document.getElementById('btnSalida');
     const btnDescansoIni = document.getElementById('btnDescansoIni');
@@ -2083,69 +2191,29 @@ function actualizarEstadoBotones(tipo, ultimo = null) {
     if (!btnEntrada) return;
 
     if (nota) {
-        const texto = notaDeEstado(tipo, ultimo);
+        const texto = notaDeEstado(tipo, ultimo, dudoso);
         nota.textContent = texto;
         nota.style.display = texto ? 'block' : 'none';
     }
 
-    pintarAvisoOlvidado(tipo, ultimo);
-    if (esOlvidado(tipo, ultimo)) {
-        // Ni entrada (seguiría abierto el otro) ni salida (cerraría un turno de
-        // días con la hora de ahora): se cierra con su hora real, pidiéndolo.
-        btnEntrada.disabled = true;
-        btnSalida.disabled = true;
-        btnDescansoIni.disabled = true;
-        btnDescansoFin.disabled = true;
-        if (badge) {
-            badge.className = 'estado-badge sin-cerrar';
-            badge.textContent = '● Turno sin cerrar';
-            badge.style.display = 'inline-block';
-        }
-        pintarEnviando();
-        return;
-    }
+    // Sin saber cómo está, no se le puede decir que tiene un turno olvidado.
+    const olvidado = !dudoso && esOlvidado(tipo, ultimo);
+    pintarAvisoOlvidado(dudoso ? null : tipo, ultimo);
+    // Turno olvidado: ni entrada (seguiría abierto el otro) ni salida (cerraría un turno de días
+    // con la hora de ahora): se cierra con su hora real, pidiéndolo.
+    const b = botonesDe(tipo, { dudoso, olvidado });
+    btnEntrada.disabled = !b.entrada;
+    btnSalida.disabled = !b.salida;
+    btnDescansoIni.disabled = !b.inicio_descanso;
+    btnDescansoFin.disabled = !b.fin_descanso;
 
-    switch (tipo) {
-        case 'entrada':
-        case 'fin_descanso':
-            btnEntrada.disabled = true;
-            btnSalida.disabled = false;
-            btnDescansoIni.disabled = false;
-            btnDescansoFin.disabled = true;
-            if (badge) {
-                badge.className = 'estado-badge en-turno';
-                badge.textContent = '● En turno';
-                badge.style.display = 'inline-block';
-            }
-            break;
-        case 'inicio_descanso':
-            btnEntrada.disabled = true;
-            btnSalida.disabled = true;
-            btnDescansoIni.disabled = true;
-            btnDescansoFin.disabled = false;
-            if (badge) {
-                badge.className = 'estado-badge en-descanso';
-                badge.textContent = '● En descanso';
-                badge.style.display = 'inline-block';
-            }
-            break;
-        case 'salida':
-            btnEntrada.disabled = false;
-            btnSalida.disabled = true;
-            btnDescansoIni.disabled = true;
-            btnDescansoFin.disabled = true;
-            if (badge) {
-                badge.className = 'estado-badge fuera';
-                badge.textContent = '● Fuera de turno';
-                badge.style.display = 'inline-block';
-            }
-            break;
-        default:
-            btnEntrada.disabled = false;
-            btnSalida.disabled = true;
-            btnDescansoIni.disabled = true;
-            btnDescansoFin.disabled = true;
-            if (badge) badge.style.display = 'none';
+    const [clase, texto] = olvidado ? ['sin-cerrar', '● Turno sin cerrar'] : ({
+        entrada: ['en-turno', '● En turno'], fin_descanso: ['en-turno', '● En turno'],
+        inicio_descanso: ['en-descanso', '● En descanso'], salida: ['fuera', '● Fuera de turno'],
+    }[tipo] || []);
+    if (badge) {
+        if (clase) { badge.className = `estado-badge ${clase}`; badge.textContent = texto; }
+        badge.style.display = clase ? 'inline-block' : 'none';
     }
     pintarEnviando();
 }
@@ -2330,7 +2398,25 @@ function horaCorta(ts) {
     return ts ? new Date(Number(ts)).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
 }
 
-async function renderTareasPanel(forzar = false) {
+// La lista se repinta cada minuto y se llevaba por delante la nota, la
+// temperatura o el «¿Quién?» a medias: mientras haya algo a medias, se espera.
+let tareasRepintadoPendiente = false;
+const camposDeTareas = (lista) => [...lista.querySelectorAll('input, textarea, select')];
+function tareasAMedias(lista) {
+    const campos = camposDeTareas(lista);
+    return campos.includes(document.activeElement) || campos.some(c => c.value !== '')
+        || Object.keys(fotosTarea).some(id => lista.querySelector(`[data-tfoto="${id}"]`));
+}
+function vigilarTareas(lista) {
+    if (lista.dataset.vigilada) return;
+    lista.dataset.vigilada = '1';
+    ['focusout', 'input', 'change'].forEach(tipo => lista.addEventListener(tipo, () => {
+        // Con un respiro: si el foco se va porque tocan «Guardar», que llegue el toque.
+        setTimeout(() => { if (tareasRepintadoPendiente && !tareasAMedias(lista)) renderTareasPanel(); }, 300);
+    }));
+}
+
+async function renderTareasPanel(forzar = false, trasGuardar = false) {
     const panel = document.getElementById('tareasPanel');
     const lista = document.getElementById('tareasLista');
     const countEl = document.getElementById('tareasCount');
@@ -2379,7 +2465,17 @@ async function renderTareasPanel(forzar = false) {
             </div>`;
     }
 
+    vigilarTareas(lista);
+    tareasRepintadoPendiente = !trasGuardar && tareasAMedias(lista);
+    if (tareasRepintadoPendiente) return;
+    // Tras guardar una, lo escrito en las otras se conserva.
+    const borrador = camposDeTareas(lista).filter(c => c.value !== '').map(c => [c.id, c.value]);
     lista.innerHTML = html;
+    borrador.forEach(([id, valor]) => { const el = document.getElementById(id); if (el) el.value = valor; });
+    Object.keys(fotosTarea).forEach(id => {
+        const lbl = document.getElementById(`tfotolbl-${id}`);
+        if (lbl) { lbl.classList.add('lista'); lbl.textContent = '✓'; }
+    });
 
     // El grupo se refresca cada minuto: hay que recordar si estaba abierto,
     // o se cerraría solo mientras alguien lo está mirando.
@@ -2561,6 +2657,34 @@ function errorEnFila(id, texto) {
     if (texto) mostrarMensaje(texto, 'error');
 }
 
+/** El PIN se teclea tapado: a la tablet la mira todo el mundo. Devuelve '' si cancela. */
+function pedirPinTarea(nombre) {
+    return new Promise(resolve => {
+        const velo = document.createElement('div');
+        velo.id = 'pinTareaModal';
+        velo.className = 'ent-modal visible';
+        velo.setAttribute('role', 'dialog');
+        velo.setAttribute('aria-modal', 'true');
+        velo.innerHTML = `
+            <form class="ent-card">
+                <h2></h2>
+                <p>Escribe tu PIN para guardar la tarea.</p>
+                <input type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" class="ent-hora">
+                <div class="ent-acciones">
+                    <button type="button" class="ent-cancelar">Cancelar</button>
+                    <button type="submit" class="ent-ok">Guardar</button>
+                </div>
+            </form>`;
+        velo.querySelector('h2').textContent = `PIN de ${nombre}`;
+        const input = velo.querySelector('input');
+        const cerrar = (valor) => { velo.remove(); resolve(valor); };
+        velo.querySelector('form').addEventListener('submit', (e) => { e.preventDefault(); cerrar(input.value.trim()); });
+        velo.querySelector('.ent-cancelar').addEventListener('click', () => cerrar(''));
+        document.body.appendChild(velo);
+        input.focus();
+    });
+}
+
 async function guardarTarea(id) {
     const sel = document.getElementById(`tsel-${id}`);
     const btn = document.querySelector(`[data-guardar="${id}"]`);
@@ -2607,8 +2731,8 @@ async function guardarTarea(id) {
 
         // Si a esa persona le han asignado PIN, se lo pedimos y reintentamos.
         // Mientras no tenga PIN, guardar es un solo toque.
-        if (!res.ok && res.status === 403 && /PIN/i.test(data.error || '')) {
-            const pin = prompt(`PIN de ${quien}:`);
+        if (!res.ok && res.status === 403 && data.motivo !== 'sin_pin' && /PIN/i.test(data.error || '')) {
+            const pin = await pedirPinTarea(quien);
             if (!pin) {
                 if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
                 return;
@@ -2625,11 +2749,14 @@ async function guardarTarea(id) {
             if (!res2.ok) {
                 errorEnFila(id, data.error || 'No se pudo guardar la tarea');
                 if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+                if (res2.status === 409) { delete fotosTarea[id]; renderTareasPanel(true, true); }
                 return;
             }
         } else if (!res.ok) {
             errorEnFila(id, data.error || 'No se pudo guardar la tarea');
             if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
+            // Ya la cerró otro (o la foto no vale): fuera la foto y lista al día.
+            if (res.status === 409) { delete fotosTarea[id]; renderTareasPanel(true, true); }
             return;
         }
         delete fotosTarea[id];
@@ -2637,7 +2764,7 @@ async function guardarTarea(id) {
                        : data.momento === 'antes_de_tiempo' ? ' (antes de su franja)' : '';
         mostrarMensaje(data.aviso ? `✓ Guardada${fueraTxt}. ${data.aviso}`
                                   : `✓ ${quien}: tarea guardada${fueraTxt}`, 'success');
-        renderTareasPanel(true);
+        renderTareasPanel(true, true);
     } catch {
         errorEnFila(id, 'Error de conexión al guardar la tarea');
         if (btn) { btn.disabled = false; btn.textContent = 'Guardar'; }
@@ -2706,8 +2833,31 @@ async function cargarNotas() {
 
     lista.querySelectorAll('[data-visto]').forEach(b =>
         b.addEventListener('click', () => marcarVisto(Number(b.dataset.visto))));
+    lista.querySelectorAll('[data-notafoto]').forEach(b =>
+        b.addEventListener('click', () => verFotoNota(Number(b.dataset.notafoto))));
     lista.querySelectorAll('[data-incestado]').forEach(b =>
         b.addEventListener('click', () => cambiarEstadoIncidencia(Number(b.dataset.incestado), b.dataset.estado)));
+}
+
+// La foto va protegida y un enlace suelto no dice quién la pide: se trae con
+// fetch y se enseña encima de la pantalla (en iPhone, sin abrir pestañas).
+async function verFotoNota(id) {
+    try {
+        const res = await fetch(`/api/turno-notas?foto=${id}`);
+        if (!res.ok) throw new Error();
+        const url = URL.createObjectURL(await res.blob());
+        const velo = document.createElement('div');
+        velo.id = 'fotoNota';
+        velo.setAttribute('role', 'dialog');
+        velo.setAttribute('aria-modal', 'true');
+        velo.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(15,23,42,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px';
+        velo.innerHTML = `<img src="${url}" alt="Foto del aviso" style="max-width:100%;max-height:75vh;border-radius:12px">
+            <button type="button" style="padding:13px 28px;border:none;border-radius:12px;background:#334155;color:#fff;font-size:16px;font-weight:600">Cerrar</button>`;
+        velo.querySelector('button').addEventListener('click', () => { velo.remove(); URL.revokeObjectURL(url); });
+        document.body.appendChild(velo);
+    } catch {
+        mostrarMensaje('No se pudo abrir la foto', 'error');
+    }
 }
 
 function fechaCorta(ts) {
@@ -2724,7 +2874,7 @@ function itemIncidencia(i) {
         ? (resuelta ? '✓ Repuesto' : i.estado === 'en_curso' ? '⏳ Pedido' : '🛒 Falta')
         : (resuelta ? '✓ Arreglado' : i.estado === 'en_curso' ? '⏳ En curso' : '⚠ Sin arreglar');
     const foto = Number(i.tiene_foto) === 1
-        ? ` · <a href="/api/turno-notas?foto=${i.id}" target="_blank" rel="noopener">ver foto</a>` : '';
+        ? ` · <button type="button" class="nota-btn-mini" data-notafoto="${i.id}">ver foto</button>` : '';
 
     let acciones = '';
     if (!resuelta) {
@@ -2748,7 +2898,7 @@ function itemIncidencia(i) {
 
 function itemNota(n) {
     const foto = Number(n.tiene_foto) === 1
-        ? ` · <a href="/api/turno-notas?foto=${n.id}" target="_blank" rel="noopener">ver foto</a>` : '';
+        ? ` · <button type="button" class="nota-btn-mini" data-notafoto="${n.id}">ver foto</button>` : '';
     const vistos = (n.vistos || []).length
         ? `<span class="nota-vistos">Visto por ${n.vistos.map(escTarea).join(', ')}</span>`
         : `<button type="button" class="nota-btn-mini" data-visto="${n.id}">Marcar como leído</button>`;

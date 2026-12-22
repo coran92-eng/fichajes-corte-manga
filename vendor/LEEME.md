@@ -26,3 +26,14 @@ el código de la tablet. Hace falta porque en iPhone el navegador no trae lector
 de QR propio (`BarcodeDetector`); en Android, si lo trae, se usa ese y este
 archivo ni se descarga. Se carga solo al abrir la cámara y el service worker lo
 guarda para la próxima vez.
+
+## `lucide.js`
+
+Iconos de **lucide 1.95.0** (licencia **ISC**, en `lucide.LICENSE`), solo los que usa la app. Antes se
+bajaban de un CDN al abrir cada pantalla: con mala señal, la de fichar se quedaba colgada. Si se pide un
+icono que no está, avisa `tests/iconos.test.mjs`.
+
+## `xlsx.mini.min.js`
+
+**SheetJS 0.18.5** (versión mini, licencia **Apache-2.0**), sin modificar. Lo carga «Registros» solo al
+exportar a Excel.

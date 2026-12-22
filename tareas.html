@@ -7,7 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#2563eb">
     <title>Tareas · Fichaje</title>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="/vendor/lucide.js" defer></script>
     <script src="auth-cliente.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -381,6 +381,14 @@
         return pinCache.valor && pinCache.empleado === empleadoSel && (Date.now() - pinCache.ts) < PIN_TTL;
     }
     function pedirPin(subtitulo) {
+        // Sin PIN solo puede actuar un encargado o gerencia: no se pide un número que no existe.
+        const ficha = empleados.find(x => x.nombre === empleadoSel);
+        // A un empleado y al iPad el servidor no les dice quién tiene PIN: solo cuenta si dice que no.
+        if (ficha && ficha.tiene_pin === false) {
+            if (esEncargado) return Promise.resolve('-');   // el servidor no lo mira: vale la sesión
+            aviso('Pide a gerencia tu PIN para poder hacer esto.', 'error', 8000);
+            return Promise.resolve(null);
+        }
         if (pinVigente()) {
             pinCache.ts = Date.now();
             return Promise.resolve(pinCache.valor);
@@ -462,26 +470,43 @@
     function seleccionar(e, btn) {
         document.querySelectorAll('.btn-emp').forEach(x => x.classList.remove('selected'));
         btn.classList.add('selected');
+        if (e.nombre !== empleadoSel) $('lista').innerHTML = '';   // lo a medias era de otra persona
         empleadoSel = e.nombre;
         rolSel = (e.rol || '').toLowerCase();
         pinCache = { valor: '', ts: 0, empleado: '' };
-        if (!e.tiene_pin) {
+        if (e.tiene_pin === false) {
             aviso(`${e.nombre} todavía no tiene PIN. Pídeselo al encargado para poder registrar tareas.`, 'error', 8000);
         }
         render();
     }
 
-    async function cargarTareas() {
+    async function cargarTareas(periodica = false) {
         try {
             const r = await fetch(`/api/tareas?centro=${encodeURIComponent(centro)}`, { cache: 'no-store' });
-            if (!r.ok) throw new Error();
-            datos = await r.json();
-        } catch {
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(d.error || '');
+            datos = d;
+        } catch (e) {
             datos = null;
-            aviso('No se pudieron cargar las tareas', 'error');
+            aviso(e.message || 'No se pudieron cargar las tareas', 'error');
         }
-        render();
+        render(periodica);
     }
+
+    // ── Lo que alguien tiene a medias ─────────────────────────
+    // La lista se repinta cada minuto y se llevaba por delante la nota o la
+    // temperatura a medio escribir: mientras haya algo a medias, se espera.
+    let repintadoPendiente = false;
+    const camposDeLaLista = () => [...$('lista').querySelectorAll('input, textarea, select')];
+    function hayAMedias() {
+        const campos = camposDeLaLista();
+        return campos.includes(document.activeElement) || campos.some(c => c.value !== '')
+            || Object.keys(fotos).some(id => $('lista').querySelector(`[data-foto="${id}"]`));
+    }
+    ['focusout', 'input', 'change'].forEach(tipo => $('lista').addEventListener(tipo, () => {
+        // Con un respiro: si el foco se va porque tocan «Completar», que llegue el toque.
+        setTimeout(() => { if (repintadoPendiente && !hayAMedias()) render(); }, 300);
+    }));
 
     // ¿La tarea es "mía"? Con horario ese día, de quien ocupa ese puesto a esa hora
     // (api/_tareas-puesto.js); si no, por el puesto de la ficha. El rol mixto cubre sala y cocina.
@@ -497,7 +522,7 @@
         return rolSel.toUpperCase() === rol;
     }
 
-    function render() {
+    function render(periodica = false) {
         if (!datos) return;
         const todas = datos.tareas || [];
         const r = datos.resumen || { total: 0, completadas: 0, bloqueantes_pendientes: 0 };
@@ -511,6 +536,8 @@
         } else pill.style.display = 'none';
 
         const lista = $('lista');
+        repintadoPendiente = periodica && hayAMedias();
+        if (repintadoPendiente) return;
         if (!empleadoSel) {
             lista.innerHTML = '<div class="vacio">Selecciona tu nombre para ver tus tareas.</div>';
             return;
@@ -531,7 +558,11 @@
             html += `<div class="bloque-titulo">${BLOQUE_LABEL[bloque] || bloque}</div>`;
             html += delBloque.map(tarjeta).join('');
         }
+        // Al repintar tras una acción, lo escrito en las otras tareas se conserva.
+        const borrador = camposDeLaLista().filter(c => c.value !== '').map(c => [c.id, c.value]);
         lista.innerHTML = html;
+        borrador.forEach(([id, valor]) => { if ($(id)) $(id).value = valor; });
+        Object.entries(fotos).forEach(([id, f]) => { if ($(`fotoprev-${id}`)) guardarFoto(Number(id), f.b64, f.origen); });
 
         lista.querySelectorAll('[data-hacer]').forEach(b =>
             b.addEventListener('click', () => completar(Number(b.dataset.hacer))));
@@ -780,6 +811,8 @@
             if (!r.ok) {
                 if (r.status === 403 && /PIN/i.test(data.error || '')) pinCache = { valor: '', ts: 0, empleado: '' };
                 aviso(data.error || 'No se pudo completar la tarea', 'error', 6000);
+                // Ya la cerró otro (o la foto no vale): fuera la foto y lista al día.
+                if (r.status === 409) { delete fotos[id]; await cargarTareas(); }
                 return;
             }
             delete fotos[id];
@@ -845,7 +878,7 @@
                 if (btn) seleccionar(empleados[idx], btn);
             }
         }
-        setInterval(cargarTareas, 60000);
+        setInterval(() => cargarTareas(true), 60000);
         if (typeof lucide !== 'undefined') lucide.createIcons();
     });
 })();

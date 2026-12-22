@@ -210,14 +210,15 @@ function informe(res) {
 
 async function verSemana(lunes) {
     const r = await api('GET', { que: 'semana', lunes });
-    const { semana, peticiones = [], huecos = [], dias = [], horasMas = [] } = r.datos;
+    const { semana, peticiones = [], huecos = [], dias = [], horasMas = [], sinPublicar } = r.datos;
     const especiales = dias.filter((d) => d.clase);
     const div = document.getElementById('detalleSemana');
     div.classList.remove('hidden');
     div.innerHTML = `
         <div class="bloque"><h3>Semana del ${ddmm(lunes)} — ${ESTADOS[semana?.estado] || 'sin programar'}</h3>
             <p style="margin:6px 0 8px"><a class="boton azul" style="display:inline-block;padding:8px 12px;border-radius:8px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600" href="/cuadrante.html?centro=${encodeURIComponent(CENTRO)}&lunes=${lunes}">Ver cuadrante</a></p>
-            ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente: el encargado puede retocarlo ahí y gerencia lo valida en Administración → Horarios, como siempre. Al validar, a cada uno le llega el aviso.</div>' : ''}</div>
+            ${esGerencia() && sinPublicar ? `<p style="margin-bottom:8px"><button class="verde" type="button" id="btnPublicar">Validar y publicar (${sinPublicar.turnos} ${sinPublicar.turnos === 1 ? 'turno' : 'turnos'} sin publicar)</button></p><div id="confirmarPublicar"></div>` : ''}
+            ${semana?.estado === 'generada' ? '<div class="aviso info">El horario está en «Horario de turno» como pendiente: el encargado puede retocarlo ahí y gerencia lo valida aquí o en Administración → Horarios. Antes de publicar se vuelven a comprobar las reglas; al publicar, a cada uno le llega el aviso.</div>' : ''}</div>
         <div class="bloque"><h3>Festivos y días especiales</h3>${especiales.length
             ? `<table>${especiales.map((d) => `<tr><td>${diaSemana(d.fecha)}</td><td><b>${esc(d.texto)}</b></td><td>${esc(d.detalle || 'como su día')}</td></tr>`).join('')}</table>
                <p class="sub" style="margin-top:6px">Así lo cubre el generador. Si quieres más gente un día, ponle un refuerzo en Festivos → Días especiales y vuelve a generar.</p>`
@@ -237,7 +238,40 @@ async function verSemana(lunes) {
         const r2 = await api('PUT', { que: 'hueco' }, { id: inp.dataset.hueco, quien: inp.value }, { salirSiNoAutorizado: false });
         toast(r2.ok ? 'Guardado' : (r2.datos.error || 'No se ha podido guardar'));
     }));
+    document.getElementById('btnPublicar')?.addEventListener('click', (e) => {
+        if (confirm(`¿Publicar el horario de la semana del ${ddmm(lunes)}? A cada persona le llega el aviso.`)) publicar(lunes, sinPublicar.semana, false, e.target);
+    });
     div.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Publicar vuelve a comprobar las reglas en el servidor (se retoca a mano después de generar). Si
+// alguna no se cumple, se enseña la lista y hay que decir «Publicar igualmente»; queda apuntado quién.
+async function publicar(lunes, semana, confirmar, boton) {
+    boton.disabled = true;
+    let r = null;
+    let datos = {};
+    try {
+        r = await fetch(API, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-auth-token': token() },
+            body: JSON.stringify({ semana, centro: CENTRO, estado: 'validado', confirmar }) });
+        datos = await r.json();
+    } catch { /* sin red o sin cuerpo */ }
+    boton.disabled = false;
+    const caja = document.getElementById('confirmarPublicar');
+    if (r?.status === 409 && datos.requiere_confirmacion) {
+        const n = datos.incidencias.length;
+        caja.innerHTML = `<div class="aviso error"><b>Todavía sin publicar: ${n === 1 ? 'una regla sin cumplir' : `${n} reglas sin cumplir`}</b>
+            <ul style="margin:6px 0 8px 18px">${datos.incidencias.map((i) => `<li>${esc(i.texto)}</li>`).join('')}</ul>
+            <div class="botones"><button class="ambar" type="button" id="btnIgualmente">Publicar igualmente</button>
+            <button class="gris" type="button" id="btnNoPublicar">Cancelar</button></div>
+            <div style="margin-top:6px">Si publicas así, queda apuntado quién lo ha confirmado y qué reglas no se cumplían.</div></div>`;
+        document.getElementById('btnIgualmente').addEventListener('click', (e) => publicar(lunes, semana, true, e.target));
+        document.getElementById('btnNoPublicar').addEventListener('click', () => { caja.innerHTML = ''; });
+        return;
+    }
+    if (!r?.ok) { toast(datos.error || 'No se ha podido publicar'); return; }
+    toast('Horario publicado');
+    await cargarSemanas();
+    await verSemana(lunes);
 }
 
 // ── Plantilla ──────────────────────────────────────────────────────────────────────────────
