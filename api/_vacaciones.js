@@ -15,7 +15,7 @@
 import { fechaMadrid } from './_reloj.js';
 import { auditar, estaPorAprobar } from './_tareas-lib.js';
 import { ausenciaPorDia, lunesDeFecha } from './_horas-ausencia.js';
-import { avisoSinFestivos } from './_festivos.js';
+import { avisoSinFestivos, delCentro, prepararBolsa } from './_festivos.js';
 
 const DIA = 86400_000;
 const HASTA_ABIERTA = '9999-12-31';
@@ -44,6 +44,12 @@ export async function prepararSaldos(db) {
   try { await db.execute('ALTER TABLE horario_saldos ADD COLUMN previos_a_mano INTEGER NOT NULL DEFAULT 0'); } catch { /* ya está */ }
   // Días de vacaciones que pasan del año anterior, puestos por gerencia. NULL = no puesto.
   try { await db.execute('ALTER TABLE horario_saldos ADD COLUMN arrastre_vacaciones REAL'); } catch { /* ya está */ }
+  // 1 = gerencia tecleó los días que tocan ese año; si no, van en proporción al alta. Lo guardado antes, tecleado.
+  try { await db.execute('ALTER TABLE horario_saldos ADD COLUMN vacaciones_a_mano INTEGER NOT NULL DEFAULT 1'); } catch { /* ya está */ }
+  // Lo que decía la app al confirmar lo que pasa de año: si cambia, se vuelve a preguntar.
+  for (const c of ['arrastre_propuesta', 'festivos_propuesta']) {
+    try { await db.execute(`ALTER TABLE horario_saldos ADD COLUMN ${c} REAL`); } catch { /* ya está */ }
+  }
 }
 
 export async function guardarSaldo(db, b, ahora = Date.now(), req = null) {
@@ -56,6 +62,7 @@ export async function guardarSaldo(db, b, ahora = Date.now(), req = null) {
     sql: 'SELECT * FROM horario_saldos WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND anio = ?', args: [String(b.empleado), anio],
   })).rows[0];
   const vac = n(b.vacaciones_dias, Number(ya?.vacaciones_dias ?? VACACIONES_POR_DEFECTO));
+  const vacAMano = n(b.vacaciones_dias, null) === null ? Number(ya?.vacaciones_a_mano || 0) : 1;
   const sinPrevios = b.festivos_previos === undefined;
   const previos = sinPrevios ? Number(ya?.festivos_previos || 0) : n(b.festivos_previos, 0);
   const aMano = sinPrevios ? Number(ya?.previos_a_mano || 0) : (b.festivos_previos === null || b.festivos_previos === '' ? 0 : 1);
@@ -66,18 +73,29 @@ export async function guardarSaldo(db, b, ahora = Date.now(), req = null) {
   const desde = anio > ANIO_INICIO ? -400 : 0;
   if (![vac, pagados].every((x) => Number.isFinite(x) && x >= 0 && x <= 400)
     || !(previos >= desde && previos <= 400) || !(arrastre === null || (arrastre >= -400 && arrastre <= 400))) return [400, { error: 'Números no válidos.' }];
+  const empleado = String(ya?.empleado || b.empleado).trim();
+  // Con la confirmación se guarda lo que proponía la app en ese momento.
+  let arrastreApp = ya?.arrastre_propuesta ?? null;
+  let festivosApp = ya?.festivos_propuesta ?? null;
+  if (anio === ANIO_INICIO + 1 && (b.arrastre_vacaciones !== undefined || !sinPrevios)) {
+    const app = (await saldosConArrastre(db, anio, [empleado], fechaMadrid(ahora))).propuestas.get(empleado);
+    if (b.arrastre_vacaciones !== undefined) arrastreApp = arrastre === null ? null : app?.vacaciones ?? null;
+    if (!sinPrevios) festivosApp = aMano ? app?.festivos ?? null : null;
+  }
   await db.execute({
-    sql: `INSERT INTO horario_saldos (empleado, anio, vacaciones_dias, festivos_previos, festivos_pagados, actualizado_en, previos_a_mano, arrastre_vacaciones) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    sql: `INSERT INTO horario_saldos (empleado, anio, vacaciones_dias, festivos_previos, festivos_pagados, actualizado_en, previos_a_mano, arrastre_vacaciones, vacaciones_a_mano, arrastre_propuesta, festivos_propuesta)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(empleado, anio) DO UPDATE SET vacaciones_dias = excluded.vacaciones_dias, festivos_previos = excluded.festivos_previos,
             festivos_pagados = excluded.festivos_pagados, actualizado_en = excluded.actualizado_en, previos_a_mano = excluded.previos_a_mano,
-            arrastre_vacaciones = excluded.arrastre_vacaciones`,
-    args: [ya?.empleado || String(b.empleado).trim(), anio, vac, previos, pagados, ahora, aMano, arrastre],
+            arrastre_vacaciones = excluded.arrastre_vacaciones, vacaciones_a_mano = excluded.vacaciones_a_mano,
+            arrastre_propuesta = excluded.arrastre_propuesta, festivos_propuesta = excluded.festivos_propuesta`,
+    args: [empleado, anio, vac, previos, pagados, ahora, aMano, arrastre, vacAMano, arrastreApp, festivosApp],
   });
   // Cada vez que gerencia fija o cambia lo que pasa de un año a otro: quién, cuándo, antes y después.
   const viejo = { arrastre_vacaciones: antes, festivos: Number(ya?.previos_a_mano) === 1 ? Number(ya.festivos_previos) : null };
   const nuevo = { arrastre_vacaciones: arrastre, festivos: aMano ? previos : null };
-  if (anio > ANIO_INICIO && JSON.stringify(viejo) !== JSON.stringify(nuevo)) {
-    const empleado = String(ya?.empleado || b.empleado).trim();
+  const reconfirmado = arrastreApp !== (ya?.arrastre_propuesta ?? null) || festivosApp !== (ya?.festivos_propuesta ?? null);
+  if (anio > ANIO_INICIO && (JSON.stringify(viejo) !== JSON.stringify(nuevo) || reconfirmado)) {
     await auditar(db, req || { headers: {} }, {
       tipo_evento: 'SALDO_ARRASTRE', entidad: 'saldos', empleado, payload: { anio, por: 'gerencia', antes: viejo, despues: nuevo },
     });
@@ -87,6 +105,7 @@ export async function guardarSaldo(db, b, ahora = Date.now(), req = null) {
 
 async function datosDelAnio(db, anio, nombres) {
   await prepararSaldos(db);
+  await prepararBolsa(db);
   const ini = `${anio}-01-01`;
   const fin = `${anio}-12-31`;
   // Con los días de alrededor: una semana de lunes a domingo puede empezar o acabar en otro año.
@@ -94,8 +113,17 @@ async function datosDelAnio(db, anio, nombres) {
     sql: "SELECT id, empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
     args: [sumar(fin, 6), lunesDeFecha(ini)],
   })).rows.filter((a) => !nombres || nombres.has(norm(a.empleado)));
-  const festivos = (await db.execute({ sql: 'SELECT fecha, nombre FROM horario_festivos WHERE fecha >= ? AND fecha <= ? ORDER BY fecha', args: [ini, fin] }))
-    .rows.map((f) => ({ fecha: f.fecha, nombre: f.nombre || '' }));
+  const festivos = (await db.execute({ sql: 'SELECT fecha, nombre, centros FROM horario_festivos WHERE fecha >= ? AND fecha <= ? ORDER BY fecha', args: [ini, fin] }))
+    .rows.map((f) => ({ fecha: f.fecha, nombre: f.nombre || '', centros: f.centros }));
+  // El local de cada persona (el de empleados; si no, el de su ficha) y sus fechas de alta y baja.
+  const fichas = new Map();
+  try {
+    for (const f of (await db.execute('SELECT empleado, centro, alta, baja FROM horario_fichas')).rows) fichas.set(norm(f.empleado), { ...f });
+  } catch { /* sin fichas */ }
+  for (const e of (await db.execute('SELECT nombre, centro FROM empleados')).rows) {
+    const k = norm(e.nombre);
+    if (String(e.centro || '').trim()) fichas.set(k, { ...fichas.get(k), centro: e.centro });
+  }
   const saldos = new Map((await db.execute({ sql: 'SELECT * FROM horario_saldos WHERE anio = ?', args: [anio] })).rows.map((s) => [norm(s.empleado), s]));
   let fichados = new Set();
   let enHorario = new Set();
@@ -109,7 +137,17 @@ async function datosDelAnio(db, anio, nombres) {
     enHorario = new Set((await db.execute({ sql: `SELECT DISTINCT empleado, fecha FROM horarios WHERE LOWER(TRIM(estado)) = 'validado' AND fecha IN (${marcas})`, args: fs }))
       .rows.map((r) => `${norm(r.empleado)}|${r.fecha}`));
   }
-  return { ini, fin, ausencias, festivos, saldos, fichados, enHorario };
+  return { ini, fin, ausencias, festivos, saldos, fichados, enHorario, fichas };
+}
+
+/** Los festivos del local de esa persona. */
+const susFestivos = (d, centro) => d.festivos.filter((f) => delCentro(f.centros, centro || ''));
+
+/** Los días que tocan si gerencia no ha dicho otra cosa: en proporción a lo que está de alta ese año, al medio día por arriba. */
+function vacacionesPorAlta(ficha, d) {
+  const alta = ficha?.alta && ficha.alta !== '2000-01-01' ? ficha.alta : '';
+  const dias = solape(alta || d.ini, ficha?.baja || d.fin, d.ini, d.fin);
+  return { tocan: Math.ceil((VACACIONES_POR_DEFECTO * dias * 2) / (entre(d.ini, d.fin) + 1) - 1e-9) / 2, sinAlta: !alta };
 }
 
 function saldoDePersona(nombre, d, hoy, arrastre = null) {
@@ -131,10 +169,13 @@ function saldoDePersona(nombre, d, hoy, arrastre = null) {
     if (jueves >= d.ini && jueves <= d.fin && completa(l)) semanas++;
   }
   const sueltos = vacaciones.filter((f) => !completa(lunesDeFecha(f))).length;
-  const tocan = Number(s?.vacaciones_dias ?? VACACIONES_POR_DEFECTO);
+  const ficha = d.fichas.get(k);
+  const porAlta = vacacionesPorAlta(ficha, d);
+  const tocan = s && Number(s.vacaciones_a_mano) === 1 ? Number(s.vacaciones_dias) : porAlta.tocan;
+  const festivos = susFestivos(d, ficha?.centro);
   const compensados = de('compensacion').length;
-  const trabajados = d.festivos.filter((f) => f.fecha <= hoy && d.fichados.has(`${k}|${f.fecha}`)).length;
-  const previstos = d.festivos.filter((f) => f.fecha > hoy && d.enHorario.has(`${k}|${f.fecha}`)).length;
+  const trabajados = festivos.filter((f) => f.fecha <= hoy && d.fichados.has(`${k}|${f.fecha}`)).length;
+  const previstos = festivos.filter((f) => f.fecha > hoy && d.enHorario.has(`${k}|${f.fecha}`)).length;
   // El arrastre. De 2026 a 2027 no es automático para las vacaciones (la app empezó a apuntarlas a final
   // de 2026), ni para un saldo de festivos negativo sin saldo de partida (falta el dato, no es una deuda):
   // se propone y no cuenta hasta que gerencia lo confirme.
@@ -148,6 +189,7 @@ function saldoDePersona(nombre, d, hoy, arrastre = null) {
   const sinConfirmar = (propuesto) => ({ arrastre_sin_confirmar: true, arrastre_propuesto: propuesto });
   const pagados = Number(s?.festivos_pagados || 0);
   return {
+    ...(porAlta.sinAlta ? { sin_fecha_alta: true } : {}),
     vacaciones: {
       tocan, cogidas, planificadas: total - cogidas, quedan: tocan + vacArrastre - total, semanas_completas: semanas, sueltos,
       ...(arrastre ? { arrastre: vacArrastre, ...(puesto !== null ? { arrastre_a_mano: true } : {}) } : {}),
@@ -196,9 +238,11 @@ async function saldosConArrastre(db, anio, gente, hoy) {
   const nombres = new Set(gente.map(norm));
   const actual = await datosDelAnio(db, anio, nombres);
   const res = new Map();
+  /** Lo que la app propone que pase de 2026, y lo que gerencia confirmó si ya no coincide. */
+  const propuestas = new Map();
   if (anio <= ANIO_INICIO) {
     for (const n of gente) res.set(n, saldoDePersona(n, actual, hoy));
-    return { datos: actual, saldos: res };
+    return { datos: actual, saldos: res, propuestas };
   }
   const desde = await primerAnio(db);
   // Más allá del año que viene no se arrastra: se irían sumando vacaciones de años que no han llegado.
@@ -217,9 +261,22 @@ async function saldosConArrastre(db, anio, gente, hoy) {
         dias: saldo.vacaciones.cogidas + saldo.vacaciones.planificadas, previosRegistrados: registrado(d.saldos.get(norm(n))),
       };
     }
-    res.set(n, saldoDePersona(n, actual, hoy, { ...resto, primero: anio === ANIO_INICIO + 1 }));
+    const saldo = saldoDePersona(n, actual, hoy, { ...resto, primero: anio === ANIO_INICIO + 1 });
+    res.set(n, saldo);
+    if (anio === ANIO_INICIO + 1 && resto.hay) {
+      const s = actual.saldos.get(norm(n));
+      // Confirmado, pero los datos de 2026 han cambiado desde entonces.
+      const cambiado = (confirmado, antes, ahora) => (confirmado !== null && antes != null && ahora !== Number(antes) && ahora !== Number(confirmado) ? Number(confirmado) : null);
+      propuestas.set(n, {
+        vacaciones: resto.vacaciones, festivos: resto.festivos,
+        sinDato: !(resto.dias > 0) || !!saldo.sin_fecha_alta,
+        vacCambiado: cambiado(s?.arrastre_vacaciones ?? null, s?.arrastre_propuesta, resto.vacaciones),
+        festCambiado: cambiado(Number(s?.previos_a_mano) === 1 ? Number(s.festivos_previos) : null, s?.festivos_propuesta, resto.festivos),
+        dias: resto.dias,
+      });
+    }
   }
-  return { datos: actual, saldos: res };
+  return { datos: actual, saldos: res, propuestas };
 }
 
 /** Días en que libran a la vez dos o más personas (vacaciones o compensación), agrupados en tramos. */
@@ -237,8 +294,12 @@ function coincidencias(ausencias, ini, fin) {
   return tramos.map(({ desde, hasta, personas }) => ({ desde, hasta, personas }));
 }
 
-/** La gente en activo a la que aún hay que confirmar lo que pasa de 2026 a 2027 (desde diciembre de 2026). */
-async function porConfirmar(db, gente, hoy, ya) {
+/**
+ * La gente en activo a la que hay que preguntar por lo que pasa de 2026 a 2027 (desde diciembre de 2026):
+ * lo que no se ha confirmado y lo confirmado cuyos datos han cambiado. `vac` y `fest`: null si no hay nada
+ * que preguntar; `propuesta` null = la app no tiene dato con el que proponer.
+ */
+async function porConfirmar(db, gente, hoy) {
   if (hoy < `${ANIO_INICIO}-12-01`) return [];
   const bajas = new Set();
   try {
@@ -247,15 +308,16 @@ async function porConfirmar(db, gente, hoy, ya) {
     }
   } catch { /* sin fichas */ }
   const activos = gente.filter((n) => !bajas.has(norm(n)));
-  const saldos = ya || (await saldosConArrastre(db, ANIO_INICIO + 1, activos, hoy)).saldos;
-  return activos.map((nombre) => ({ nombre, ...saldos.get(nombre) }))
-    .filter((p) => p.vacaciones.arrastre_sin_confirmar || p.festivos.arrastre_sin_confirmar)
-    .map(({ nombre, vacaciones: v, festivos: f }) => ({
-      nombre, dias_2026: v.dias_registrados_2026,
-      vacaciones: v.arrastre_sin_confirmar ? v.arrastre_propuesto : v.arrastre,
-      festivos: f.arrastre_sin_confirmar ? f.arrastre_propuesto : f.arrastre,
-      festivos_sin_confirmar: !!f.arrastre_sin_confirmar,
-    }));
+  const { saldos, propuestas } = await saldosConArrastre(db, ANIO_INICIO + 1, activos, hoy);
+  return activos.map((nombre) => {
+    const { vacaciones: v, festivos: f } = saldos.get(nombre);
+    const p = propuestas.get(nombre);
+    if (!p) return null;
+    const vac = v.arrastre_sin_confirmar || p.vacCambiado !== null
+      ? { propuesta: p.vacCambiado === null && p.sinDato ? null : p.vacaciones, confirmado: p.vacCambiado } : null;
+    const fest = f.arrastre_sin_confirmar || p.festCambiado !== null ? { propuesta: p.festivos, confirmado: p.festCambiado } : null;
+    return vac || fest ? { nombre, dias_2026: p.dias, vac, fest, vacaciones: v.arrastre, festivos: f.arrastre } : null;
+  }).filter(Boolean);
 }
 
 export async function saldosDelAnio(db, { anio, centro, ahora = Date.now() }) {
@@ -264,8 +326,8 @@ export async function saldosDelAnio(db, { anio, centro, ahora = Date.now() }) {
   const { datos: d, saldos } = await saldosConArrastre(db, anio, gente.map((e) => e.nombre), hoy);
   const delAnio = d.ausencias.filter((a) => a.desde <= d.fin && (a.hasta || HASTA_ABIERTA) >= d.ini);
   return {
-    anio, centro, hoy, por_confirmar: await porConfirmar(db, gente.map((e) => e.nombre), hoy, anio === ANIO_INICIO + 1 ? saldos : null),
-    festivos: d.festivos, aviso_festivos: await avisoSinFestivos(db, anio),
+    anio, centro, hoy, por_confirmar: await porConfirmar(db, gente.map((e) => e.nombre), hoy),
+    festivos: susFestivos(d, centro).map(({ fecha, nombre }) => ({ fecha, nombre })), aviso_festivos: await avisoSinFestivos(db, anio),
     personas: gente.map((e) => ({ nombre: e.nombre, rol: e.rol || '', ...saldos.get(e.nombre) }))
       .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
     ausencias: delAnio.map((a) => ({ id: Number(a.id), empleado: a.empleado, desde: a.desde, hasta: a.hasta, tipo: a.tipo })),

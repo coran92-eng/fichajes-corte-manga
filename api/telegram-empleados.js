@@ -52,7 +52,7 @@ import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, fechaOperativaDe, epochDesdeLocal, auditar,
   identificarPorPin, identificarPorTelegramChatId, vincularTelegram, desvincularTelegram,
-  minutosTrabajados, esDelRol, generarInstancias, marcarVencidas, turnoAbierto, estaEnDescanso,
+  esDelRol, generarInstancias, marcarVencidas, turnoAbierto, estaEnDescanso,
   hayUbicacionConfigurada, distanciaMetros, centroDeEmpleado, DENOMINACIONES,
 } from "./_tareas-lib.js";
 import {
@@ -61,6 +61,8 @@ import {
   guardarCierre as cajaGuardarCierre,
 } from "./caja.js";
 import { avisarGerencia, avisarSeguidores } from './_avisos.js';
+import { minutosTrabajadosDe } from './_nominas.js';
+import { msDeMadrid } from './_reloj.js';
 import { avisarLlegadaTarde } from './_puntualidad.js';
 import { crearSolicitud, prepararSolicitudes } from './solicitudes.js';
 import { claveIgual, registrarFallo } from './_vigilancia.js';
@@ -269,18 +271,8 @@ async function responderHoras(db, empleado, chatId, cfg) {
   const inicioSemana = lunesDe(hoy);
   const inicioMes = `${hoy.slice(0, 7)}-01`;
 
-  async function minutosDesde(fechaDesdeISO) {
-    const desdeTs = epochDesdeLocal(fechaDesdeISO, cfg.inicio_jornada, cfg.zona_horaria);
-    const f = await db.execute({
-      sql: `SELECT * FROM fichajes
-            WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
-              AND LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?))
-              AND timestamp >= ?
-            ORDER BY timestamp ASC`,
-      args: [empleado.nombre, empleado.centro || '', desdeTs],
-    });
-    return minutosTrabajados(f.rows);
-  }
+  // La misma cuenta que «Mis horas»: días de calendario y en cualquier local.
+  const minutosDesde = (fecha) => minutosTrabajadosDe(db, { nombre: empleado.nombre, desde: msDeMadrid(fecha, '00:00'), hasta: Date.now() + 1 });
 
   const horas = m => (m / 60).toFixed(1).replace('.', ',');
   const minSemana = await minutosDesde(inicioSemana);

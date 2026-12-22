@@ -136,7 +136,8 @@ async function apuntar() {
 async function editarSaldo() {
     const anio = new Date().getFullYear();
     const vac = prompt(`Días de vacaciones de ${p.nombre} en ${anio}:`, p.saldo?.vacaciones.tocan ?? 30);
-    if (vac === null) return;
+    // Sin cambiarlo no se guarda: quedaría fijado y dejaría de ir en proporción al alta.
+    if (vac === null || vac === String(p.saldo?.vacaciones.tocan ?? 30)) return;
     const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: p.nombre, anio, vacaciones_dias: vac });
     toast(r.ok ? 'Guardado.' : (r.datos.error || 'No se ha podido guardar.'));
     if (r.ok) cargar();

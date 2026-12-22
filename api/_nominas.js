@@ -120,6 +120,12 @@ export async function turnosPorAprobar(db, { nombre, desde, hasta }) {
   return (await turnosPorPersona(db, { desde, hasta })).get(norm(nombre))?.porAprobar || [];
 }
 
+/** Lo trabajado por una persona en cualquier local, en los turnos que empiezan en [desde, hasta): minutos, como en «Mis horas». */
+export async function minutosTrabajadosDe(db, { nombre, desde, hasta }) {
+  const t = (await turnosPorPersona(db, { desde, hasta })).get(norm(nombre));
+  return sumaTurnos(t ? [...t.porCentro.values()] : []).trabajadoMin;
+}
+
 /** Las horas apartadas de una fila; solo si hay algo. */
 const apartadas = (t) => (t.porAprobarTurnos ? { por_aprobar_h: r1(t.porAprobarMin / 60), por_aprobar_turnos: t.porAprobarTurnos } : {});
 
@@ -483,6 +489,7 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
     if (!gente.has(k) && (t.porCentro.has(c) || norm(casa.get(k)) === c)) gente.set(k, { nombre: t.nombre, semanal: 0 });
   }
   const lineas = [];
+  let total = 0;
   for (const [k, { nombre, semanal }] of [...gente].sort((a, b) => a[1].nombre.localeCompare(b[1].nombre, 'es'))) {
     const suyos = trabajado.get(k)?.porCentro || new Map();
     const deFuera = !!casa.get(k) && norm(casa.get(k)) !== c;
@@ -502,6 +509,8 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
     if (t.porAprobarTurnos) l += ` · ${coma(r1(t.porAprobarMin / 60))} h por aprobar`;
     if (t.turnosAbiertos) l += ` · ${t.turnosAbiertos} sin cerrar`;
     lineas.push(l);
+    total += hechas;
   }
-  return lineas;
+  // La suma de lo que dicen las líneas, para el total del resumen del local.
+  return Object.defineProperty(lineas, 'total_h', { value: r1(total) });
 }
