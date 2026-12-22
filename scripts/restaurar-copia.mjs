@@ -7,6 +7,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { createClient } from '@libsql/client';
+import { fetchDeNode } from '../api/_db.js';
 
 const comillas = (n) => `"${String(n).replace(/"/g, '""')}"`;
 
@@ -43,7 +44,7 @@ async function principal() {
   const [archivo] = process.argv.slice(2);
   const url = process.env.TURSO_DATABASE_URL;
   if (!archivo || !url) throw new Error('Uso: TURSO_DATABASE_URL=… TURSO_AUTH_TOKEN=… node scripts/restaurar-copia.mjs copia.json');
-  const db = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+  const db = createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN, fetch: fetchDeNode });
   const r = await restaurar(db, JSON.parse(readFileSync(archivo, 'utf8')));
   console.log(`Restaurado: ${r.filas} filas en ${r.tablas} tablas.`);
   console.log('Faltan los secretos, que no van en la copia: genera de nuevo los PIN, vuelve a marcar el iPad del bar y activa los avisos en cada móvil.');
