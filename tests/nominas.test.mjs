@@ -130,7 +130,10 @@ test('solo gerencia ve las horas para nóminas, y puede bajarlas para el gestor'
     return res;
   };
   assert.equal((await llamar({})).statusCode, 403);
-  assert.equal((await llamar({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') })).statusCode, 403);
+  // El encargado, solo lo previsto y lo trabajado (tests/horas-mes-encargado.test.mjs): ni contratos ni el CSV.
+  const encargado = { 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') };
+  assert.ok((await llamar(encargado)).body.filas.every((f) => !Object.keys(f).some((k) => /contrato|esperado|diferencia/.test(k))));
+  assert.equal((await llamar(encargado, { formato: 'csv' })).statusCode, 403);
   const gerencia = { 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') };
   const ok = await llamar(gerencia);
   assert.equal(ok.statusCode, 200);
