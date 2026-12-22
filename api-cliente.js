@@ -165,3 +165,10 @@
         });
     };
 })();
+
+/** La pantalla de gerencia de la que se echó a alguien al caducar su sesión (sesion-volver.js), una sola vez. */
+window.paginaDeVuelta = function () {
+    let v = '';
+    try { v = sessionStorage.getItem('volverA') || ''; sessionStorage.removeItem('volverA'); } catch { /* sin vuelta */ }
+    return /^\/(admin|horario-encargado|horas-mes|panel)\.html(\?[^#]*)?$/.test(v) ? v : '';
+};

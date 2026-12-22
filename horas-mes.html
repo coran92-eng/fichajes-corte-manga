@@ -254,7 +254,7 @@
                 const sinCerrar = f.turnos_abiertos ? ` <small class="diff-neg">${Number(f.turnos_abiertos)} sin cerrar</small>` : '';
                 const visita = f.visitante ? ` <small class="diff-zero">visita (${escapeHtml(f.local_origen)})</small>` : '';
                 return `<tr>
-                    <td><span class="rol-dot ${rolCls}"></span>${escapeHtml(f.nombre)}${visita}${sinCerrar}</td>
+                    <td><span class="rol-dot ${rolCls}"></span>${escapeHtml(f.nombre)}${visita}${sinCerrar}${f.por_aprobar_h ? ` <small class="diff-neg">${horas(f.por_aprobar_h)} por aprobar</small>` : ''}</td>
                     <td>${rolLabel[f.rol] || 'Sin rol'}</td>
                     <td class="mono">${f.visitante ? '—' : horas(f.horario_h)}</td>
                     <td class="mono">${horas(f.trabajado_h)}</td>

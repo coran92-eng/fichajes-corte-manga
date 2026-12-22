@@ -1104,13 +1104,22 @@ export async function atenderModulo(db, req, res, deps = {}) {
   }
 
   if (q.modulo === 'nominas') {
-    // Horas para nóminas: contrato, horario y trabajado por persona. Solo gerencia.
-    if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    // Horas para nóminas: contrato, horario y trabajado por persona. El encargado solo recibe lo que ya
+    // veía en «Horas del mes» (lo previsto y lo trabajado), sin contratos, saldos ni el CSV.
+    const gerencia = nivelDesdeReq(req) === 'ADMIN';
+    if (!gerencia && (!esEncargadoOSuperior(req) || q.formato === 'csv')) return responder([403, { error: 'Solo gerencia.' }]);
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
     let informe;
     try { informe = await horasDelMes(db, { mes: q.mes, centro: q.centro, ahora: d.ahora() }); }
     catch (e) { return responder([400, { error: e.message }]); }
+    if (!gerencia) {
+      const ver = ['nombre', 'rol', 'horario_h', 'trabajado_h', 'turnos_abiertos', 'por_aprobar_h', 'visitante', 'local_origen'];
+      return responder([200, {
+        mes: informe.mes, centro: informe.centro, desde: informe.desde, hasta: informe.hasta, cerrado: informe.cerrado,
+        filas: informe.filas.map((f) => Object.fromEntries(ver.filter((k) => k in f).map((k) => [k, f[k]]))),
+      }]);
+    }
     if (q.formato === 'csv') {
       const nombre = `horas-${informe.mes}-${String(q.centro).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');

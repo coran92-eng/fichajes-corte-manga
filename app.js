@@ -457,7 +457,7 @@ function mostrarTecladoPin() {
             // de fichaje. Mismo teclado, dos destinos.
             if (r.ok && d.nivel === 'admin' && d.token) {
                 window.SesionGestion.guardar({ adminToken: d.token });
-                window.location.href = d.destino || 'hoy.html';
+                window.location.href = window.paginaDeVuelta?.() || d.destino || 'hoy.html';
                 return;
             }
 
