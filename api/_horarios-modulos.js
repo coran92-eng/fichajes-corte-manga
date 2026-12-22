@@ -1136,7 +1136,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
     const por = cuentaDesdeReq(req)?.nombre || 'gerencia';
     if (req.method === 'POST') return responder(await decidirDia(db, req.body || {}, por, req, d, d.ahora()));
-    if (req.method === 'DELETE') return responder(await quitarDecision(db, { empleado: q.empleado, fecha: q.fecha }, por, req));
+    if (req.method === 'DELETE') return responder(await quitarDecision(db, { empleado: q.empleado, fecha: q.fecha }, por, req, d, d.ahora()));
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     if (!/^\d{4}-\d{2}$/.test(String(q.mes || ''))) return responder([400, { error: 'Mes no válido (AAAA-MM)' }]);
     const [y, m] = q.mes.split('-').map(Number);

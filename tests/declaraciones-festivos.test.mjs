@@ -143,3 +143,45 @@ test('cada uno quita lo suyo mientras nadie lo haya revisado', async () => {
   assert.equal((await quitar(JECKO, suya.id)).statusCode, 200);
   assert.ok(!(await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA })).declaraciones.some((d) => d.fecha === '2026-02-05'));
 });
+
+// ── Lo que encontró la revisión aparte (22 dic 2026) ──
+const D = (fecha, horas, origen) => ({ tipo: 'devuelto', fecha, horas, origen });
+const revisar = (id, extra = { aprobar: true }) => llamar(ADMIN, { method: 'POST', query: { accion: 'revisar' }, body: { id, ...extra } });
+const linea = async (fecha, tipo) => (await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA })).declaraciones.filter((d) => d.fecha === fecha && d.tipo === tipo && d.estado === 'pendiente');
+
+test('dos envíos a la vez del mismo festivo: solo entra uno', async () => {
+  await Promise.all([declarar(JECKO, [T('2026-05-01', '10:00', '18:00')]), declarar(JECKO, [T('2026-05-01', '10:00', '18:00')])]);
+  assert.equal((await linea('2026-05-01', 'trabajado')).length, 1);
+});
+
+test('dos aprobaciones a la vez no gastan más de lo que generó el festivo, ni una línea se resuelve dos veces', async () => {
+  const [mayo] = await linea('2026-05-01', 'trabajado');
+  assert.deepEqual((await Promise.all([revisar(mayo.id), revisar(mayo.id)])).map((r) => r.statusCode).sort(), [200, 409]);
+  // Como si dos móviles las hubieran mandado a la vez: 16 h de un festivo de 8.
+  for (const f of ['2026-06-10', '2026-06-11']) await db.execute({ sql: "INSERT INTO festivos_declaraciones (empleado, fecha, tipo, horas, creado_en, origen) VALUES ('Jecko', ?, 'devuelto', 8, 1, '2026-05-01')", args: [f] });
+  const ids = [...await linea('2026-06-10', 'devuelto'), ...await linea('2026-06-11', 'devuelto')].map((d) => d.id);
+  assert.deepEqual((await Promise.all(ids.map((id) => revisar(id)))).map((x) => x.statusCode).sort(), [200, 409]);
+  assert.equal((await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA })).festivos_generados.find((x) => x.fecha === '2026-05-01').queda_h, 0);
+});
+
+test('un día que ya está como compensación, o un festivo que ya cuenta la app, no se aprueba encima', async () => {
+  await declarar(JECKO, [T('2026-04-06', '10:00', '18:00'), D('2026-07-01', 8, '2026-04-06')]);
+  await revisar((await linea('2026-04-06', 'trabajado'))[0].id);
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Jecko', '2026-07-01', '2026-07-01', 'compensacion')");
+  const r = await revisar((await linea('2026-07-01', 'devuelto'))[0].id);
+  assert.equal(r.statusCode, 409);
+  assert.match(r.body.error, /ya está apuntado como compensación/);
+  await declarar(JECKO, [T('2026-06-24', '10:00', '12:00')]);
+  for (const [t, h] of [['entrada', '10:00'], ['salida', '18:00']]) await db.execute({ sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES ('Jecko', ?, '2026-06-24', ?, ?, ?)", args: [t, h, msDeMadrid('2026-06-24', h), CM] });
+  const f = await revisar((await linea('2026-06-24', 'trabajado'))[0].id);
+  assert.equal(f.statusCode, 409);
+  assert.match(f.body.error, /ya cuenta 8 h/);
+});
+
+test('no se recupera antes de generarlo, ni más de 16 h en un día', async () => {
+  const antes = await declarar(JECKO, [D('2026-04-01', 4, '2026-05-01')]);
+  assert.match(antes.body.errores[0].motivo, /anterior al festivo/);
+  const r = await declarar(JECKO, [T('2026-08-15', '06:00', '18:00'), T('2026-09-11', '06:00', '18:00'), D('2026-10-20', 12, '2026-08-15'), D('2026-10-20', 12, '2026-09-11')]);
+  assert.equal(r.body.aceptadas, 3);
+  assert.match(r.body.errores[0].motivo, /pasa de 16 h/);
+});

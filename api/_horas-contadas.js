@@ -28,6 +28,8 @@ const ESPERA_MS = 2 * HORA;
 /** Un fichaje suelto más corto que esto (una prueba) no es un día trabajado. */
 const MINIMO_SIN_TURNO_MIN = 15;
 const ABIERTA = '9999-12-31';
+/** Días hacia atrás en que haber tenido turnos dice que esa persona trabaja con horario. */
+const SEMANAS_ATRAS = 34;
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 const utc = (f) => Date.parse(`${f}T00:00:00Z`);
@@ -173,10 +175,10 @@ export async function horasContadas(db, { desde, hasta, nombre, ahora = Date.now
   let casa = new Map();
   if (porHorario) {
     casa = await localesDeCasa(db);
-    // Con cuatro semanas a cada lado: para saber quién trabaja con horario aunque esa semana no tenga turnos.
+    // Desde cinco semanas antes: para saber quién trabaja con horario aunque esa semana no tenga turnos.
     const h = await db.execute({
       sql: "SELECT empleado, centro, fecha, hora_entrada, hora_salida FROM horarios WHERE fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) = 'validado' ORDER BY fecha, hora_entrada",
-      args: [sumar(lunesDe(primero), -28), sumar(lunesDe(ultimo), 34)],
+      args: [sumar(lunesDe(primero), -SEMANAS_ATRAS), sumar(lunesDe(ultimo), 6)],
     }).catch(sinTabla);
     for (const x of h.rows) {
       const k = norm(x.empleado);
@@ -208,8 +210,9 @@ export async function horasContadas(db, { desde, hasta, nombre, ahora = Date.now
     if (fecha < CUENTA_HORARIO_DESDE || !suyos) return false;
     const l = lunesDe(fecha);
     if (suyos.some((t) => lunesDe(t.fecha) === l)) return true;
-    // Esta semana no tiene turnos: con horario si su local la ha publicado y él sale en las de alrededor.
-    return publicada.has(`${norm(casa.get(k))}|${l}`) && suyos.some((t) => Math.abs(utc(t.fecha) - utc(l)) <= 34 * DIA);
+    // Esta semana no tiene turnos: con horario si su local la ha publicado y él venía saliendo en las de antes.
+    // Las de después no valen: su primer horario no puede cambiar lo que ya trabajó sin él.
+    return publicada.has(`${norm(casa.get(k))}|${l}`) && suyos.some((t) => t.fecha < l && utc(l) - utc(t.fecha) <= SEMANAS_ATRAS * DIA);
   };
 
   for (const k of new Set([...fichado.keys(), ...turnosDe.keys(), ...[...ajustes.keys()].map((x) => x.split('|')[0])])) {
@@ -330,6 +333,7 @@ export async function decidirDia(db, { empleado, fecha, minutos, nota = '' }, po
   const antes = [...(await diasContados(db, { desde: fecha, hasta: fecha, nombre: empleado, ahora })).values()][0];
   const d = antes?.dias.get(fecha);
   if (!d) return [404, { error: 'Ese día no tiene ni turno ni fichajes.' }];
+  if (min === null && !d.horario) return [400, { error: 'Ese día no tenía turno: pon cuántas horas cuentan (0 si ninguna).' }];
   await db.execute({
     sql: `INSERT INTO horas_ajustes (empleado, fecha, centro, minutos, nota, creado_en, creado_por) VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT (empleado, fecha) DO UPDATE SET centro = excluded.centro, minutos = excluded.minutos, nota = excluded.nota,
@@ -340,22 +344,31 @@ export async function decidirDia(db, { empleado, fecha, minutos, nota = '' }, po
     tipo_evento: 'HORAS_AJUSTADAS', entidad: 'horas', entidad_id: `${antes.nombre}|${fecha}`, empleado: antes.nombre, centro: d.centro || '',
     payload: { fecha, antes_min: Math.round(d.min), despues_min: min, horario: d.horario, fichado: d.fichado, nota, por },
   });
-  if (min !== null && min !== Math.round(d.min)) {
-    const [, m, dd] = fecha.split('-');
-    await avisarPersona(db, antes.nombre, {
-      titulo: `Tus horas del ${dd}/${m}`, url: '/mis-horas.html',
-      cuerpo: `Cuentan ${enHoras(min)} en vez de ${enHoras(d.min)}.${nota ? ` ${String(nota).trim().slice(0, 200)}.` : ''} Si no estás de acuerdo, díselo a gerencia.`,
-    }, `horas|${antes.nombre}|${fecha}|${min}`, deps).catch((e) => console.error('Aviso de horas ajustadas:', e));
-  }
+  await avisarCambio(db, { nombre: antes.nombre, fecha, antes: d.min, nota }, deps, ahora);
   return [200, { ok: true }];
 }
 
+/** Si ese día cuentan otras horas que antes, que la persona lo sepa. */
+async function avisarCambio(db, { nombre, fecha, antes, nota = '' }, deps, ahora) {
+  try {
+    const despues = [...(await diasContados(db, { desde: fecha, hasta: fecha, nombre, ahora })).values()][0]?.dias.get(fecha)?.min || 0;
+    if (Math.round(despues) === Math.round(antes)) return;
+    const [, m, dd] = fecha.split('-');
+    await avisarPersona(db, nombre, {
+      titulo: `Tus horas del ${dd}/${m}`, url: '/mis-horas.html',
+      cuerpo: `Cuentan ${enHoras(despues)} en vez de ${enHoras(antes)}.${nota ? ` ${String(nota).trim().slice(0, 200)}.` : ''} Si no estás de acuerdo, díselo a gerencia.`,
+    }, `horas|${nombre}|${fecha}|${ahora}`, deps);
+  } catch (e) { console.error('Aviso de horas ajustadas:', e); }
+}
+
 /** Quitar la decisión: ese día vuelve a contarse solo. */
-export async function quitarDecision(db, { empleado, fecha }, por, req) {
+export async function quitarDecision(db, { empleado, fecha }, por, req, deps = {}, ahora = Date.now()) {
   await prepararAjustes(db);
   const a = (await db.execute({ sql: 'SELECT * FROM horas_ajustes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND fecha = ?', args: [String(empleado || ''), String(fecha || '')] })).rows[0];
   if (!a) return [404, { error: 'Ese día no tenía ninguna decisión.' }];
+  const antes = [...(await diasContados(db, { desde: a.fecha, hasta: a.fecha, nombre: a.empleado, ahora })).values()][0]?.dias.get(a.fecha)?.min || 0;
   await db.execute({ sql: 'DELETE FROM horas_ajustes WHERE id = ?', args: [a.id] });
   await auditar(db, req || { headers: {} }, { tipo_evento: 'HORAS_AJUSTE_QUITADO', entidad: 'horas', entidad_id: `${a.empleado}|${fecha}`, empleado: a.empleado, centro: a.centro, payload: { ...a, por } });
+  await avisarCambio(db, { nombre: a.empleado, fecha: a.fecha, antes }, deps, ahora);
   return [200, { ok: true }];
 }

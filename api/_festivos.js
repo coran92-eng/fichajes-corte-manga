@@ -89,7 +89,9 @@ export async function prepararBolsa(db) {
     tipo TEXT NOT NULL, nota TEXT NOT NULL DEFAULT '', creado_en INTEGER NOT NULL, creado_por TEXT NOT NULL DEFAULT '')`);
 }
 
+const declaracionesListas = new WeakSet();   // una vez por conexión: son seis viajes a la base
 async function prepararDeclaraciones(db) {
+  if (declaracionesListas.has(db)) return;
   await db.execute(`CREATE TABLE IF NOT EXISTS festivos_declaraciones (
     id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT NOT NULL, fecha TEXT NOT NULL, tipo TEXT NOT NULL, horas REAL NOT NULL,
     nota TEXT NOT NULL DEFAULT '', estado TEXT NOT NULL DEFAULT 'pendiente', horas_aprobadas REAL, nota_gerencia TEXT NOT NULL DEFAULT '',
@@ -101,6 +103,7 @@ async function prepararDeclaraciones(db) {
   // El festivo que gerencia elige para un día de compensación concreto.
   await db.execute(`CREATE TABLE IF NOT EXISTS festivos_origen (
     empleado TEXT NOT NULL, fecha TEXT NOT NULL, origen TEXT NOT NULL, creado_en INTEGER NOT NULL DEFAULT 0, UNIQUE (empleado, fecha))`);
+  declaracionesListas.add(db);
 }
 
 /** Los locales que hay: de los empleados y de la configuración de centros. */
@@ -481,6 +484,8 @@ export async function declararFestivos(db, nombre, lineas, deps = {}, ahora = Da
     if (d.tipo === 'trabajado') libres.set(d.fecha, (libres.get(d.fecha) || 0) + d.horas);
     else if (d.origen) libres.set(d.origen, (libres.get(d.origen) || 0) - d.horas);
   }
+  const delDia = new Map();   // horas ya declaradas como recuperadas en cada día
+  for (const d of vivas) if (d.tipo === 'devuelto') delDia.set(d.fecha, (delDia.get(d.fecha) || 0) + (d.horas_aprobadas ?? d.horas));
   const conSaldo = b.saldo_inicial_h !== 0;
   const errores = [];
   let aceptadas = 0;
@@ -506,14 +511,21 @@ export async function declararFestivos(db, nombre, lineas, deps = {}, ahora = Da
     if (tipo === 'trabajado' && nota.length < NOTA_MIN) { mal('Explica qué turno hiciste (con quién estabas, qué pasó…): sin eso no se puede comprobar.'); continue; }
     if (tipo === 'devuelto') {
       if (!origen) { mal('Elige de qué festivo salen esas horas.'); continue; }
+      if (fecha <= origen) { mal('Ese día es anterior al festivo del que dices que sale.'); continue; }
+      if (r2((delDia.get(fecha) || 0) + horas) > 16) { mal('Entre todo, ese día pasa de 16 h.'); continue; }
       if (!libres.has(origen)) { mal(`Declara antes el festivo del que salen${/^\d{4}-\d{2}-\d{2}$/.test(origen) ? ` (${corta(origen)})` : ''}.`); continue; }
       const quedan = r2(libres.get(origen));
       if (horas > quedan) { mal(`Del festivo del ${corta(origen)} solo te quedan ${String(Math.max(0, quedan)).replace('.', ',')} h.`); continue; }
     }
-    await db.execute({
-      sql: 'INSERT INTO festivos_declaraciones (empleado, fecha, tipo, horas, nota, creado_en, hora_desde, hora_hasta, origen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      args: [b.nombre, fecha, tipo, horas, nota, ahora, tipo === 'trabajado' ? desde : '', tipo === 'trabajado' ? hasta : '', origen],
+    // Comprobar y guardar en la misma orden: con un doble toque, la segunda no entra.
+    const puesta = await db.execute({
+      sql: `INSERT INTO festivos_declaraciones (empleado, fecha, tipo, horas, nota, creado_en, hora_desde, hora_hasta, origen)
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM festivos_declaraciones
+              WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo = ? AND fecha = ? AND origen = ? AND estado <> 'rechazada')`,
+      args: [b.nombre, fecha, tipo, horas, nota, ahora, tipo === 'trabajado' ? desde : '', tipo === 'trabajado' ? hasta : '', origen, b.nombre, tipo, fecha, origen],
     });
+    if (!puesta.rowsAffected) { mal('Ese día ya lo has declarado.'); continue; }
+    if (tipo === 'devuelto') delDia.set(fecha, (delDia.get(fecha) || 0) + horas);
     ya.add(claveDe(tipo, fecha, origen));
     if (tipo === 'trabajado') libres.set(fecha, (libres.get(fecha) || 0) + horas);
     else libres.set(origen, libres.get(origen) - horas);
@@ -570,18 +582,36 @@ export async function revisarDeclaracion(db, { id, aprobar, horas, nota = '' }, 
   if (d.estado !== 'pendiente') return [409, { error: 'Esa línea ya está revisada.' }];
   const h = horas === undefined || horas === null || horas === '' ? Number(d.horas) : Number(horas);
   if (aprobar && !(h >= 0.5 && h <= 16)) return [400, { error: 'Las horas tienen que ser entre 0,5 y 16.' }];
-  if (aprobar && d.tipo === 'devuelto' && d.origen) {
-    // Un día recuperado no puede gastar más de lo que generó su festivo, ni salir de uno sin aprobar.
+  // Lo que se comprueba al leer se vuelve a comprobar en la propia orden: dos a la vez no gastan lo mismo.
+  let tope = null;
+  if (aprobar) {
     const b = await bolsaDe(db, { nombre: d.empleado, ahora });
-    const suyos = b.festivos_generados.filter((g) => g.fecha === d.origen);
-    if (!suyos.length) return [409, { error: `Sale del festivo del ${corta(d.origen)}, que no está aprobado. Revisa antes ese o rechaza este día.` }];
-    const quedan = r2(suyos.reduce((n, g) => n + g.horas - g.elegidas_h, 0));
-    if (h > quedan) return [409, { error: `Del festivo del ${corta(d.origen)} solo quedan ${String(quedan).replace('.', ',')} h.` }];
+    const enHoras = (x) => `${String(r2(x)).replace('.', ',')} h`;
+    if (d.tipo === 'trabajado') {
+      const suma = b.movimientos.find((m) => m.fecha === d.fecha && m.tipo === 'festivo');
+      if (suma) return [409, { error: `La app ya cuenta ${enHoras(suma.horas)} de ese festivo por su horario o sus fichajes. Rechaza esta línea para no contarlo dos veces.` }];
+    } else {
+      if (b.movimientos.some((m) => m.fecha === d.fecha && m.tipo === 'compensacion')) return [409, { error: 'Ese día ya está apuntado como compensación en la app. Rechaza esta línea para no gastarlo dos veces.' }];
+      if (d.origen) {
+        // Un día recuperado no puede gastar más de lo que generó su festivo, ni salir de uno sin aprobar.
+        const suyos = b.festivos_generados.filter((g) => g.fecha === d.origen);
+        if (!suyos.length) return [409, { error: `Sale del festivo del ${corta(d.origen)}, que no está aprobado. Revisa antes ese o rechaza este día.` }];
+        const quedan = r2(suyos.reduce((n, g) => n + g.horas - g.elegidas_h, 0));
+        if (h > quedan) return [409, { error: `Del festivo del ${corta(d.origen)} solo quedan ${enHoras(quedan)}.` }];
+        tope = quedan + b.declaraciones.filter((x) => x.tipo === 'devuelto' && x.estado === 'aprobada' && x.origen === d.origen).reduce((n, x) => n + x.horas_aprobadas, 0);
+      }
+    }
   }
-  await db.execute({
-    sql: 'UPDATE festivos_declaraciones SET estado = ?, horas_aprobadas = ?, nota_gerencia = ?, revisado_en = ?, revisado_por = ? WHERE id = ?',
-    args: [aprobar ? 'aprobada' : 'rechazada', aprobar ? h : null, String(nota || '').slice(0, 200), ahora, por || '', d.id],
+  const otras = "FROM festivos_declaraciones x WHERE LOWER(TRIM(x.empleado)) = LOWER(TRIM(?)) AND x.estado = 'aprobada'";
+  const cambio = await db.execute({
+    sql: `UPDATE festivos_declaraciones SET estado = ?, horas_aprobadas = ?, nota_gerencia = ?, revisado_en = ?, revisado_por = ?
+          WHERE id = ? AND estado = 'pendiente'`
+      + (aprobar && d.tipo === 'trabajado' ? ` AND NOT EXISTS (SELECT 1 ${otras} AND x.tipo = 'trabajado' AND x.fecha = ?)` : '')
+      + (tope !== null ? ` AND (SELECT COALESCE(SUM(x.horas_aprobadas), 0) ${otras} AND x.tipo = 'devuelto' AND x.origen = ?) + ? <= ? + 0.001` : ''),
+    args: [aprobar ? 'aprobada' : 'rechazada', aprobar ? h : null, String(nota || '').slice(0, 200), ahora, por || '', d.id,
+      ...(aprobar && d.tipo === 'trabajado' ? [d.empleado, d.fecha] : []), ...(tope !== null ? [d.empleado, d.origen, h, tope] : [])],
   });
+  if (!cambio.rowsAffected) return [409, { error: 'Esa línea ya está revisada, o ese festivo ya no tiene horas. Vuelve a cargar la página.' }];
   await auditar(db, req || { headers: {} }, {
     tipo_evento: 'BOLSA_FESTIVOS_DECLARACION', entidad: 'festivos', entidad_id: String(d.id), empleado: d.empleado,
     payload: { fecha: d.fecha, tipo: d.tipo, declaradas: Number(d.horas), aprobadas: aprobar ? h : 0, nota, por },

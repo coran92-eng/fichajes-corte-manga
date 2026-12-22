@@ -218,3 +218,51 @@ test('ha recuperado más de lo que generó: se dice cuánto no tiene festivo det
   assert.equal(b.sin_origen_h, 8);
   assert.equal(b.saldo_h, -8);
 });
+
+// ── Lo que encontró la revisión aparte (22 dic 2026) ──
+test('publicar un horario futuro no cambia lo que ya trabajó sin horario', async () => {
+  await crearEmpleados(db, [['Nueva', 'h9']]);
+  await F('Nueva', '2026-12-09', '10:00', '18:00');
+  assert.equal((await dia('Nueva', '2026-12-09')).min, 480);
+  await H('Nueva', '2026-12-28', '10:00', '18:00');
+  assert.deepEqual([(await dia('Nueva', '2026-12-09')).min, (await dia('Nueva', '2026-12-09')).tipo], [480, '']);
+});
+
+test('un día cuenta lo mismo mirado solo o dentro del mes', async () => {
+  await crearEmpleados(db, [['Suelto', 'h8']]);
+  await H('Suelto', '2026-12-08', '08:00', '16:00');
+  await H('Carlos', '2027-01-12', '08:00', '16:00');
+  await F('Suelto', '2027-01-11', '08:00', '16:00');
+  const ahora = msDeMadrid('2027-02-02', '09:00');
+  const solo = (await diasContados(db, { desde: '2027-01-11', hasta: '2027-01-11', ahora })).get('suelto').dias.get('2027-01-11');
+  const mes = (await diasContados(db, { desde: '2026-12-01', hasta: '2027-01-31', ahora })).get('suelto').dias.get('2027-01-11');
+  assert.deepEqual([solo.min, solo.tipo], [mes.min, mes.tipo]);
+});
+
+test('cada vez que cambian sus horas se le avisa, también al deshacer', async () => {
+  const mios = () => push.filter((p) => p.a.includes('Niko') && p.titulo === 'Tus horas del 08/12').map((p) => p.cuerpo.match(/Cuentan [\d,]+ h en vez de [\d,]+ h/)[0]);
+  const reloj = { t: AHORA };
+  const llamar = async (method, extra) => {
+    const res = respuesta();
+    reloj.t += 60_000;
+    await atenderModulo(db, peticion({ method, query: { modulo: 'horas', empleado: 'Niko', fecha: '2026-12-08' }, body: { empleado: 'Niko', fecha: '2026-12-08', ...extra }, headers: ADMIN }), res, { ...deps, ahora: () => reloj.t });
+    return res.statusCode;
+  };
+  assert.deepEqual([await llamar('POST', { minutos: 0 }), await llamar('POST', { minutos: null }), await llamar('POST', { minutos: 0 }), await llamar('DELETE')], [200, 200, 200, 200]);
+  assert.deepEqual(mios(), ['Cuentan 0 h en vez de 8 h', 'Cuentan 8 h en vez de 0 h', 'Cuentan 0 h en vez de 8 h', 'Cuentan 8 h en vez de 0 h']);
+});
+
+test('«vale el horario» no se acepta en un día sin turno', async () => {
+  const r = await horas(ADMIN, { method: 'POST', body: { empleado: 'Niko', fecha: '2026-12-16', minutos: null } });
+  assert.equal(r.statusCode, 400);
+  assert.match(r.body.error, /no tenía turno/);
+});
+
+test('un turno que quedó puesto en un día de baja no infla las horas por encima del contrato', async () => {
+  await crearEmpleados(db, [['Malo', 'h7']]);
+  await db.execute({ sql: "INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato, activo) VALUES ('Malo', ?, 'sala', 40, 1)", args: [CM] });
+  for (const d of ['07', '08', '09', '10', '11']) await H('Malo', `2026-12-${d}`, '08:00', '16:00');
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Malo', '2026-12-09', '2026-12-11', 'baja')");
+  const f = (await horasDelMes(db, { mes: '2026-12', centro: CM, ahora: AHORA })).filas.find((x) => x.nombre === 'Malo');
+  assert.deepEqual([f.trabajado_h, f.por_encima_h], [16, 0]);
+});

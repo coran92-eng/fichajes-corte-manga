@@ -146,12 +146,17 @@ async function porEncimaDelContrato(db, { primero, ultimo, ayer, fichas }) {
   // Un día decidido por gerencia («no vino», «cuenta lo fichado»…) vale lo decidido, tenga o no turno.
   const decididos = (await ajustesEntre(db, desde, fin)).filter((a) => a.minutos !== null && a.fecha >= CUENTA_HORARIO_DESDE);
   const yaDecidido = new Set(decididos.map((a) => `${norm(a.empleado)}|${a.fecha}`));
-  for (const x of h.rows) if (!yaDecidido.has(`${norm(x.empleado)}|${x.fecha}`)) sumarHoras(x.empleado, x.fecha, minutosDeHorario(x));
-  for (const a of decididos) sumarHoras(a.empleado, a.fecha, a.minutos);
   // Las ausencias de todas esas semanas, no solo las del mes natural.
   const ausencias = (await db.execute({
     sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [fin, desde],
   })).rows;
+  // Un turno que quedó puesto en un día de baja, vacaciones o compensación no se trabajó: no suma.
+  const ausente = (k, f) => f >= CUENTA_HORARIO_DESDE && ausencias.some((a) => norm(a.empleado) === k && a.desde <= f && f <= (a.hasta || HASTA_ABIERTA));
+  for (const x of h.rows) {
+    const k = norm(x.empleado);
+    if (!yaDecidido.has(`${k}|${x.fecha}`) && !ausente(k, x.fecha)) sumarHoras(x.empleado, x.fecha, minutosDeHorario(x));
+  }
+  for (const a of decididos) sumarHoras(a.empleado, a.fecha, a.minutos);
   for (const [k, ficha] of fichas) {
     const semanal = Number(ficha.horas_contrato || 0);
     if (!semanal) continue;
