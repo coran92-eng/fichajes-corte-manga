@@ -70,7 +70,11 @@ function pintar() {
     }
     $('resumen').innerHTML = tarjetas.map(([t, v]) => `<div class="dato"><span>${t}</span><b>${v}</b></div>`).join('');
     const v = datos.saldo?.vacaciones;
-    const saldo = v ? ` Vacaciones de ${datos.mes.slice(0, 4)}: te quedan ${v.quedan} días${v.planificadas ? ` (y ${v.planificadas} ya planificados)` : ''}.` : '';
+    // Lo del año anterior: confirmado se dice cuánto es; sin confirmar, no se enseña ningún número.
+    const antes = Number(datos.mes.slice(0, 4)) - 1;
+    const arrastre = v?.arrastre ? ` (de ${antes}: ${num(v.arrastre)} días)` : '';
+    const porConfirmar = v?.arrastre_sin_confirmar ? ` Las vacaciones que te quedan de ${antes} están por confirmar.` : '';
+    const saldo = v ? ` Vacaciones de ${datos.mes.slice(0, 4)}: te quedan ${v.quedan} días${arrastre}${v.planificadas ? ` (y ${v.planificadas} ya planificados)` : ''}.${porConfirmar}` : '';
     const props = datos.propinas || [];
     $('propCard').classList.toggle('hidden', !props.length);
     const eur = (x) => `${Number(x || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;

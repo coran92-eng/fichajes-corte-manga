@@ -1100,7 +1100,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!esEncargadoOSuperior(req)) return responder([403, { error: 'No autorizado' }]);
     if (req.method === 'PUT' && q.accion === 'saldo') {
       if (nivelDesdeReq(req) !== 'ADMIN') return responder([403, { error: 'Solo gerencia cambia los saldos.' }]);
-      return responder(await guardarSaldo(db, req.body || {}, d.ahora()));
+      return responder(await guardarSaldo(db, req.body || {}, d.ahora(), req));
     }
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
