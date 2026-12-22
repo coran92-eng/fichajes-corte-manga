@@ -22,7 +22,8 @@ export const ESQUEMA_HORARIOS = [
     alta TEXT NOT NULL DEFAULT '2000-01-01',
     baja TEXT NOT NULL DEFAULT '',
     activo INTEGER NOT NULL DEFAULT 1,
-    actualizado_en INTEGER NOT NULL DEFAULT 0
+    actualizado_en INTEGER NOT NULL DEFAULT 0,
+    horas_mas_max REAL NOT NULL DEFAULT 0
   )`,
   `CREATE TABLE IF NOT EXISTS horario_preferencias (
     empleado TEXT NOT NULL,
@@ -93,6 +94,26 @@ export const ESQUEMA_HORARIOS = [
     UNIQUE (empleado, fecha)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_horario_peticiones_dia ON horario_peticiones (centro, fecha, tipo, area)`,
+  // Horas de más (Coran, 22 dic 2026): al pedir sus días, cada uno marca qué días y a qué horas puede
+  // hacer horas de más esa semana (desde-hasta, HH:MM), y como mucho cuántas. El motor las usa antes que
+  // llamar a un extra, sin pasar del tope de su ficha (horas_mas_max).
+  `CREATE TABLE IF NOT EXISTS horario_disponibilidad (
+    centro TEXT NOT NULL,
+    lunes TEXT NOT NULL,
+    empleado TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    desde TEXT NOT NULL,
+    hasta TEXT NOT NULL,
+    creado_en INTEGER NOT NULL,
+    PRIMARY KEY (empleado, fecha)
+  )`,
+  `CREATE TABLE IF NOT EXISTS horario_disponibilidad_semana (
+    centro TEXT NOT NULL,
+    lunes TEXT NOT NULL,
+    empleado TEXT NOT NULL,
+    max_horas REAL,
+    PRIMARY KEY (empleado, lunes)
+  )`,
   `CREATE TABLE IF NOT EXISTS horario_huecos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     centro TEXT NOT NULL,
@@ -127,6 +148,8 @@ export const ESQUEMA_HORARIOS = [
 const COLUMNAS_NUEVAS = [
   // «La ha pedido él»: lo que le falte de contrato esa semana sale de su bolsa (9 dic 2026).
   'ALTER TABLE horario_restricciones ADD COLUMN de_su_parte INTEGER NOT NULL DEFAULT 0',
+  // Tope de horas de más por semana (22 dic 2026). 0 = no puede ofrecerse.
+  'ALTER TABLE horario_fichas ADD COLUMN horas_mas_max REAL NOT NULL DEFAULT 0',
 ];
 
 let listo = false;

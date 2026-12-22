@@ -194,6 +194,13 @@ function informe(res) {
     partes.push(faltan.length
         ? `<div class="aviso warn"><b>Faltan horas:</b> ${faltan.map(([a, h]) => `${h} h de ${a}`).join(' y ')}, que van a extras (abajo, los turnos).${podrian.length ? `<br>Podrían hacerlas en vez de extras: ${podrian.map((p) => `${esc(p.empleado)} (hasta ${p.horas_hasta_40} h más)`).join(', ')}.` : ''}</div>`
         : '<div class="aviso info">No hacen falta extras.</div>');
+    // Horas de más de quien se ofreció (22 dic 2026): van aparte en el cierre del mes.
+    const deMas = Object.entries(res.horas_de_mas || {});
+    if (deMas.length) {
+        const anio = res.extraordinarias_anio || {};
+        partes.push(`<div class="aviso info"><b>Horas de más:</b> ${deMas.map(([n, x]) => `${esc(n)} ${x.horas} h (${esc(x.tipo)})`).join(', ')}. Se ofrecieron ellos; se pagan aparte.${
+            Object.keys(anio).length ? `<br>Extraordinarias en el año, con esta semana: ${Object.entries(anio).map(([n, x]) => `${esc(n)} ${x.horas} de ${x.tope} h`).join(', ')}.` : ''}</div>`);
+    }
     if (sobran.length) partes.push(`<div class="aviso warn"><b>Les sobran horas de contrato:</b> ${sobran.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}. Para ajustar su jornada, habla con ellos.</div>`);
     if ((res.incidencias || []).length) partes.push(`<div class="aviso error"><b>${res.incidencias.length} reglas sin cumplir</b> — revísalo antes de validar:<br>${res.incidencias.map((i) => `${esc(i.codigo)} ${esc(i.empleado || '')} ${i.fecha ? ddmm(i.fecha) : ''} ${esc(i.detalle || '')}`).join('<br>')}</div>`);
     if ((res.conflictos || []).length) partes.push(`<div class="aviso info">Turnos que ya estaban puestos a mano y se han respetado: ${res.conflictos.map(esc).join('; ')}.</div>`);
@@ -203,7 +210,7 @@ function informe(res) {
 
 async function verSemana(lunes) {
     const r = await api('GET', { que: 'semana', lunes });
-    const { semana, peticiones = [], huecos = [], dias = [] } = r.datos;
+    const { semana, peticiones = [], huecos = [], dias = [], horasMas = [] } = r.datos;
     const especiales = dias.filter((d) => d.clase);
     const div = document.getElementById('detalleSemana');
     div.classList.remove('hidden');
@@ -219,6 +226,11 @@ async function verSemana(lunes) {
         <div class="bloque"><h3>Turnos para extras</h3>${huecos.length ? `<table><tr><th>Día</th><th>Área</th><th>Horario</th><th>Quién lo cubre</th></tr>
             ${huecos.map((h) => `<tr><td>${diaSemana(h.fecha)}</td><td>${esc(h.area)}</td><td>${esc(h.inicio)}–${esc(h.fin)}</td>
             <td><input type="text" value="${esc(h.quien)}" data-hueco="${h.id}" placeholder="Nombre del extra"></td></tr>`).join('')}</table>` : '<div class="sub">Ninguno.</div>'}</div>
+        <div class="bloque"><h3>Se ofrecen para horas de más (${horasMas.length})</h3>${horasMas.length ? `<table><tr><th>Persona</th><th>Como mucho</th><th>Cuándo puede</th></tr>
+            ${horasMas.map((o) => `<tr><td>${esc(o.empleado)}</td><td>${o.max ?? '—'} h (${esc(o.tipo)})</td>
+            <td>${o.dias.map((x) => `${diaSemana(x.fecha)} ${esc(x.desde)}–${esc(x.hasta)}`).join('<br>')}</td></tr>`).join('')}</table>
+            <p class="sub" style="margin-top:6px">El generador les da horas de más solo en esos días y horas, y antes que dejar un turno para un extra. Si se ofrecen después de generar, vuelve a generar.</p>`
+            : '<div class="sub">Nadie. Para que alguien pueda ofrecerse, ponle sus «Horas de más» en Plantilla.</div>'}</div>
         <div class="bloque"><h3>Peticiones del equipo (${peticiones.length})</h3>${peticiones.length ? `<table><tr><th>Persona</th><th>Día</th><th>Pide</th><th>Cuándo</th></tr>
             ${peticiones.map((p) => `<tr><td>${esc(p.empleado)}</td><td>${diaSemana(p.fecha)}</td><td>${TIPOS[p.tipo] || esc(p.tipo)}</td><td>${cuando(p.creado_en)}</td></tr>`).join('')}</table>` : '<div class="sub">Ninguna.</div>'}</div>`;
     div.querySelectorAll('[data-hueco]').forEach((inp) => inp.addEventListener('change', async () => {
@@ -233,7 +245,7 @@ async function cargarFichas() {
     const r = await api('GET', { que: 'fichas' });
     fichas = r.datos.fichas || [];
     const t = document.getElementById('tablaFichas');
-    t.innerHTML = `<tr><th>Persona</th><th>Sala</th><th>Cocina</th><th>Horas</th><th>Máx.</th><th>Producción</th><th>Abre</th><th>Cierra</th>
+    t.innerHTML = `<tr><th>Persona</th><th>Sala</th><th>Cocina</th><th>Horas</th><th>Máx.</th><th title="Horas de más por semana que puede ofrecer, como mucho. 0 o vacío: no puede ofrecerse.">Horas de más</th><th>Producción</th><th>Abre</th><th>Cierra</th>
         <th>Turno fijo</th><th>Prefiere</th><th>Alta</th><th>Baja</th><th></th></tr>` + fichas.map((f, i) => {
         const areas = String(f.areas).split(',');
         return `<tr data-i="${i}" style="${f.activo ? '' : 'opacity:.5'}">
@@ -242,6 +254,7 @@ async function cargarFichas() {
             <td><input type="checkbox" data-c="cocina" ${areas.includes('cocina') ? 'checked' : ''}></td>
             <td><input type="number" min="0" max="40" step="0.5" data-c="horas_contrato" value="${f.horas_contrato}"></td>
             <td><input type="number" min="0" max="40" step="0.5" data-c="horas_max" value="${f.horas_max ?? ''}" placeholder="="></td>
+            <td><input type="number" min="0" max="20" step="0.5" data-c="horas_mas_max" value="${Number(f.horas_mas_max) || ''}" placeholder="0" title="Horas de más por semana que puede ofrecer, como mucho. Jornada completa: hasta 5 (extraordinarias). Media jornada: sin pasar de 40 h en total (complementarias)."></td>
             <td><input type="checkbox" data-c="produccion" ${f.produccion ? 'checked' : ''}></td>
             <td><input type="checkbox" data-c="puede_abrir" ${f.puede_abrir ? 'checked' : ''}></td>
             <td><input type="checkbox" data-c="puede_cerrar" ${f.puede_cerrar ? 'checked' : ''}></td>
@@ -274,6 +287,7 @@ async function guardarFicha(i, boton) {
     const cuerpo = {
         empleado: fichas[i].empleado, centro: CENTRO, areas, horas_contrato: Number(v('horas_contrato').value),
         horas_max: v('horas_max').value === '' ? null : Number(v('horas_max').value), produccion: v('produccion').checked,
+        horas_mas_max: v('horas_mas_max').value === '' ? 0 : Number(v('horas_mas_max').value),
         puede_abrir: v('puede_abrir').checked, puede_cerrar: v('puede_cerrar').checked, turno_fijo: v('turno_fijo').value.trim(),
         preferencia: v('preferencia').value, alta: v('alta').value, baja: v('baja').value,
     };

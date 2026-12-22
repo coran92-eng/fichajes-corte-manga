@@ -62,6 +62,18 @@
         .segmento button { background: transparent; color: #4b5563; font-size: 12px; padding: 7px 2px; font-weight: 600; }
         .segmento button.activo { background: white; color: #1d4ed8; box-shadow: 0 1px 3px rgba(0,0,0,.15); }
         .acciones { margin-top: 12px; display: grid; gap: 8px; }
+        .estado-mas { font-size: 12px; color: #6b7280; font-weight: 600; margin-left: auto; margin-right: 8px; }
+        .estado-mas.si { color: #047857; }
+        .mas-dia { padding: 8px 0; border-bottom: 1px solid #f3f4f6; display: grid; gap: 6px; }
+        .mas-dia:last-of-type { border-bottom: none; }
+        .mas-dia .dia-nombre { font-size: 14px; }
+        .mas-dia .segmento { grid-template-columns: repeat(5, 1fr); }
+        .mas-libre { font-size: 12px; color: #6b7280; }
+        .mas-horas { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #374151; }
+        .mas-horas input, .mas-max input { font: inherit; padding: 7px 8px; border: 1px solid #d1d5db; border-radius: 8px; background: white; color: #1f2937; }
+        .mas-max { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; font-weight: 600; flex-wrap: wrap; }
+        .mas-max input { width: 72px; }
+        .mas-max small { font-weight: 400; color: #6b7280; font-size: 12px; flex-basis: 100%; }
         .guia { font-size: 13px; line-height: 1.5; color: #374151; }
         .guia ol { padding-left: 18px; margin-top: 6px; }
         .hidden { display: none !important; }
@@ -98,6 +110,20 @@
         </div>
     </div>
 
+    <details class="card hidden" id="horasMasCard">
+        <summary><h2>Horas de más</h2><span class="estado-mas" id="masEstado"></span></summary>
+        <p class="sub">Si esta semana quieres hacer horas de más, marca qué días puedes y a qué horas. Es voluntario: si no marcas nada, todo sigue igual.</p>
+        <div id="masDias" style="margin-top:8px"></div>
+        <label class="mas-max">Como mucho <input type="number" id="masMax" min="0.5" step="0.5" inputmode="decimal"> h esta semana
+            <small id="masTope"></small></label>
+        <div class="acciones"><button class="btn-principal" id="btnGuardarMas" type="button" disabled>Guardar</button></div>
+        <div class="reglas">
+            • Solo se te ponen si hacen falta, dentro de lo que marques. Se pagan.<br>
+            • Mañana: de 7:30 a 15:30. Tarde: desde las 15:30. Con «Horas» eliges tú el tramo.<br>
+            • Tu descanso sigue igual: 12 h entre turnos, 2 días libres seguidos y 9 h al día como mucho.<br>
+            • <span id="masTipo"></span>
+        </div>
+    </details>
     <div class="card hidden" id="sinSemana">
         <h2>Ahora no hay plazo abierto</h2>
         <p class="sub" id="proxima">Cuando se abra el plazo de la próxima semana te llegará un aviso.</p>

@@ -10,6 +10,7 @@ Reglas de convivencia con la app:
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 import math
 import sqlite3
 import time as _time
@@ -22,10 +23,10 @@ from typing import Protocol, Sequence
 from .carga import dotacion_de_json
 from .informe import informe_jornadas
 from .modelo import (
-    N_FRANJAS, Ausencia, Cuadrante, DatosSemana, DiaEspecial, Historial, Hueco, Peticion, Refuerzo,
+    N_FRANJAS, Ausencia, Cuadrante, DatosSemana, DiaEspecial, Disponibilidad, Historial, Hueco, Peticion, Refuerzo,
     Restriccion, Trabajador, Turno, franja_a_hora,
 )
-from .validador import validar
+from .validador import MAX_SEMANA, horas_objetivo, validar
 
 
 # --- conexión -------------------------------------------------------------------------------
@@ -278,7 +279,7 @@ def _trabajador(f: dict, centro: str, preferencias: tuple = ()) -> Trabajador:
         produccion=bool(f["produccion"]), puede_abrir=bool(f["puede_abrir"]), puede_cerrar=bool(f["puede_cerrar"]),
         preferencia=pref, turno_preferido=tp,
         alta=_fecha(f.get("alta")) or date(2000, 1, 1), baja=_fecha(f.get("baja")), local=centro,
-        preferencias_dia=preferencias, solo=solo,
+        preferencias_dia=preferencias, solo=solo, horas_mas_max=float(f.get("horas_mas_max") or 0),
     )
 
 
@@ -346,6 +347,69 @@ def _restricciones(bd: Bd, centro: str, lunes: date, domingo: date, ids: dict[st
         if _norm(r["empleado"]) in ids and (r["tipo"] == "dia" or (r["tipo"] in ("desde", "antes") and r["hora"])))
 
 
+def _filas_si_hay(bd: Bd, sql: str, args: Sequence) -> list[dict]:
+    """Como `ejecutar`, pero sin tabla devuelve nada: justo después de publicar, el motor ya es nuevo y la
+    app aún no ha creado las tablas nuevas."""
+    try:
+        return bd.ejecutar(sql, args)
+    except (RuntimeError, sqlite3.OperationalError) as e:
+        if "no such table" not in str(e):
+            raise
+        return []
+
+
+def _horas_de_mas(bd: Bd, centro: str, lunes: date, ids: dict[str, str]):
+    """Lo que cada uno se ofrece a hacer de más esta semana: días y franjas, y como mucho cuántas horas."""
+    domingo = lunes + timedelta(6)
+    disp = tuple(
+        Disponibilidad(ids[_norm(f["empleado"])], date.fromisoformat(f["fecha"]),
+                       _franja(f["desde"], True), _franja(f["hasta"], False))  # redondeo a favor de la persona
+        for f in _filas_si_hay(bd, "SELECT * FROM horario_disponibilidad WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
+                               " AND fecha BETWEEN ? AND ? ORDER BY empleado, fecha", (centro, lunes.isoformat(), domingo.isoformat()))
+        if _norm(f["empleado"]) in ids and f["desde"] and f["hasta"])
+    pedidas = {ids[_norm(f["empleado"])]: float(f["max_horas"])
+               for f in _filas_si_hay(bd, "SELECT * FROM horario_disponibilidad_semana WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))"
+                                      " AND lunes = ?", (centro, lunes.isoformat()))
+               if _norm(f["empleado"]) in ids and f.get("max_horas") not in (None, "")}
+    return tuple(x for x in disp if x.desde < x.hasta), pedidas
+
+
+def _extraordinarias_del_anio(bd: Bd, centro: str, datos: DatosSemana, ids: dict[str, str]) -> dict[str, float]:
+    """Horas por encima de su máximo que lleva en el año cada uno de jornada completa, según los horarios
+    validados de las semanas anteriores (las que empiezan en lunes de ese año). Para no pasar de 80."""
+    completas = [t for t in datos.trabajadores if t.horas_contrato >= MAX_SEMANA]
+    if not completas:
+        return {}
+    lunes = datos.lunes
+    primero = date(lunes.year, 1, 1)
+    primer_lunes = primero + timedelta((7 - primero.weekday()) % 7)
+    if primer_lunes >= lunes:
+        return {}
+    filas = bd.ejecutar(
+        "SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios WHERE estado = 'validado'"
+        " AND LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha < ?",
+        (centro, primer_lunes.isoformat(), lunes.isoformat()))
+    horas: dict[tuple[str, date], float] = {}
+    for f in filas:
+        wid = ids.get(_norm(f["empleado"]))
+        if wid is None:
+            continue
+        ini, fin = _franja(f["hora_entrada"], False), _franja(f["hora_salida"], True)
+        if fin > ini:
+            d = date.fromisoformat(f["fecha"])
+            semana = d - timedelta(d.weekday())
+            horas[wid, semana] = horas.get((wid, semana), 0.0) + (fin - ini) / 2
+    total: dict[str, float] = {}
+    for t in completas:
+        for (wid, semana), h in horas.items():
+            if wid != t.id:
+                continue
+            exceso = h - horas_objetivo(t, replace(datos, lunes=semana))[1]
+            if exceso > 0:
+                total[t.id] = total.get(t.id, 0.0) + exceso
+    return total
+
+
 def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> DatosSemana:
     domingo = lunes + timedelta(6)
     fichas = bd.ejecutar("SELECT * FROM horario_fichas WHERE activo = 1 AND LOWER(TRIM(centro)) = LOWER(TRIM(?))",
@@ -377,12 +441,15 @@ def cargar_datos_bd(bd: Bd, centro: str, lunes: date, dotacion_json: Path) -> Da
                              " AND fecha BETWEEN ? AND ? ORDER BY creado_en", (centro, lunes.isoformat(), domingo.isoformat()))
         if _norm(p["empleado"]) in ids and p["tipo"] in tipos)
     restricciones = _restricciones(bd, centro, lunes, domingo, ids)
-    return DatosSemana(
+    disponibilidad, pedidas = _horas_de_mas(bd, centro, lunes, ids)
+    datos = DatosSemana(
         lunes=lunes, local=centro, trabajadores=trabajadores,
         dotacion=dotacion_de_json(json.loads(Path(dotacion_json).read_text(encoding="utf-8"))),
         festivos=festivos, especiales=especiales, ausencias=ausencias, peticiones=peticiones,
         historial=_historial(bd, centro, lunes, ids), restricciones=restricciones,
+        disponibilidad=disponibilidad, horas_mas_pedidas=pedidas,
     )
+    return replace(datos, horas_mas_anio=_extraordinarias_del_anio(bd, centro, datos, ids))
 
 
 # --- escribir el resultado ------------------------------------------------------------------

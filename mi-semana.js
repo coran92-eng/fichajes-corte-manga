@@ -80,7 +80,9 @@ function pintar(c) {
         if (fila?.tipo === 'turno') { total += fila.horas; trabaja++; } else if (!fila || fila.tipo === 'libre') libres++;
         return tarjeta(dia, i, fila, dia.filas);
     }).join('');
-    $('total').innerHTML = `<b>${horas(total)}</b><span>${trabaja} ${trabaja === 1 ? 'día' : 'días'} · ${libres} ${libres === 1 ? 'libre' : 'libres'}</span>`;
+    // Horas de más de esa semana (las que se ofreció a hacer): se le dicen aparte.
+    const deMas = Number(c.mis_horas_de_mas) > 0 ? ` · ${horas(c.mis_horas_de_mas)} de más` : '';
+    $('total').innerHTML = `<b>${horas(total)}</b><span>${trabaja} ${trabaja === 1 ? 'día' : 'días'} · ${libres} ${libres === 1 ? 'libre' : 'libres'}${deMas}</span>`;
 }
 
 async function cargar() {

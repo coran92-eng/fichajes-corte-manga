@@ -98,6 +98,72 @@ function diasSolapados(a, b, desde, hasta) {
  * Informe de un mes ('2026-12') y un centro.
  * Si el mes no ha terminado, todo se cuenta hasta ayer.
  */
+/**
+ * Horas por encima del contrato en el horario validado (horas de más, 22 dic 2026), por semanas de lunes
+ * a domingo: cuenta cada semana en el mes de su jueves, y solo si ya ha acabado (domingo ≤ «hasta»).
+ * Lo esperado de cada semana descuenta vacaciones, bajas y compensaciones, como el resto del informe.
+ */
+async function porEncimaDelContrato(db, { centro, primero, ultimo, hasta, fichas, ausencias }) {
+  const lunesDe = (f) => sumarDias(f, -((new Date(utc(f)).getUTCDay() + 6) % 7));
+  const semanas = [];
+  for (let l = lunesDe(sumarDias(primero, -3)); l <= ultimo; l = sumarDias(l, 7)) {
+    const jueves = sumarDias(l, 3);
+    if (jueves >= primero && jueves <= ultimo && sumarDias(l, 6) <= hasta) semanas.push(l);
+  }
+  const res = new Map();
+  if (!semanas.length) return res;
+  const h = await db.execute({
+    sql: `SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios
+          WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) = 'validado'`,
+    args: [centro, semanas[0], sumarDias(semanas[semanas.length - 1], 6)],
+  });
+  const porSemana = new Map();
+  for (const x of h.rows) {
+    const k = `${norm(x.empleado)}|${lunesDe(x.fecha)}`;
+    porSemana.set(k, (porSemana.get(k) || 0) + minutosDeHorario(x) / 60);
+  }
+  for (const [k, ficha] of fichas) {
+    const semanal = Number(ficha.horas_contrato || 0);
+    if (!semanal) continue;
+    let total = 0;
+    for (const l of semanas) {
+      const hechas = porSemana.get(`${k}|${l}`) || 0;
+      if (!hechas) continue;
+      const dom = sumarDias(l, 6);
+      const activos = diasSolapados(ficha.alta || '2000-01-01', ficha.baja || '9999-12-31', l, dom);
+      const suyas = (ausencias.get(k) || []).map((a) => ({ ...a, dias: diasSolapados(a.desde, a.hasta, l, dom) }));
+      total += Math.max(0, hechas - horasQueTocan(semanal, activos, suyas));
+    }
+    res.set(k, { horas: r1(total), tipo: semanal >= 40 ? 'extraordinarias' : 'complementarias' });
+  }
+  return res;
+}
+
+/**
+ * Horas de más de una persona en una semana publicada: lo que pasa de su máximo de horas (el de su ficha
+ * si tiene horas ajustables; si no, su contrato), descontando vacaciones, bajas y compensaciones.
+ */
+export async function horasDeMasSemana(db, { centro, lunes, empleado }) {
+  const dom = sumarDias(lunes, 6);
+  const ficha = (await db.execute({
+    sql: 'SELECT horas_contrato, horas_max, alta, baja FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [empleado],
+  })).rows[0];
+  const base = Math.min(40, Number(ficha?.horas_max ?? ficha?.horas_contrato ?? 0));
+  if (!base) return 0;
+  const h = await db.execute({
+    sql: `SELECT hora_entrada, hora_salida FROM horarios WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND fecha >= ? AND fecha <= ?
+          AND LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND LOWER(TRIM(estado)) = 'validado'`,
+    args: [centro, lunes, dom, empleado],
+  });
+  const hechas = h.rows.reduce((n, x) => n + minutosDeHorario(x) / 60, 0);
+  const aus = (await db.execute({
+    sql: "SELECT * FROM horario_ausencias WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND desde <= ? AND (hasta = '' OR hasta >= ?)",
+    args: [empleado, dom, lunes],
+  })).rows.map((a) => ({ ...a, dias: diasSolapados(a.desde, a.hasta || HASTA_ABIERTA, lunes, dom) }));
+  const activos = diasSolapados(ficha.alta || '2000-01-01', ficha.baja || '9999-12-31', lunes, dom);
+  return Math.max(0, Math.round((hechas - horasQueTocan(base, activos, aus)) * 2) / 2);
+}
+
 export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   if (!/^\d{4}-\d{2}$/.test(String(mes || ''))) throw new Error('Mes no válido (AAAA-MM)');
   const primero = `${mes}-01`;
@@ -139,6 +205,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
     ausencias.get(k).push({ ...a, hasta: a.hasta || HASTA_ABIERTA });
   }
 
+  const porEncima = dias_contados ? await porEncimaDelContrato(db, { centro, primero, ultimo, hasta, fichas, ausencias }) : new Map();
   const nombres = new Map(empleados.map((e) => [norm(e.nombre), { nombre: e.nombre, rol: e.rol || '' }]));
   for (const [k, t] of trabajado) if (!nombres.has(k)) nombres.set(k, { nombre: t.nombre, rol: '' });
 
@@ -170,6 +237,8 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
       ausencias_dias,
       ausencias: suyas.map((a) => ({ tipo: a.tipo, desde: a.desde, hasta: a.hasta === HASTA_ABIERTA ? '' : a.hasta })),
       sin_ficha: !ficha,
+      por_encima_h: porEncima.get(k)?.horas || 0,
+      por_encima_tipo: porEncima.get(k)?.tipo || '',
     });
   }
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -185,14 +254,15 @@ const celda = (v) => {
 /** CSV que Excel abre bien en español: BOM, punto y coma y coma decimal. */
 export function aCsv(informe) {
   const cab = ['Persona', 'Centro', 'Contrato h/semana', 'Horas esperadas', 'Horas en horario', 'Horas trabajadas',
-    'Diferencia', 'Días de ausencia', 'Ausencias', 'Turnos sin cerrar'];
+    'Diferencia', 'Días de ausencia', 'Ausencias', 'Turnos sin cerrar', 'Por encima del contrato (horario)', 'Tipo'];
   const lineas = [cab.join(';')];
   for (const f of informe.filas) {
     // Sin contrato no hay con qué comparar: se deja la diferencia en blanco.
     const sinContrato = !f.contrato_semanal_h;
     lineas.push([f.nombre, f.centro, sinContrato ? '' : coma(f.contrato_semanal_h), coma(f.esperado_h), coma(f.horario_h),
       coma(f.trabajado_h), sinContrato ? '' : coma(f.diferencia_h), f.ausencias_dias,
-      f.ausencias.map((a) => `${a.tipo} ${a.desde}–${a.hasta}`).join(', '), f.turnos_abiertos].map(celda).join(';'));
+      f.ausencias.map((a) => `${a.tipo} ${a.desde}–${a.hasta}`).join(', '), f.turnos_abiertos,
+      f.por_encima_h ? coma(f.por_encima_h) : '', f.por_encima_h ? f.por_encima_tipo : ''].map(celda).join(';'));
   }
   lineas.push('', celda(`Del ${informe.desde} al ${informe.hasta}${informe.cerrado ? '' : ' (mes sin cerrar)'}`));
   return '﻿' + lineas.join('\r\n') + '\r\n';

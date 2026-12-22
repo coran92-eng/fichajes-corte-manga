@@ -15,6 +15,11 @@ function diaSemanaIso(fecha) {
 
 let estado = null;
 let prefs = {};
+// Horas de más (22 dic 2026): lo que se ofrece cada día de la semana abierta. fecha → { modo, desde, hasta }.
+const TRAMOS_MAS = { manana: ['07:30', '15:30'], tarde: ['15:30', '01:30'], todo: ['07:30', '01:30'] };
+const OPCIONES_MAS = [['no', 'No'], ['manana', 'Mañana'], ['tarde', 'Tarde'], ['todo', 'Todo'], ['horas', 'Horas']];
+let mas = {};
+let masSinGuardar = false;
 
 /** Sesión que el servidor ya no acepta (p. ej. le cambiaron el PIN): se olvida para que «entrar» pida el PIN otra vez. */
 function olvidarSesionCaducada() {
@@ -120,6 +125,100 @@ function pintarSemana() {
     }
 }
 
+/** De lo guardado ('15:30'–'01:30') al botón que lo representa. */
+function modoDeTramo(desde, hasta) {
+    for (const [modo, [a, b]] of Object.entries(TRAMOS_MAS)) if (a === desde && b === hasta) return modo;
+    return 'horas';
+}
+
+function pintarHorasMas() {
+    const hm = estado.horasMas;
+    const visible = !!estado.semana && !!hm?.puede;
+    mostrar('horasMasCard', visible);
+    if (!visible) return;
+    // Lo que hay sin guardar se conserva al repintar (p. ej. después de pedir un día libre).
+    if (!masSinGuardar) {
+        mas = {};
+        for (const d of hm.dias) mas[d.fecha] = { modo: modoDeTramo(d.desde, d.hasta), desde: d.desde, hasta: d.hasta };
+        document.getElementById('masMax').value = hm.max ?? hm.tope;
+    }
+    const libres = new Set(estado.mias.filter((p) => p.tipo === 'libre').map((p) => p.fecha));
+    for (const f of libres) delete mas[f];
+    if (!pintarHorasMas.hecho) document.getElementById('horasMasCard').open = hm.dias.length > 0;
+    pintarHorasMas.hecho = true;
+    const n = hm.dias.length;
+    const est = document.getElementById('masEstado');
+    est.textContent = n ? `Te ofreces ${n} ${n === 1 ? 'día' : 'días'}` : 'Toca para ofrecerte';
+    est.classList.toggle('si', n > 0);
+    const max = document.getElementById('masMax');
+    max.max = hm.tope;
+    document.getElementById('masTope').textContent = `Puedes ofrecer hasta ${String(hm.tope).replace('.', ',')} h de más.`;
+    document.getElementById('masTipo').textContent = hm.tipo === 'extraordinarias'
+        ? 'Cuentan como horas extraordinarias.' : 'Cuentan como horas complementarias.';
+    const cont = document.getElementById('masDias');
+    cont.innerHTML = '';
+    const tocado = () => { masSinGuardar = true; document.getElementById('btnGuardarMas').disabled = false; };
+    for (const d of estado.dias) {
+        const fila = document.createElement('div');
+        fila.className = 'mas-dia';
+        fila.innerHTML = `<span class="dia-nombre">${nombreDia(d.fecha)}</span>`;
+        if (libres.has(d.fecha)) {
+            fila.insertAdjacentHTML('beforeend', '<span class="mas-libre">Lo has pedido libre.</span>');
+            cont.appendChild(fila);
+            continue;
+        }
+        const seg = document.createElement('div');
+        seg.className = 'segmento';
+        const horas = document.createElement('div');
+        horas.className = 'mas-horas';
+        horas.innerHTML = 'De <input type="time" step="1800" aria-label="Desde"> a <input type="time" step="1800" aria-label="Hasta">';
+        const [desde, hasta] = horas.querySelectorAll('input');
+        const actual = () => mas[d.fecha]?.modo || 'no';
+        const pintar = () => {
+            seg.querySelectorAll('button').forEach((x) => x.classList.toggle('activo', x.dataset.modo === actual()));
+            horas.classList.toggle('hidden', actual() !== 'horas');
+            desde.value = mas[d.fecha]?.desde || '17:00';
+            hasta.value = mas[d.fecha]?.hasta || '23:00';
+        };
+        for (const [modo, texto] of OPCIONES_MAS) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = texto;
+            b.dataset.modo = modo;
+            b.addEventListener('click', () => {
+                if (modo === 'no') delete mas[d.fecha];
+                else {
+                    const [a, z] = TRAMOS_MAS[modo] || [desde.value || '17:00', hasta.value || '23:00'];
+                    mas[d.fecha] = { modo, desde: a, hasta: z };
+                }
+                pintar();
+                tocado();
+            });
+            seg.appendChild(b);
+        }
+        for (const inp of [desde, hasta]) {
+            inp.addEventListener('change', () => {
+                mas[d.fecha] = { modo: 'horas', desde: desde.value, hasta: hasta.value };
+                tocado();
+            });
+        }
+        fila.append(seg, horas);
+        cont.appendChild(fila);
+        pintar();
+    }
+}
+
+async function guardarHorasMas() {
+    const b = document.getElementById('btnGuardarMas');
+    const dias = Object.entries(mas).map(([fecha, v]) => ({ fecha, desde: v.desde, hasta: v.hasta }));
+    b.disabled = true;
+    const r = await api('PUT', { modulo: 'horas-mas' }, { dias, max: Number(String(document.getElementById('masMax').value).replace(',', '.')) || null });
+    if (!r.ok) { toast(r.datos.error || 'No se ha podido guardar.'); b.disabled = false; return; }
+    toast(dias.length ? 'Guardado. Te avisaremos con el horario.' : 'Guardado: esta semana no te ofreces.');
+    masSinGuardar = false;
+    await cargar();
+}
+
 function pintarPreferencias() {
     mostrar('prefsCard', true);
     // Plegado si hay semana abierta (lo principal es pedir); abierto si no, porque es lo único que se puede hacer.
@@ -159,6 +258,7 @@ async function cargar() {
     if (!r.ok) { toast(r.datos.error || 'No se ha podido cargar. Prueba otra vez.'); return; }
     estado = r.datos;
     pintarSemana();
+    pintarHorasMas();
     pintarPreferencias();
     prepararAvisos();
 }
@@ -257,5 +357,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btnVolver').addEventListener('click', () => { window.location.href = '/'; });
     document.getElementById('btnGuardarPrefs').addEventListener('click', guardarPreferencias);
     document.getElementById('btnProbarAviso').addEventListener('click', probarAviso);
+    document.getElementById('btnGuardarMas').addEventListener('click', guardarHorasMas);
+    document.getElementById('masMax').addEventListener('input', () => { masSinGuardar = true; document.getElementById('btnGuardarMas').disabled = false; });
     cargar();
 });
