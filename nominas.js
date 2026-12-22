@@ -65,6 +65,11 @@ function pintar(inf) {
     } else {
         $('periodo').textContent = `Del ${fechaCorta(inf.desde)} al ${fechaCorta(inf.hasta)}` +
             (inf.cerrado ? ' · mes cerrado' : ' · mes en curso, contado hasta ayer');
+        // La semana que aún no ha terminado no entra en «Por encima del contrato».
+        if (inf.semana_pendiente) {
+            const [, m, d] = inf.semana_pendiente.split('-');
+            $('periodo').textContent += `. Falta la semana del ${d}/${m}: aún no ha terminado.`;
+        }
     }
     const filas = inf.filas.filter((f) => f.contrato_semanal_h || f.trabajado_h || f.horario_h || f.ausencias_dias);
     const abiertos = filas.reduce((n, f) => n + f.turnos_abiertos, 0);
@@ -99,19 +104,22 @@ function pintar(inf) {
     const ausencias = (f) => f.ausencias_dias
         ? `<span title="${esc(f.ausencias.map((a) => `${a.tipo}: ${a.desde} a ${a.hasta}`).join('\n'))}">${f.ausencias_dias} d</span>`
         : '—';
+    // Horas por encima del contrato en el horario (extraordinarias o complementarias): solo si alguien tiene.
+    const hayEncima = filas.some((f) => f.por_encima_h > 0);
+    const encima = (f) => (f.por_encima_h > 0 ? `<b>${num(f.por_encima_h)}</b> <small>${esc(f.por_encima_tipo)}</small>` : '—');
     $('tabla').innerHTML = `<table>
-        <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th><th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
+        <thead><tr><th>Persona</th><th>Trabajadas</th><th>Esperadas</th><th>Diferencia</th><th>Horario</th>${hayEncima ? '<th title="Horas del horario validado por encima de su contrato, semana a semana. Jornada completa: extraordinarias. Media jornada: complementarias.">Por encima del contrato</th>' : ''}<th>Contrato / sem.</th><th>Ausencias</th></tr></thead>
         <tbody>${filas.map((f) => `<tr>
             <td><b>${esc(f.nombre)}</b>${etiquetas(f)}<button class="mini" type="button" data-registro="${esc(f.nombre)}" title="Registro de jornada en PDF">Registro</button></td>
             <td><b>${num(f.trabajado_h)}</b></td>
             <td>${num(f.esperado_h)}</td>
             <td>${celdaDif(f)}</td>
-            <td>${num(f.horario_h)}</td>
+            <td>${num(f.horario_h)}</td>${hayEncima ? `<td>${encima(f)}</td>` : ''}
             <td>${f.contrato_semanal_h ? num(f.contrato_semanal_h) : '—'}</td>
             <td>${ausencias(f)}</td>
         </tr>`).join('')}</tbody>
         <tfoot><tr><td>Total</td><td>${num(total.trabajado)}</td><td>${num(total.esperado)}</td>
-            <td><span class="${dif >= 0 ? 'mas' : 'menos'}">${conSigno(dif)}</span></td><td>${num(total.horario)}</td><td></td><td></td></tr></tfoot>
+            <td><span class="${dif >= 0 ? 'mas' : 'menos'}">${conSigno(dif)}</span></td><td>${num(total.horario)}</td>${hayEncima ? `<td>${num(suma('por_encima_h'))}</td>` : ''}<td></td><td></td></tr></tfoot>
     </table>`;
     $('btnDescargar').disabled = false;
 }

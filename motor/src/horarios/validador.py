@@ -10,6 +10,7 @@ from .calendario import minimos_dia
 from .modelo import AREAS, N_FRANJAS, Cuadrante, DatosSemana, Trabajador, Turno, franja_a_hora
 
 MAX_SEMANA = 40.0
+MAX_HORAS_MAS_ANIO = 80.0  # horas extraordinarias al año (ET art. 35.2)
 MAX_DIA = 9.0
 MIN_TURNO = 3.0
 DESCANSO_FRANJAS = 24  # 12 h
@@ -53,6 +54,33 @@ def horas_objetivo(t: Trabajador, datos: DatosSemana) -> tuple[float, float]:
     return minimo, maximo
 
 
+def se_ofrecio(t: Trabajador, datos: DatosSemana) -> bool:
+    """Gerencia le ha puesto tope en la ficha y se ha ofrecido algún día esta semana."""
+    return t.horas_mas_max > 0 and any(x.trabajador_id == t.id for x in datos.disponibilidad)
+
+
+def horas_mas_permitidas(t: Trabajador, datos: DatosSemana) -> float:
+    """Horas de más que puede hacer esta semana, por encima de su máximo de horas (Coran, 22 dic 2026).
+
+    Solo si gerencia le ha puesto tope en la ficha y se ha ofrecido algún día. Como mucho lo que dijo esa
+    semana. Jornada completa: no pasa de 80 extraordinarias en el año. Media jornada: contrato más
+    complementarias tienen que quedar por debajo de la jornada completa (ET art. 12.5.c): 39,5 h."""
+    if not se_ofrecio(t, datos):
+        return 0.0
+    tope = t.horas_mas_max
+    if t.id in datos.horas_mas_pedidas:
+        tope = min(tope, datos.horas_mas_pedidas[t.id])
+    if t.horas_contrato >= MAX_SEMANA:
+        tope = min(tope, MAX_HORAS_MAS_ANIO - datos.horas_mas_anio.get(t.id, 0.0))
+    else:
+        tope = min(tope, MAX_SEMANA - 0.5 - horas_objetivo(t, datos)[1])
+    return math.floor(max(0.0, tope) * 2) / 2
+
+
+def tipo_horas_mas(t: Trabajador) -> str:
+    return "extraordinarias" if t.horas_contrato >= MAX_SEMANA else "complementarias"
+
+
 def _absoluta(datos: DatosSemana, fecha: date, franja: int) -> int:
     return (fecha - datos.lunes).days * FRANJAS_DIA + franja
 
@@ -78,10 +106,18 @@ def validar(c: Cuadrante, datos: DatosSemana) -> list[Incidencia]:
         propios = por_persona.get(t.id, [])
         total = sum(x.horas for x in propios)
         minimo, maximo = horas_objetivo(t, datos)
-        if total > MAX_SEMANA:
+        de_mas = horas_mas_permitidas(t, datos)
+        if total > MAX_SEMANA and total > maximo + de_mas:
             inc.append(Incidencia("MAS_DE_40", t.id, None, f"{total} h"))
-        if total > maximo:
-            inc.append(Incidencia("HORAS_EXCEDE", t.id, None, f"{total} h de {maximo} h"))
+        if total > maximo + de_mas:
+            inc.append(Incidencia("HORAS_EXCEDE", t.id, None, f"{total} h de {maximo} h"
+                                  + (f" y {de_mas} h de más" if de_mas else "")))
+        # Turnos a mano de quien no se ofreció: se avisa con las reglas de siempre, no como horas de más.
+        if total > maximo and se_ofrecio(t, datos):
+            fuera = sum(1 for x in propios for s in range(x.inicio, x.fin) if not datos.ofrecido(t.id, x.fecha, s)) / 2
+            if fuera > maximo:
+                inc.append(Incidencia("HORAS_DE_MAS_FUERA", t.id, None,
+                                      f"{fuera - maximo} h de más fuera de los días y horas que ofreció"))
         if total < minimo:
             inc.append(Incidencia("HORAS_POR_DEBAJO", t.id, None, f"{total} h de {minimo} h"))
 

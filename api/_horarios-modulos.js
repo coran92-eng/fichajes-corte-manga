@@ -5,6 +5,7 @@
  * usa las 12. Módulos:
  *   mis-dias      (empleado)  ver la semana abierta, pedir o quitar un día libre / mañana / tarde
  *   preferencias  (empleado)  lo que le va mejor cada día de la semana, para siempre
+ *   horas-mas     (empleado)  ofrecerse para hacer horas de más esa semana: días, horas y cuántas como mucho
  *   push          (empleado)  activar o quitar los avisos del móvil
  *   gestion       (encargado o gerencia; contratos y ausencias, solo gerencia)
  *   avisos        (el motor, con su clave)  avisar al equipo o a gerencia
@@ -24,7 +25,7 @@ import { GERENCIA, avisarGerencia } from './_avisos.js';
 import { revisarReloj, fechaMadrid, msDeMadrid } from './_reloj.js';
 import { quienPide } from './_acceso.js';
 import { verHoy, marcarVisto } from './_hoy.js';
-import { horasDelMes, aCsv, revisarNominas } from './_nominas.js';
+import { horasDelMes, aCsv, revisarNominas, horasDeMasSemana } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
 import { cuadranteSemana, lunesValido, incumpleRestriccion, horaTxt, tiposDeDia } from './_cuadrante.js';
 import { bolsaPorRestricciones } from './_restricciones-bolsa.js';
@@ -41,6 +42,14 @@ import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistr
 const RELOJ_CADA_MS = 4 * 60_000;
 
 const PREFERENCIAS = ['manana', 'tarde', 'librar', 'igual'];
+// Horas de más (Coran, 22 dic 2026). Jornada completa: extraordinarias; con 9 h al día como mucho y 2 días
+// libres seguidos, no caben más de 45 h a la semana. Media jornada: complementarias; contrato y
+// complementarias tienen que quedar por debajo de la jornada completa (ET art. 12.5.c): como mucho 39,5 h.
+const JORNADA_COMPLETA = 40;
+const TOPE_SEMANA_CON_EXTRAS = 45;
+const TOPE_SEMANA_PARCIAL = JORNADA_COMPLETA - 0.5;
+const horasTxt = (h) => String(h).replace('.', ',');
+const tipoHorasMas = (contrato) => (Number(contrato) >= JORNADA_COMPLETA ? 'extraordinarias' : 'complementarias');
 const AREAS = ['sala', 'cocina'];
 
 function dependencias(deps = {}) {
@@ -129,9 +138,85 @@ async function verMisDias(db, emp, ficha, d) {
           AND lunes = ? ORDER BY fecha`, args: [emp.nombre, semana.lunes],
   })).rows.map((p) => ({ id: Number(p.id), fecha: p.fecha, tipo: p.tipo }));
   return {
-    ...base, area, dias, mias,
+    ...base, area, dias, mias, horasMas: await horasMasDe(db, emp.nombre, ficha, semana),
     semana: { lunes: semana.lunes, cierra_en: Number(semana.cierra_en), cierra_texto: fechaHora(semana.cierra_en) },
   };
+}
+
+// ── horas de más ───────────────────────────────────────────────────────────────────────────
+/** 'HH:MM' → minutos desde las 07:30 (la madrugada, hasta la 01:30, cuenta en el mismo día); null si no vale. */
+function minutosDeLaJornada(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || ''));
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+  let min = Number(m[1]) * 60 + Number(m[2]) - (7 * 60 + 30);
+  if (min < 0) min += 24 * 60;
+  return min;
+}
+
+async function horasMasDe(db, nombre, ficha, semana) {
+  const tope = Number(ficha?.horas_mas_max || 0);
+  const base = { puede: tope > 0, tope, tipo: tipoHorasMas(ficha?.horas_contrato) };
+  if (!semana) return { ...base, max: null, dias: [] };
+  const where = 'LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND lunes = ?';
+  const [dias, max] = await Promise.all([
+    db.execute({ sql: `SELECT fecha, desde, hasta FROM horario_disponibilidad WHERE ${where} ORDER BY fecha`, args: [nombre, semana.lunes] }),
+    db.execute({ sql: `SELECT max_horas FROM horario_disponibilidad_semana WHERE ${where}`, args: [nombre, semana.lunes] }),
+  ]);
+  const m = max.rows[0]?.max_horas;
+  return { ...base, max: m == null ? null : Number(m), dias: dias.rows.map((x) => ({ fecha: x.fecha, desde: x.desde, hasta: x.hasta })) };
+}
+
+/** Guarda lo que ofrece esa semana (sustituye lo anterior). Sin días: no se ofrece. */
+async function ofrecerHorasMas(db, emp, ficha, body, d) {
+  if (!ficha) return [400, { error: 'Gerencia aún no te ha dado de alta en los horarios.' }];
+  const tope = Number(ficha.horas_mas_max || 0);
+  if (!(tope > 0)) return [403, { error: 'Para ofrecerte a hacer horas de más, gerencia tiene que activarlo en tu ficha.' }];
+  const semana = await semanaAbierta(db, ficha.centro || emp.centro);
+  if (!semana || d.ahora() >= Number(semana.cierra_en)) return [409, { error: 'El plazo para pedir ya está cerrado.' }];
+  const dias = Array.isArray(body?.dias) ? body.dias : [];
+  const fechas = new Set(Array.from({ length: 7 }, (_, i) => sumarDiasIso(semana.lunes, i)));
+  const vistos = new Set();
+  for (const x of dias) {
+    if (!fechas.has(x?.fecha)) return [400, { error: 'Ese día no es de esta semana.' }];
+    if (vistos.has(x.fecha)) return [400, { error: 'Has puesto el mismo día dos veces.' }];
+    vistos.add(x.fecha);
+    const a = minutosDeLaJornada(x.desde);
+    const b = minutosDeLaJornada(x.hasta);
+    if (a === null || b === null) return [400, { error: 'Hora no válida: van como HH:MM.' }];
+    // El generador va por medias horas: un tramo como 17:10–17:50 se quedaría en nada.
+    if (a % 30 || b % 30) return [400, { error: 'Las horas van en punto o y media (por ejemplo 17:00 o 17:30).' }];
+    if (a >= 18 * 60) return [400, { error: 'Como pronto desde las 07:30.' }];
+    if ((b === 0 ? 24 * 60 : b) > 18 * 60) return [400, { error: 'Como tarde hasta la 01:30.' }];
+    if (b <= a) return [400, { error: '«Desde» tiene que ir antes que «hasta».' }];
+  }
+  let max = null;
+  if (dias.length) {
+    // Sin valor por defecto: si no lo dice, no se le apunta el tope entero.
+    max = body?.max;
+    if (typeof max !== 'number' || !(max > 0) || !Number.isInteger(max * 2)) return [400, { error: 'Di cuántas horas de más puedes hacer como mucho.' }];
+    if (max > tope) return [400, { error: `Como mucho ${tope} h esta semana.` }];
+  }
+  const libres = (await db.execute({
+    sql: "SELECT fecha FROM horario_peticiones WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND lunes = ? AND tipo = 'libre'",
+    args: [emp.nombre, semana.lunes],
+  })).rows.map((p) => p.fecha);
+  const choca = dias.find((x) => libres.includes(x.fecha));
+  if (choca) return [409, { error: `El ${ddmm(choca.fecha)} lo has pedido libre: quítalo antes si quieres ofrecerte ese día.` }];
+  const where = 'LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND lunes = ?';
+  const nombre = ficha.empleado;
+  await db.batch([
+    { sql: `DELETE FROM horario_disponibilidad WHERE ${where}`, args: [nombre, semana.lunes] },
+    { sql: `DELETE FROM horario_disponibilidad_semana WHERE ${where}`, args: [nombre, semana.lunes] },
+    ...dias.map((x) => ({
+      sql: 'INSERT INTO horario_disponibilidad (centro, lunes, empleado, fecha, desde, hasta, creado_en) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      args: [semana.centro, semana.lunes, nombre, x.fecha, x.desde, x.hasta, d.ahora()],
+    })),
+    ...(dias.length ? [{
+      sql: 'INSERT INTO horario_disponibilidad_semana (centro, lunes, empleado, max_horas) VALUES (?, ?, ?, ?)',
+      args: [semana.centro, semana.lunes, nombre, max],
+    }] : []),
+  ], 'write');
+  return [200, { ok: true }];
 }
 
 async function pedirDia(db, emp, ficha, body, d) {
@@ -189,6 +274,10 @@ async function pedirDia(db, emp, ficha, body, d) {
       if (Number(finde)) return [409, { error: 'Ya has pedido un sábado, domingo o festivo este mes.' }];
       return [409, { error: 'No quedan plazas ese día.' }];
     }
+    // Un día libre no se ofrece para horas de más: si lo había ofrecido, se quita.
+    if (tipo === 'libre') {
+      await db.execute({ sql: 'DELETE FROM horario_disponibilidad WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND fecha = ?', args: [ficha.empleado, fecha] });
+    }
     return [201, { ok: true, id: Number(r.lastInsertRowid) }];
   } catch (e) {
     if (/UNIQUE/i.test(String(e?.message))) return [409, { error: 'Ya tienes una petición ese día. Quítala antes.' }];
@@ -244,15 +333,33 @@ async function verGestion(db, q) {
   if (q.que === 'semana') {
     const args = [centro, q.lunes || ''];
     const where = 'LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?';
-    const [s, p, h] = await Promise.all([
+    const [s, p, h, disp, maximos, fichas] = await Promise.all([
       db.execute({ sql: `SELECT * FROM horario_semanas WHERE ${where}`, args }),
       db.execute({ sql: `SELECT * FROM horario_peticiones WHERE ${where} ORDER BY fecha, creado_en`, args }),
       db.execute({ sql: `SELECT * FROM horario_huecos WHERE ${where} ORDER BY fecha, inicio`, args }),
+      db.execute({ sql: `SELECT empleado, fecha, desde, hasta FROM horario_disponibilidad WHERE ${where} ORDER BY empleado, fecha`, args }),
+      db.execute({ sql: `SELECT empleado, max_horas FROM horario_disponibilidad_semana WHERE ${where}`, args }),
+      db.execute('SELECT empleado, horas_contrato, horas_mas_max FROM horario_fichas'),
     ]);
+    // Quién se ofrece para hacer horas de más esa semana (Coran, 22 dic 2026).
+    const clave = (n) => String(n).trim().toLowerCase();
+    const contrato = new Map(fichas.rows.map((f) => [clave(f.empleado), f.horas_contrato]));
+    const maxDe = new Map(maximos.rows.map((m) => [clave(m.empleado), m.max_horas == null ? null : Number(m.max_horas)]));
+    const horasMas = [];
+    // Si le han bajado el tope a 0, lo que ofreció ya no vale.
+    const conTope = new Set(fichas.rows.filter((f) => Number(f.horas_mas_max) > 0).map((f) => clave(f.empleado)));
+    for (const x of disp.rows.filter((r) => conTope.has(clave(r.empleado)))) {
+      let fila = horasMas.find((o) => clave(o.empleado) === clave(x.empleado));
+      if (!fila) {
+        fila = { empleado: x.empleado, max: maxDe.get(clave(x.empleado)) ?? null, tipo: tipoHorasMas(contrato.get(clave(x.empleado))), dias: [] };
+        horasMas.push(fila);
+      }
+      fila.dias.push({ fecha: x.fecha, desde: x.desde, hasta: x.hasta });
+    }
     const semana = s.rows[0] ? { ...s.rows[0], resumen: jsonSeguro(s.rows[0].resumen) } : null;
     // Cómo va a cubrir el generador cada día (festivos, vísperas, días especiales).
     const dias = lunesValido(q.lunes) ? await tiposDeDia(db, centro, q.lunes) : [];
-    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias }];
+    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas }];
   }
   if (q.que === 'fichas') {
     const f = await db.execute({ sql: 'SELECT * FROM horario_fichas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY activo DESC, empleado', args: [centro] });
@@ -385,17 +492,31 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     const horas = Number(b.horas_contrato);
     if (!b.empleado || !areas.length || !(horas >= 0 && horas <= 40)) return [400, { error: 'Ficha incompleta (nombre, área y horas de 0 a 40).' }];
     const max = b.horas_max === '' || b.horas_max == null ? null : Math.min(40, Number(b.horas_max));
+    // Tope de horas de más por semana (22 dic 2026). Sin el campo (app sin actualizar), se queda como estaba.
+    let deMas = null;
+    if (b.horas_mas_max !== undefined) {
+      deMas = b.horas_mas_max === '' || b.horas_mas_max == null ? 0 : Number(b.horas_mas_max);
+      if (!(deMas >= 0)) return [400, { error: 'Horas de más: pon un número de horas (0 si no puede).' }];
+      if (horas < JORNADA_COMPLETA && horas + deMas > TOPE_SEMANA_PARCIAL) {
+        return [400, { error: `Media jornada: contrato y horas de más tienen que quedar por debajo de ${JORNADA_COMPLETA} h (como mucho ${horasTxt(Math.max(0, TOPE_SEMANA_PARCIAL - horas))} h de más).` }];
+      }
+      if (horas >= JORNADA_COMPLETA && horas + deMas > TOPE_SEMANA_CON_EXTRAS) {
+        return [400, { error: `Jornada completa: como mucho ${TOPE_SEMANA_CON_EXTRAS - horas} h de más a la semana (9 h al día, 5 días).` }];
+      }
+    }
     await db.execute({
       sql: `INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato, horas_max, produccion, puede_abrir, puede_cerrar,
-              turno_fijo, preferencia, alta, baja, activo, actualizado_en) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)
+              turno_fijo, preferencia, alta, baja, activo, actualizado_en, horas_mas_max) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,COALESCE(?, 0))
             ON CONFLICT(empleado) DO UPDATE SET centro = excluded.centro, areas = excluded.areas,
               horas_contrato = excluded.horas_contrato, horas_max = excluded.horas_max, produccion = excluded.produccion,
               puede_abrir = excluded.puede_abrir, puede_cerrar = excluded.puede_cerrar, turno_fijo = excluded.turno_fijo,
               preferencia = excluded.preferencia, alta = excluded.alta, baja = excluded.baja, activo = 1,
-              actualizado_en = excluded.actualizado_en`,
+              actualizado_en = excluded.actualizado_en,
+              horas_mas_max = CASE WHEN ? IS NULL THEN horario_fichas.horas_mas_max ELSE excluded.horas_mas_max END`,
       args: [String(b.empleado).trim(), b.centro || 'Corte de Manga', areas.join(','), horas, max, b.produccion ? 1 : 0,
         b.puede_abrir === false ? 0 : 1, b.puede_cerrar === false ? 0 : 1, /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(b.turno_fijo || '') ? b.turno_fijo : '',
-        ['manana', 'tarde', 'solo_manana', 'solo_tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now()],
+        ['manana', 'tarde', 'solo_manana', 'solo_tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now(),
+        deMas, deMas],
     });
     return [200, { ok: true }];
   }
@@ -854,6 +975,8 @@ export async function atenderModulo(db, req, res, deps = {}) {
     }
     const c = await cuadranteSemana(db, { centro: q.centro, lunes: q.lunes, soloValidado: true });
     if (!c.publicado) return responder([404, { error: 'El horario de esa semana aún no está publicado.' }]);
+    // Sus horas de más de esa semana, para que las vea en «Mi semana» (22 dic 2026).
+    if (q.formato !== 'pdf') c.mis_horas_de_mas = await horasDeMasSemana(db, { centro: q.centro, lunes: q.lunes, empleado: quien.nombre });
     return enviar(c, false);
   }
 
@@ -1092,7 +1215,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder(await cambiarGestion(db, req, esAdmin, d));
   }
 
-  if (['mis-dias', 'preferencias', 'push'].includes(q.modulo)) {
+  if (['mis-dias', 'preferencias', 'push', 'horas-mas'].includes(q.modulo)) {
     const emp = await empleadoDe(db, req);
     if (!emp) return responder([401, { error: 'Entra con tu PIN para ver tus horarios.' }]);
     const ficha = await fichaDe(db, emp.nombre);
@@ -1110,6 +1233,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
       if (req.method === 'DELETE') { await borrarSuscripcion(db, String(req.body?.endpoint || q.endpoint || '')); return responder([200, { ok: true }]); }
     }
     if (q.modulo === 'preferencias' && req.method === 'PUT') return responder(await guardarPreferencias(db, emp, req.body));
+    if (q.modulo === 'horas-mas' && req.method === 'PUT') return responder(await ofrecerHorasMas(db, emp, ficha, req.body, d));
     if (q.modulo === 'mis-dias') {
       if (req.method === 'GET') return responder([200, await verMisDias(db, emp, ficha, d)]);
       if (req.method === 'POST') return responder(await pedirDia(db, emp, ficha, req.body, d));

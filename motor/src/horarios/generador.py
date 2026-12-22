@@ -12,11 +12,12 @@ from ortools.sat.python import cp_model
 from . import pesos
 from .calendario import MinimosDia, dias_fuertes, minimos_dia
 from .modelo import AREAS, N_FRANJAS, Area, Cuadrante, DatosSemana, Hueco, Trabajador, Turno
-from .validador import DESCANSO_FRANJAS, FRANJAS_DIA, Incidencia, horas_objetivo, validar
+from .validador import DESCANSO_FRANJAS, FRANJAS_DIA, Incidencia, horas_mas_permitidas, horas_objetivo, validar
 
 MIN_FRANJAS_TURNO = 6   # 3 h
 MAX_FRANJAS_TURNO = 18  # 9 h
-_CODIGOS_HORAS = {"HORAS_EXCEDE", "HORAS_POR_DEBAJO", "MAS_DE_40"}
+_CODIGOS_HORAS = {"HORAS_EXCEDE", "HORAS_POR_DEBAJO", "MAS_DE_40", "HORAS_DE_MAS_FUERA"}
+REPARTO_DESDE = 4  # franjas de más (2 h) a partir de las que se reparten entre los que se ofrecen
 
 
 @dataclass(frozen=True)
@@ -243,9 +244,24 @@ class Modelo:
             minimo, maximo = horas_objetivo(w, self.datos)
             total = self._total_franjas(w.id)
             lo, hi = int(minimo * 2), int(maximo * 2)
+            # Horas de más (Coran, 22 dic 2026): quien se ofrece puede pasar de su máximo, pero solo con
+            # franjas dentro de lo que ofreció: lo trabajado fuera de eso sigue sin pasar de su máximo.
+            de_mas = int(horas_mas_permitidas(w, self.datos) * 2)
+            fuera = total
+            if de_mas:
+                fuera = total - sum(v for (wid, d), j in self.jornadas.items() if wid == w.id
+                                    for s, v in j.x.items() if self.datos.ofrecido(w.id, self.datos.dias[d], s))
+                mas = m.NewIntVar(0, de_mas, f"de_mas_{w.id}")
+                m.Add(mas >= total - hi)
+                reparto = m.NewIntVar(0, de_mas, f"de_mas_reparto_{w.id}")
+                m.Add(reparto >= mas - REPARTO_DESDE)
+                self.terminos.append((pesos.PESO_HORA_DE_MAS, mas))
+                self.terminos.append((pesos.PESO_HORA_DE_MAS_REPARTO, reparto))
             if not blandas:
                 # Coran (7 dic): nadie pasa de su contrato; si le sobran horas, se le informa.
-                m.Add(total <= hi)
+                m.Add(total <= hi + de_mas)
+                if de_mas:
+                    m.Add(fuera <= hi)
                 sobrante = m.NewIntVar(0, max(lo, 0), f"sobrante_{w.id}")
                 m.Add(sobrante >= lo - total)
                 self.terminos.append((pesos.PESO_HORA_SOBRANTE, sobrante))
@@ -253,7 +269,9 @@ class Modelo:
                 falta = m.NewIntVar(0, hi + 200, f"falta_{w.id}")
                 sobra = m.NewIntVar(0, 200, f"sobra_{w.id}")
                 m.Add(total + falta >= lo)
-                m.Add(total - sobra <= hi)
+                m.Add(total - sobra <= hi + de_mas)
+                if de_mas:
+                    m.Add(fuera - sobra <= hi)
                 self.terminos.append((pesos.PESO_HORAS_BLANDAS, falta))
                 self.terminos.append((pesos.PESO_HORAS_BLANDAS, sobra))
 

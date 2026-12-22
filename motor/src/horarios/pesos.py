@@ -17,6 +17,10 @@ PESO_LIBRA_DIA_FUERTE = 3000     # por persona de contrato que libra un festivo 
 PESO_TURNO_PREFERIDO = 300       # por día trabajado fuera de `turno_preferido`
 PESO_PREFERENCIA_FIJA = 200      # por día trabajado fuera de la preferencia fija (mañana/tarde)
 PESO_HORAS_EXTRA_FLEXIBLE = 100  # por franja sobre `horas_contrato` de quien tiene `horas_max`
+# Horas de más de quien se ofrece (Coran, 22 dic 2026: «prefiero plantilla a extras»): menos que un hueco
+# (PESO_HUECO) y que llamar a un extra, más que usar horas de contrato que sobran (PESO_HORA_SOBRANTE).
+PESO_HORA_DE_MAS = 400           # por franja por encima de su máximo de horas
+PESO_HORA_DE_MAS_REPARTO = 200   # por franja de más a partir de la 2.ª hora: que no se las lleve siempre el mismo
 PESO_DOMINGO_MES = 150           # trabajar el domingo sin haber librado ninguno en 3 semanas
 PESO_PETICION_LIBRE = 20000      # día libre reservado que se trabaja, o sin el 2º libre pegado (casi nunca)
 PESO_PETICION_TURNO = 300        # por petición de mañana/tarde no cumplida (Coran: respetarlas al máximo)

@@ -49,6 +49,9 @@ class Trabajador:
     # «Solo tardes» / «Solo mañanas» en la ficha: obligatorio (Coran, 8 dic 2026). Tarde = desde las 15:30
     # (franja 16); mañana = hasta las 19:00 (franja 23), las mismas fronteras que las preferencias.
     solo: Literal["mañana", "tarde"] | None = None
+    # Horas de más por semana que puede ofrecer, como mucho (lo pone gerencia en la ficha; 0 = no puede).
+    # Jornada completa: horas extraordinarias; media jornada: complementarias (Coran, 22 dic 2026).
+    horas_mas_max: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,15 @@ class Peticion:
     trabajador_id: str
     fecha: date
     tipo: Literal["libre", "mañana", "tarde"]
+
+
+@dataclass(frozen=True)
+class Disponibilidad:
+    """Lo que alguien ofrece para hacer horas de más un día: franjas [desde, hasta) (Coran, 22 dic 2026)."""
+    trabajador_id: str
+    fecha: date
+    desde: int
+    hasta: int
 
 
 @dataclass(frozen=True)
@@ -175,6 +187,11 @@ class DatosSemana:
     peticiones: tuple[Peticion, ...]
     historial: Historial
     restricciones: tuple[Restriccion, ...] = ()
+    # Horas de más: dónde se ofrece cada uno, cuántas como mucho esa semana (si lo dijo) y cuántas
+    # extraordinarias lleva en el año (para no pasar de 80).
+    disponibilidad: tuple[Disponibilidad, ...] = ()
+    horas_mas_pedidas: dict[str, float] = field(default_factory=dict)
+    horas_mas_anio: dict[str, float] = field(default_factory=dict)
 
     @property
     def dias(self) -> tuple[date, ...]:
@@ -186,6 +203,11 @@ class DatosSemana:
             t for t in self.trabajadores
             if t.alta <= domingo and (t.baja is None or t.baja >= self.lunes)
         )
+
+    def ofrecido(self, trabajador_id: str, fecha: date, s: int) -> bool:
+        """¿Se ofreció para hacer horas de más ese día en la franja s?"""
+        return any(x.trabajador_id == trabajador_id and x.fecha == fecha and x.desde <= s < x.hasta
+                   for x in self.disponibilidad)
 
     def restricciones_de(self, trabajador_id: str, fecha: date) -> tuple[Restriccion, ...]:
         return tuple(r for r in self.restricciones if r.trabajador_id == trabajador_id and r.fecha == fecha)
