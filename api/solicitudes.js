@@ -388,6 +388,6 @@ export default async function handler(req, res) {
     }
   } catch (error) {
     console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
   }
 }

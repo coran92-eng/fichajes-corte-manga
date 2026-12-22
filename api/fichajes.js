@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, esRedAutorizada, ipDeReq, huellaRed, auditar, distanciaMetros,
@@ -5,7 +6,8 @@ import {
   idDispositivo, esEncargadoOSuperior, verificarPin,
   esDispositivoConfianza, hayDispositivosDeConfianza, centroDeEmpleado,
   claveAdmin, claveEncargado, claveCoincide, hayUbicacionConfigurada, prepararSesion,
-  fallosDePinRecientes,
+  fallosDePinRecientes, aparatosDe, conTestigo, idDerivado, idDeTestigo, testigoAparato,
+  anadirAparato, quitarAparato, aceptaTestigo, pasarATestigo,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
@@ -42,6 +44,20 @@ async function centroConocido(db, centro) {
   return r.rows.length > 0;
 }
 
+/** Los iPads que pasaron a testigo: identificador de ahora → el que tenían antes. */
+async function identificadoresAnteriores(db, centro) {
+  const mapa = new Map();
+  try {
+    const r = await db.execute({
+      sql: `SELECT device_id, payload FROM evento_auditoria
+            WHERE tipo_evento = 'APARATO_CON_TESTIGO' AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
+      args: [centro],
+    });
+    for (const f of r.rows) mapa.set(f.device_id, JSON.parse(f.payload || '{}').anterior || '');
+  } catch { /* sin auditoría */ }
+  return mapa;
+}
+
 /**
  * Redes y dispositivos del local (antes era api/red-local.js; fusionado aquí
  * para no gastar una función de Vercel más — llega por el rewrite de
@@ -64,6 +80,7 @@ async function handlerRed(req, res, db) {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = centro ? await getCentroCfg(db, centro) : { ips_autorizadas: '', dispositivos_confianza: '' };
     const red = esRedAutorizada(req, cfg);
+    if (centro) await pasarATestigo(db, req, res, cfg).catch((e) => console.error('Testigo del aparato:', e));
     // Lo que necesita el móvil o el iPad para fichar: solo sí/no sobre ESTA petición.
     const publico = {
       centro,
@@ -83,27 +100,34 @@ async function handlerRed(req, res, db) {
 
     // Cada aparato de confianza con cuándo se marcó, para poder quitar desde otro aparato uno
     // marcado por error (Coran, 18 dic 2026: «he marcado el iPad que no era, en el local que no era»).
-    const yo = idDispositivo(req);
+    const todos = aparatosDe(cfg);
+    // Un iPad a medio pasar a testigo está con sus dos identificadores: se enseña una vez.
+    const duplicados = new Set(todos.filter((v) => !conTestigo(v)).map((v) => idDerivado(cfg.centro, v)));
+    const visibles = todos.filter((id) => !duplicados.has(id));
+    const testigoId = idDeTestigo(req, cfg);
+    const anteriores = await identificadoresAnteriores(db, centro);
     const dispositivosInfo = [];
-    for (const id of listaCsv(cfg.dispositivos_confianza)) {
+    for (const id of visibles) {
       let marcado = 0;
       try {
         marcado = Number((await db.execute({
           sql: `SELECT MAX(ts_servidor) AS t FROM evento_auditoria WHERE tipo_evento = 'DISPOSITIVO_DE_CONFIANZA'
-                AND device_id = ? AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
-          args: [id, centro],
+                AND device_id IN (?, ?) AND LOWER(TRIM(centro)) = LOWER(TRIM(?))`,
+          args: [id, anteriores.get(id) || id, centro],
         })).rows[0]?.t || 0);
       } catch { /* sin auditoría: sin fecha */ }
-      dispositivosInfo.push({ id, marcado_en: marcado, este: id === yo });
+      const este = id === idDispositivo(req) || (!!testigoId && (id === testigoId || idDerivado(cfg.centro, id) === testigoId));
+      // Sin wifi configurada no se puede pasar solo a testigo: hay que marcarlo otra vez.
+      dispositivosInfo.push({ id, marcado_en: marcado, este, volver_a_marcar: !conTestigo(id) && !!red.sinConfigurar });
     }
 
     return res.status(200).json({
       ...publico,
       red_actual: huellaRed(ipDeReq(req)),
       autorizadas: listaCsv(cfg.ips_autorizadas),
-      dispositivos: listaCsv(cfg.dispositivos_confianza),
+      dispositivos: visibles,
       dispositivos_info: dispositivosInfo,
-      este_dispositivo: yo,
+      este_dispositivo: dispositivosInfo.find((a) => a.este)?.id || testigoId || idDispositivo(req),
       ubicacion_lat: cfg.ubicacion_lat || '',
       ubicacion_lng: cfg.ubicacion_lng || '',
       radio_fichaje_m: cfg.radio_fichaje_m,
@@ -118,7 +142,7 @@ async function handlerRed(req, res, db) {
 
   const cfg = await getCentroCfg(db, centro);
   const actuales = listaCsv(cfg.ips_autorizadas);
-  const aparatos = listaCsv(cfg.dispositivos_confianza);
+  const aparatos = aparatosDe(cfg);
 
   // Modo estricto: solo el dispositivo de confianza puede fichar. Pensado
   // para cuando gerencia detecta trampas fichando desde el móvil y quiere
@@ -188,33 +212,41 @@ async function handlerRed(req, res, db) {
     const id = idDispositivo(req);
 
     if (req.method === "POST") {
-      if (!id) return res.status(422).json({ error: "Este aparato no tiene identificador" });
+      if (!id || id.includes(',')) return res.status(422).json({ error: "Este aparato no tiene identificador" });
       if (!esRedAutorizada(req, cfg).permitido) {
         return res.status(403).json({ error: "Solo se puede marcar de confianza estando en el local" });
       }
-      if (aparatos.includes(id)) {
+      const conT = aceptaTestigo(req);
+      if (idDeTestigo(req, cfg) || (!conT && aparatos.includes(id))) {
         return res.status(200).json({ success: true, ya_estaba: true, dispositivos: aparatos });
       }
-      const nuevos = [...aparatos, id];
-      await db.execute({
-        sql: "UPDATE centros_cfg SET dispositivos_confianza = ? WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))",
-        args: [nuevos.join(','), centro],
-      });
+      // Una página antigua en caché no guardaría el testigo: se marca como antes y se pasa solo después.
+      const nuevo = conT ? `ap_${randomBytes(16).toString('base64url')}` : id;
+      if (conT) {
+        await quitarAparato(db, centro, id);
+        await quitarAparato(db, centro, idDerivado(cfg.centro, id));
+      }
+      await anadirAparato(db, centro, nuevo);
+      const nuevos = aparatosDe(await getCentroCfg(db, centro));
       await auditar(db, req, {
         tipo_evento: 'DISPOSITIVO_DE_CONFIANZA', entidad: 'centros_cfg', entidad_id: centro,
-        centro, device_id: id, payload: { total: nuevos.length },
+        centro, device_id: nuevo, payload: { total: nuevos.length },
       });
+      if (conT) res.setHeader('X-Aparato-Nuevo', testigoAparato(cfg.centro, nuevo));
       return res.status(201).json({ success: true, dispositivos: nuevos });
     }
 
     if (req.method === "DELETE") {
       const quitar = req.query.id || req.body?.id || id;
       if (!quitar) return res.status(400).json({ error: "Dispositivo requerido" });
-      const nuevos = aparatos.filter(x => x !== quitar);
-      await db.execute({
-        sql: "UPDATE centros_cfg SET dispositivos_confianza = ? WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))",
-        args: [nuevos.join(','), centro],
-      });
+      // «Este aparato» llega con el identificador del navegador, no con el del testigo.
+      const fuera = new Set([quitar, quitar === id ? idDeTestigo(req, cfg) : '']);
+      for (const v of aparatos.filter((x) => !conTestigo(x))) {
+        const par = idDerivado(cfg.centro, v);
+        if (fuera.has(v) || fuera.has(par)) { fuera.add(v); fuera.add(par); }
+      }
+      for (const x of fuera) if (x) await quitarAparato(db, centro, x);
+      const nuevos = aparatosDe(await getCentroCfg(db, centro));
       await auditar(db, req, {
         tipo_evento: 'DISPOSITIVO_RETIRADO', entidad: 'centros_cfg', entidad_id: centro,
         centro, device_id: quitar, payload: { quedan: nuevos.length },
@@ -626,7 +658,8 @@ async function resumenPanel(db, { centro, desde, hasta }) {
   if (centro) {
     try {
       const cfg = await getCentroCfg(db, centro);
-      confiados = String(cfg.dispositivos_confianza || '').split(',').map(x => x.trim()).filter(Boolean);
+      // Con el identificador de antes de tener testigo: sus fichajes viejos siguen siendo del iPad.
+      confiados = [...aparatosDe(cfg), ...(await identificadoresAnteriores(db, centro)).values()];
     } catch {}
   }
   const porDispositivo = {};
@@ -681,6 +714,8 @@ export default async function handler(req, res) {
       if (!red.permitido && !esEncargadoOSuperior(req)) {
         return res.status(403).json({ error: "Este código solo se puede mostrar desde el local" });
       }
+      // Es la petición que el iPad del bar hace todo el día: aquí recibe su testigo. Si fallara, el código sale igual.
+      await pasarATestigo(db, req, res, cfg).catch((e) => console.error('Testigo del aparato:', e));
 
       res.setHeader('Cache-Control', 'no-store');
       return res.status(200).json(emitirTokenQr(centro));
@@ -1108,6 +1143,6 @@ export default async function handler(req, res) {
     }
   } catch (error) {
     console.error("API Error:", error);
-    return res.status(500).json({ error: "Internal Server Error", details: error.message });
+    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
   }
 }

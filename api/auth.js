@@ -18,10 +18,26 @@ import {
   initSchema, identificarPorPin, emitirSesionEmpleado, emitirSesionResponsable,
   fallosDePinRecientes, auditar, huellaRed, ipDeReq, idDispositivo,
   esPinAdmin, claveAdmin, claveEncargado, usuarioEncargado, claveCoincide,
-  cuentaPorPin, emitirSesionCuenta,
+  cuentaPorPin, emitirSesionCuenta, validarSesionEmpleado, hayQueRenovarSesion,
 } from "./_tareas-lib.js";
 
+/** La sesión del móvil caduca si no se usa: la app cambia aquí la suya por una nueva. */
+async function renovarSesion(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const testigo = req.headers['x-sesion-empleado'] || '';
+  try {
+    const e = await validarSesionEmpleado(getDbClient(), testigo);
+    if (!e) return res.status(401).json({ error: "Entra con tu PIN." });
+    return res.status(200).json({ sesion: hayQueRenovarSesion(testigo) ? emitirSesionEmpleado(e.nombre, e.pin_hash) : null });
+  } catch (error) {
+    console.error("API Error:", error);
+    return res.status(500).json({ error: "Error del servidor. Inténtalo otra vez en un momento." });
+  }
+}
+
 export default async function handler(req, res) {
+  // Por GET: una versión anterior del servidor contesta 405 y no lo cuenta como contraseña fallada.
+  if (req.method === "GET" && req.query?.rol === "renovar") return renovarSesion(req, res);
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
   }
