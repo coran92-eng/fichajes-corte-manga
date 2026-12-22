@@ -212,7 +212,7 @@
             // Si ya tiene algo guardado, redirigir directamente — si no vale de
             // verdad, la propia pantalla de encargado lo detectará y volverá aquí.
             if (sessionStorage.getItem('encargadoToken')) {
-                window.location.href = 'horario-encargado.html';
+                window.location.href = volverA();
                 return;
             }
 
@@ -262,7 +262,7 @@
 
                     window.SesionGestion.guardar({ encargadoToken: data.token, encargadoNombre: data.nombre });
                     mostrarMensaje('✓ Acceso correcto. Redirigiendo...', 'success');
-                    setTimeout(() => { window.location.href = 'horario-encargado.html'; }, 600);
+                    setTimeout(() => { window.location.href = volverA(); }, 600);
 
                 } catch {
                     mostrarMensaje('Error de conexión. Inténtalo de nuevo.', 'error');
@@ -271,6 +271,13 @@
                 }
             });
         });
+
+        // La pantalla de la que se le echó al caducar la sesión (sesion-volver.js); solo las de la app.
+        function volverA() {
+            let v = '';
+            try { v = sessionStorage.getItem('volverA') || ''; sessionStorage.removeItem('volverA'); } catch {}
+            return /^\/(admin|horario-encargado|horas-mes|panel)\.html(\?[^#]*)?$/.test(v) ? v : 'horario-encargado.html';
+        }
 
         function mostrarMensaje(texto, tipo) {
             const el = document.getElementById('message');

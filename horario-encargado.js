@@ -2,6 +2,7 @@
 // Gestión de horarios semanales por empleado y centro
 
 import { leeXlsx } from './horario-xlsx.js';
+import { cambiosAlImportar, clave } from './horario-reemplazo.js';
 
 let centroActual = '';
 let semanaActual = '';
@@ -270,6 +271,7 @@ function configurarEventos() {
 
 async function onCentroChange(e) {
     centroActual = e.target.value;
+    cerrarImportacion();   // era para el otro local: guardarlo aquí borraría turnos de este
     // Hasta que cargue la semana del centro nuevo no se puede enviar.
     document.getElementById('btnEnviar').disabled = true;
     cargaSerie++;
@@ -472,7 +474,7 @@ function renderTabla(horarioExistente = []) {
                          data-empleado="${escapeAttr(empleado)}"
                          data-fecha="${fecha}"
                          data-rol-emp="${escapeAttr(rol || '')}"
-                         data-id="${entry ? entry.id : ''}"
+                         data-id="${entry ? escapeHtml(entry.id) : ''}"
                          data-sugerido="${entry ? '0' : '1'}">
                         <label class="libranza-toggle">
                             <input type="checkbox" class="chk-libre"${esLibre ? ' checked' : ''}> Libre
@@ -484,8 +486,8 @@ function renderTabla(horarioExistente = []) {
                                 ${opcionesRol1}
                             </select>
                         </div>
-                        <input type="time" class="inp-entrada" step="1800" value="${entrada}" aria-label="Hora entrada">
-                        <input type="time" class="inp-salida"  step="1800" value="${salida}"  aria-label="Hora salida">
+                        <input type="time" class="inp-entrada" step="1800" value="${escapeHtml(entrada)}" aria-label="Hora entrada">
+                        <input type="time" class="inp-salida"  step="1800" value="${escapeHtml(salida)}"  aria-label="Hora salida">
                         <span class="turno-dur">—</span>
                         <div class="turno-bar" aria-hidden="true">
                             <div class="turno-bar-fill turno-bar-fill--1"></div>
@@ -494,7 +496,7 @@ function renderTabla(horarioExistente = []) {
                         <button type="button" class="btn-cambio-toggle"${tieneCambio ? ' hidden' : ''}>+ Cambio de rol</button>
                         <div class="cambio-panel"${tieneCambio ? '' : ' hidden'}>
                             <span class="cambio-lbl">→</span>
-                            <input type="time" class="inp-cambio" step="1800" value="${horaCambio}" aria-label="Hora del cambio">
+                            <input type="time" class="inp-cambio" step="1800" value="${escapeHtml(horaCambio)}" aria-label="Hora del cambio">
                             <select class="sel-rol2" aria-label="Rol segunda parte">
                                 <option value=""${rolSegunda ? '' : ' selected'}>—</option>
                                 ${opcionesRolSeg}
@@ -504,7 +506,7 @@ function renderTabla(horarioExistente = []) {
                         <button type="button" class="btn-desc-toggle" hidden>+ Descanso 20 min</button>
                         <div class="descanso-panel"${tieneDescanso ? '' : ' hidden'}>
                             <span class="desc-lbl">☕</span>
-                            <input type="time" class="inp-descanso" step="1800" value="${horaDescanso}" aria-label="Hora del descanso">
+                            <input type="time" class="inp-descanso" step="1800" value="${escapeHtml(horaDescanso)}" aria-label="Hora del descanso">
                             <span class="desc-suf">20 min</span>
                             <button type="button" class="btn-desc-remove" title="Quitar descanso">×</button>
                         </div>
@@ -514,7 +516,7 @@ function renderTabla(horarioExistente = []) {
         }).join('');
 
         return `
-            <tr class="${rolClass.trim()}">
+            <tr class="${escapeHtml(rolClass.trim())}">
                 <td class="td-empleado">${escapeHtml(empleado)}</td>
                 ${cells}
                 <td class="td-total-sem"><span class="turno-total-sem">0h</span></td>
@@ -547,8 +549,7 @@ function renderTabla(horarioExistente = []) {
             // Tocar el campo confirma la sugerencia: a partir de aquí, esta
             // persona sí trabaja este día y se puede enviar de verdad.
             const cell = inp.closest('.horario-cell');
-            cell.dataset.sugerido = '0';
-            cell.classList.remove('es-sugerido');
+            confirmarSugerencia(cell);
             actualizarCelda(cell);
         });
     });
@@ -571,6 +572,7 @@ function renderTabla(horarioExistente = []) {
             }
             panel.hidden = false;
             btn.hidden = true;
+            confirmarSugerencia(cell);   // si no, lo que se ve aquí no se enviaría
             actualizarCelda(cell);
         });
     });
@@ -602,6 +604,7 @@ function renderTabla(horarioExistente = []) {
             }
             panel.hidden = false;
             btn.hidden = true;
+            confirmarSugerencia(cell);
             actualizarCelda(cell);
         });
     });
@@ -622,6 +625,11 @@ function renderTabla(horarioExistente = []) {
 
     document.getElementById('leyendaRoles').style.display = 'flex';
     if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function confirmarSugerencia(cell) {
+    cell.dataset.sugerido = '0';
+    cell.classList.remove('es-sugerido');
 }
 
 function actualizarCelda(cell) {
@@ -1078,6 +1086,8 @@ function escapeAttr(str) {
 // Se lee en el navegador y NUNCA se guarda nada sin que él vea antes lo
 // interpretado: un fallo silencioso aquí le cambiaría la semana al equipo.
 let importado = null;
+let ausentesVistos = null;              // claves de los que se han enseñado como «no salen en el archivo»
+const quitarAusentes = new Set();       // los que quien importa ha decidido quitar
 
 const ROL_LABEL_IMP = {
     sala: 'Sala', cocina: 'Cocina', extra: 'Extra',
@@ -1086,6 +1096,9 @@ const ROL_LABEL_IMP = {
 
 function cerrarImportacion() {
     importado = null;
+    ausentesVistos = null;
+    quitarAusentes.clear();
+    document.getElementById('importCambios').innerHTML = '';
     document.getElementById('importPanel').style.display = 'none';
     document.getElementById('fileHorario').value = '';
 }
@@ -1100,7 +1113,12 @@ async function onArchivoHorario(ev) {
         if (!dias.length) throw new Error('No he encontrado ningún día en el archivo');
         importado = dias;
         mostrarMensaje('', '');
+        ausentesVistos = null;
+        quitarAusentes.clear();
         renderImportacion(dias);
+        document.getElementById('importCambios').innerHTML = '';
+        // Lo que se va a quitar, a la vista antes de guardar. Si falla, se vuelve a mirar al guardar.
+        leerCambios(dias).then((c) => { if (importado === dias) pintarCambios(c); }).catch(() => {});
     } catch (e) {
         console.error(e);
         mostrarMensaje(`No he podido leer el archivo: ${e.message}`, 'error');
@@ -1219,6 +1237,50 @@ function renderImportacion(dias) {
     panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+const semanaDe = (fecha) => getISOWeek(new Date(fecha + 'T12:00:00'));
+
+/** Las semanas guardadas del archivo, comparadas con él. */
+async function leerCambios(dias) {
+    const semanas = [...new Set(dias.filter(d => d.fecha).map(d => semanaDe(d.fecha)))];
+    const guardadas = [];
+    let publicadas = [];
+    for (const semana of semanas) {
+        const filas = await leerSemana(centroActual, semana);
+        if (estaPublicada(filas)) publicadas.push(semana.split('-W')[1]);
+        guardadas.push(...filas);
+    }
+    return { ...cambiosAlImportar(dias, guardadas, empleadosList.map(e => e.nombre)), publicadas };
+}
+
+const turnoCorto = (h) => `${new Date(h.fecha + 'T12:00:00').toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'numeric' })} `
+    + `${String(h.hora_entrada).slice(0, 5)}–${String(h.hora_salida).slice(0, 5)}`;
+
+function pintarCambios({ quitar, sinDia, ausentes }) {
+    ausentesVistos = ausentes.map(a => clave(a.nombre));
+    let html = '';
+    if (quitar.length) {
+        html += `<div class="import-aviso">Ahora libran o están de vacaciones, así que se quitan estos turnos guardados:<br>`
+            + quitar.map(h => `· <strong>${escapeHtml(h.empleado)}</strong> ${escapeHtml(turnoCorto(h))}`).join('<br>') + '</div>';
+    }
+    if (ausentes.length) {
+        html += '<div class="import-aviso error">Tienen turnos esta semana y no salen en el archivo. ¿Qué hago con ellos?'
+            + ausentes.map(a => `<label class="import-ausente"><span><strong>${escapeHtml(a.nombre)}</strong>: `
+                + `${a.turnos.map(h => escapeHtml(turnoCorto(h))).join(', ')}</span>
+                <select data-ausente="${escapeHtml(clave(a.nombre))}">
+                    <option value="">Mantener</option>
+                    <option value="quitar"${quitarAusentes.has(clave(a.nombre)) ? ' selected' : ''}>Quitar</option>
+                </select></label>`).join('') + '</div>';
+    }
+    if (sinDia.length) {
+        html += `<div class="import-aviso">El archivo no trae todos los días: ${sinDia.length} turno(s) guardados de los días que faltan se quedan como están.</div>`;
+    }
+    const cont = document.getElementById('importCambios');
+    cont.innerHTML = html;
+    cont.querySelectorAll('[data-ausente]').forEach(sel => sel.addEventListener('change', () => {
+        if (sel.value) quitarAusentes.add(sel.dataset.ausente); else quitarAusentes.delete(sel.dataset.ausente);
+    }));
+}
+
 async function confirmarImportacion() {
     if (!importado) return;
     const btn = document.getElementById('btnImportConfirmar');
@@ -1249,28 +1311,47 @@ async function confirmarImportacion() {
         }
     }
 
-    if (!aGuardar.length) {
+    btn.disabled = true;
+
+    // Se mira lo guardado justo antes: qué sobra y si la semana está publicada (se avisa antes).
+    mostrarMensaje('Comprobando lo que ya hay guardado...', 'info');
+    let cambios;
+    try {
+        cambios = await leerCambios(importado);
+    } catch {
+        btn.disabled = false;
+        mostrarMensaje('No se pudo comprobar lo que ya hay guardado. No se ha guardado nada.', 'error');
+        return;
+    }
+    // Nadie se queda ni se va sin haberlo visto: si la lista es nueva, primero se enseña.
+    if (cambios.ausentes.some(a => !ausentesVistos?.includes(clave(a.nombre)))) {
+        pintarCambios(cambios);
+        btn.disabled = false;
+        mostrarMensaje('Mira quién no sale en el archivo, decide y vuelve a pulsar «Guardar horario».', 'warning');
+        document.getElementById('importCambios').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+    }
+
+    const sobran = [
+        ...cambios.quitar,
+        ...cambios.ausentes.filter(a => quitarAusentes.has(clave(a.nombre))).flatMap(a => a.turnos),
+    ];
+    if (!aGuardar.length && !sobran.length) {
+        btn.disabled = false;
         mostrarMensaje('No hay ningún turno que guardar (revisa los nombres)', 'error');
         return;
     }
 
-    btn.disabled = true;
-
-    // Guardar encima de una semana publicada la devuelve a «pendiente»: se avisa antes.
-    mostrarMensaje('Comprobando si la semana está publicada...', 'info');
-    let publicadas = [];
-    try {
-        for (const semana of new Set(aGuardar.map(t => t.semana))) {
-            if (estaPublicada(await leerSemana(centroActual, semana))) publicadas.push(semana.split('-W')[1]);
-        }
-    } catch {
-        btn.disabled = false;
-        mostrarMensaje('No se pudo comprobar si la semana ya está publicada. No se ha guardado nada.', 'error');
-        return;
+    const avisos = [];
+    if (cambios.publicadas.length) {
+        avisos.push(`Esta semana ya está publicada (semana ${cambios.publicadas.join(', ')}). Si guardas, los turnos del Excel `
+            + 'sustituyen a los publicados y habrá que publicarla otra vez.');
     }
-    if (publicadas.length && !confirm(
-        `Esta semana ya está publicada (semana ${publicadas.join(', ')}). Si guardas, los turnos del Excel `
-        + 'sustituyen a los publicados y habrá que publicarla otra vez.\n\n¿Guardar igualmente?')) {
+    if (sobran.length) {
+        const nombres = [...new Set(sobran.map(h => h.empleado))].join(', ');
+        avisos.push(`Se van a quitar ${sobran.length} turno(s) guardados de: ${nombres}.`);
+    }
+    if (avisos.length && !confirm(`${avisos.join('\n\n')}\n\n¿Guardar igualmente?`)) {
         btn.disabled = false;
         mostrarMensaje('No se ha guardado nada', 'warning');
         return;
@@ -1298,11 +1379,28 @@ async function confirmarImportacion() {
         }
     }
 
+    // Solo si todo lo nuevo ha entrado: si algo ha fallado, se reintenta y no se ha borrado nada.
+    let quitados = 0;
+    if (!errores.length) {
+        for (const h of sobran) {
+            try {
+                const res = await fetch(`/api/horarios?id=${encodeURIComponent(h.id)}`, {
+                    method: 'DELETE', headers: { 'X-Auth-Token': tokenAuth() },
+                });
+                if (siNoAutorizado(res, 'login-encargado.html')) return;
+                if (res.ok) quitados++;
+                else errores.push(`quitar ${h.empleado} (${h.fecha}): ${res.status}`);
+            } catch {
+                errores.push(`quitar ${h.empleado} (${h.fecha}): error de red`);
+            }
+        }
+    }
+
     btn.disabled = false;
     if (!errores.length) {
         cerrarImportacion();
         if (semanaActual) await cargarHorarioExistente();
-        mostrarMensaje(`✓ Horario guardado: ${hechos} turnos`, 'success');
+        mostrarMensaje(`✓ Horario guardado: ${hechos} turnos${quitados ? ` y ${quitados} quitados` : ''}`, 'success');
     } else {
         // La tabla se pone al día con lo que sí se guardó (cambian los id).
         if (hechos && semanaActual) await cargarHorarioExistente();

@@ -1,9 +1,15 @@
 // Firebase eliminado. Usamos fetch a Vercel API.
+import { rangoPorDefecto, filtrar, cargarPaginas } from './registros.js';
 
 let centrosDisponibles = [];
 
 let callbackModal = null;
-let fichajesGlobales = []; // Caché en memoria para filtros y exportación
+let fichajesGlobales = []; // Todo lo cargado del rango de fechas, sin filtrar
+let registrosCortados = false;
+let pestanaActiva = 'Cronológico';
+let pintado = '';          // lo último que se pintó: si no cambia, no se toca la pantalla
+let cargaRegistros = 0;    // para descartar la respuesta de un rango que ya no se mira
+const TOPE_EN_PANTALLA = 10000;
 
 document.addEventListener('DOMContentLoaded', () => {
     // Proteger ruta con token de sessionStorage
@@ -18,6 +24,7 @@ async function inicializarAdmin() {
     // Los botones se enganchan antes de tocar la red: si una llamada tarda o
     // falla, la cabecera tiene que seguir respondiendo igualmente.
     configurarBotones();
+    ponerRangoPorDefecto();
     configurarFiltros();
     configurarModal();
 
@@ -38,10 +45,15 @@ async function cargarCentros() {
         }
     } catch {}
 
-    const optionsHtml = centrosDisponibles.map(c => `<option value="${c}">${c}</option>`).join('');
+    const optionsHtml = centrosDisponibles.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
 
     const filtroCentro = document.getElementById('filtroCentro');
-    if (filtroCentro) filtroCentro.innerHTML = '<option value="">Todos los centros</option>' + optionsHtml;
+    if (filtroCentro) {
+        // Se vuelve a llamar al abrir «Empleados»: el filtro elegido no se pierde.
+        const elegido = filtroCentro.value;
+        filtroCentro.innerHTML = '<option value="">Todos los centros</option>' + optionsHtml;
+        filtroCentro.value = elegido;
+    }
 
     const selectCentroEmpleado = document.getElementById('selectCentroEmpleado');
     // El local es obligatorio al dar de alta: con «Sin asignar», su móvil usaba el último local que
@@ -50,36 +62,85 @@ async function cargarCentros() {
 }
 
 let autoRefreshInterval = null;
+let cargando = false;
+
+/** GET /api/fichajes con estos parámetros. */
+async function pedirFichajes(parametros) {
+    const response = await fetch(`/api/fichajes?${new URLSearchParams(parametros)}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error('Error de servidor');
+    return response.json();
+}
+
+const filtrosElegidos = () => ({
+    centro: document.getElementById('filtroCentro')?.value || '',
+    empleado: document.getElementById('filtroEmpleado')?.value || '',
+    desde: document.getElementById('filtroFechaDesde')?.value || '',
+    hasta: document.getElementById('filtroFechaHasta')?.value || '',
+});
+
+function ponerRangoPorDefecto() {
+    const { desde, hasta } = rangoPorDefecto();
+    document.getElementById('filtroFechaDesde').value = desde;
+    document.getElementById('filtroFechaHasta').value = hasta;
+}
+
+async function cargarRegistros({ aviso = false } = {}) {
+    const serie = ++cargaRegistros;
+    const { desde, hasta } = filtrosElegidos();
+    cargando = true;
+    if (aviso) mostrarMensaje('Cargando registros...', 'info');
+    try {
+        const { filas, cortado } = await cargarPaginas(pedirFichajes, { desde, hasta, tope: TOPE_EN_PANTALLA });
+        if (serie !== cargaRegistros) return;
+        fichajesGlobales = filas;
+        registrosCortados = cortado;
+        pintarRegistros();
+        if (aviso) mostrarMensaje('✓ Registros sincronizados', 'success');
+    } catch (error) {
+        if (serie !== cargaRegistros) return;
+        console.error("Error al obtener datos:", error);
+        mostrarMensaje('✗ Error al leer registros', 'error');
+    } finally {
+        if (serie === cargaRegistros) cargando = false;
+    }
+}
 
 function cargarDatosEnTiempoReal() {
-    mostrarMensaje('Cargando registros...', 'info');
-    
-    const fetchData = async () => {
-        try {
-            const response = await fetch('/api/fichajes');
-            if (!response.ok) throw new Error('Error de servidor');
-            const fichajes = await response.json();
-            
-            fichajesGlobales = fichajes;
-            renderizarTablas(fichajes);
-            mostrarMensaje('✓ Registros sincronizados', 'success');
-        } catch (error) {
-            console.error("Error al obtener datos:", error);
-            mostrarMensaje('✗ Error al leer registros', 'error');
-        }
-    };
+    cargarRegistros({ aviso: true });
 
-    fetchData();
-
-    // Actualizar cada 30 segundos
+    // Actualizar cada 30 segundos, sin aviso: el cartel empujaba la página cada vez.
     if (autoRefreshInterval) clearInterval(autoRefreshInterval);
-    autoRefreshInterval = setInterval(fetchData, 30000);
+    autoRefreshInterval = setInterval(() => { if (!cargando) cargarRegistros(); }, 30000);
+}
+
+/** Pinta lo que dejan los filtros, sin mover al que está mirando (pestaña y posición). */
+function pintarRegistros() {
+    const filas = filtrar(fichajesGlobales, filtrosElegidos());
+    const nota = document.getElementById('avisoRegistros');
+    nota.textContent = registrosCortados
+        ? `Hay demasiados registros: en pantalla solo están los ${fichajesGlobales.length} más recientes de esas fechas. Acorta el rango (el Excel sí los lleva todos).`
+        : '';
+    nota.hidden = !registrosCortados;
+
+    const huella = JSON.stringify(filas);
+    if (huella === pintado) return;
+    pintado = huella;
+
+    const tabs = document.getElementById('tabs');
+    const contenido = document.getElementById('tabsContent');
+    const posicion = { x: window.scrollX, y: window.scrollY, tabs: tabs.scrollLeft, tabla: contenido.scrollLeft };
+    renderizarTablas(filas);
+    tabs.scrollLeft = posicion.tabs;
+    contenido.scrollLeft = posicion.tabla;
+    window.scrollTo(posicion.x, posicion.y);
 }
 
 function renderizarTablas(fichajes) {
     if (fichajes.length === 0) {
+        document.getElementById('stats').innerHTML = '';
+        document.getElementById('tabs').innerHTML = '';
         document.getElementById('tabsContent').innerHTML =
-            '<div class="empty"><p>No hay registros de fichaje aún</p></div>';
+            '<div class="empty"><p>No hay registros con estas fechas y filtros</p></div>';
         return;
     }
 
@@ -99,6 +160,12 @@ function renderizarTablas(fichajes) {
     crearContenidoCronologico(fichajes);
     crearContenidoPestanas(porEmpleado, empleados);
     detectarDescansosLargos(porEmpleado);
+    activarPestana(empleados.includes(pestanaActiva) ? pestanaActiva : 'Cronológico');
+}
+
+function activarPestana(nombre) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.empleado === nombre));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.dataset.tab === nombre));
 }
 
 // ── Gestión de empleados ──────────────────────────────────────
@@ -123,7 +190,7 @@ async function renderEmpleados(intento = 0) {
         const opcionesCentro = (sel) =>
             `<option value=""${!sel ? ' selected' : ''}>Sin centro</option>` +
             centrosDisponibles.map(c =>
-                `<option value="${c}"${c === sel ? ' selected' : ''}>${c}</option>`
+                `<option value="${escHtml(c)}"${c === sel ? ' selected' : ''}>${escHtml(c)}</option>`
             ).join('');
 
         const ROLES = [
@@ -141,35 +208,36 @@ async function renderEmpleados(intento = 0) {
         ).join('');
 
         contenedor.innerHTML = lista.map(({ nombre, centro, rol, tiene_pin, tiene_telegram, horario_habitual }) => {
-            const nEsc = nombre.replace(/"/g, '&quot;');
-            const nJs = nombre.replace(/'/g, "\\'");
+            const n = escHtml(nombre);
+            // Dentro de onclick: cadena de JS y, por fuera, texto de atributo.
+            const nJs = escHtml(JSON.stringify(nombre));
             return `
-            <div class="empleado-tag empleado-rol--${rol || 'sin'}">
-                ${nombre}
-                <select class="empleado-centro" data-nombre="${nEsc}" title="Centro de ${nombre}">
+            <div class="empleado-tag empleado-rol--${escHtml(rol || 'sin')}">
+                ${n}
+                <select class="empleado-centro" data-nombre="${n}" title="Centro de ${n}">
                     ${opcionesCentro(centro)}
                 </select>
-                <select class="empleado-rol" data-nombre="${nEsc}" title="Rol de ${nombre}">
+                <select class="empleado-rol" data-nombre="${n}" title="Rol de ${n}">
                     ${opcionesRol(rol)}
                 </select>
                 <button type="button" class="btn-hab ${horario_habitual ? 'puesto' : ''}"
-                        title="Horario habitual de ${nombre}"
-                        onclick="window.abrirHorarioHabitual('${nJs}')">
+                        title="Horario habitual de ${n}"
+                        onclick="window.abrirHorarioHabitual(${nJs})">
                     ${horario_habitual ? 'Horario ✓' : 'Horario'}
                 </button>
                 <button type="button" class="btn-pin ${tiene_pin ? 'con-pin' : 'sin-pin'}"
-                        title="${tiene_pin ? `Generar un PIN nuevo a ${nombre}` : `Generar el PIN de ${nombre}`}"
-                        onclick="window.gestionarPin('${nJs}', ${tiene_pin ? 'true' : 'false'})">
+                        title="${tiene_pin ? `Generar un PIN nuevo a ${n}` : `Generar el PIN de ${n}`}"
+                        onclick="window.gestionarPin(${nJs}, ${tiene_pin ? 'true' : 'false'})">
                     ${tiene_pin ? 'PIN ✓' : 'Generar PIN'}
                 </button>${tiene_pin ? `
-                <button type="button" class="btn-pin sin-pin" title="Quitarle el PIN a ${nombre}"
-                        onclick="window.quitarPin('${nJs}')">✕ PIN</button>` : ''}
+                <button type="button" class="btn-pin sin-pin" title="Quitarle el PIN a ${n}"
+                        onclick="window.quitarPin(${nJs})">✕ PIN</button>` : ''}
                 <span class="btn-pin ${tiene_telegram ? 'con-pin' : 'sin-pin'}"
-                      title="${tiene_telegram ? `${nombre} ya está en el bot de Telegram` : `${nombre} todavía no ha escrito su PIN al bot de Telegram`}"
+                      title="${tiene_telegram ? `${n} ya está en el bot de Telegram` : `${n} todavía no ha escrito su PIN al bot de Telegram`}"
                       style="cursor:default">
                     ${tiene_telegram ? 'Telegram ✓' : 'Sin Telegram'}
                 </span>
-                <button type="button" title="Eliminar ${nombre}" onclick="window.confirmarEliminarEmpleado('${nJs}')">✕</button>
+                <button type="button" title="Eliminar ${n}" onclick="window.confirmarEliminarEmpleado(${nJs})">✕</button>
             </div>`;
         }).join('');
 
@@ -196,7 +264,7 @@ window.renderEmpleados = renderEmpleados;
 // ninguna dirección técnica, y el día que el operador la cambie se repite.
 window.abrirRedLocal = function() {
     const sel = document.getElementById('redCentro');
-    sel.innerHTML = centrosDisponibles.map(c => `<option value="${c}">${c}</option>`).join('');
+    sel.innerHTML = centrosDisponibles.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('');
     document.getElementById('modalRed').style.display = 'flex';
     window.cargarEstadoRed();
 };
@@ -245,14 +313,14 @@ window.cargarEstadoRed = async function() {
         } else {
             estado.innerHTML = `<span style="color:#b91c1c">✗ Esta red NO está autorizada: desde aquí no se puede fichar.</span>`;
         }
-        estado.innerHTML += `<div style="color:#6b7280;font-size:12px;margin-top:4px">Tu conexión ahora: <code>${d.red_actual || '—'}</code></div>`;
+        estado.innerHTML += `<div style="color:#6b7280;font-size:12px;margin-top:4px">Tu conexión ahora: <code>${escHtml(d.red_actual || '—')}</code></div>`;
 
         lista.innerHTML = d.autorizadas.length
             ? '<div style="font-size:12px;font-weight:700;color:#6b7280;margin-bottom:5px">REDES AUTORIZADAS</div>' +
               d.autorizadas.map(r => `
                 <div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-bottom:1px solid #e5e7eb">
-                    <code style="flex:1">${r}</code>
-                    <button type="button" onclick="window.quitarRed('${r}')"
+                    <code style="flex:1">${escHtml(r)}</code>
+                    <button type="button" onclick="window.quitarRed(${escHtml(JSON.stringify(r))})"
                             style="border:1px solid #fca5a5;background:none;color:#b91c1c;border-radius:6px;padding:3px 8px;font-size:11px;cursor:pointer;font-weight:600">Quitar</button>
                 </div>`).join('')
             : '<div style="font-size:13px;color:#9ca3af">Ninguna red autorizada todavía.</div>';
@@ -314,7 +382,7 @@ window.cargarEstadoRed = async function() {
 
         // ── Ubicación del local: fichar por ubicación (app fuera de la wifi, y Telegram) ──
         const ubiTxt = d.ubicacion_configurada
-            ? `<span style="color:#059669">✓ Activado. Radio: ${d.radio_fichaje_m} m.</span>`
+            ? `<span style="color:#059669">✓ Activado. Radio: ${escHtml(d.radio_fichaje_m)} m.</span>`
                 + (d.autorizadas?.length ? ' Fuera de la wifi del local, en la app se puede fichar estando dentro de ese radio.' : '')
             : '<span style="color:#6b7280">Desactivado: sin ubicación del local, fuera de su wifi no se puede fichar (ni por Telegram).</span>';
         lista.innerHTML += `
@@ -323,7 +391,7 @@ window.cargarEstadoRed = async function() {
                 <div style="font-size:13px;line-height:1.5;margin-bottom:10px">${ubiTxt}</div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                     <label style="font-size:12px;color:#6b7280">Radio (m)
-                        <input type="number" id="radioFichajeTelegram" min="20" max="1000" value="${d.radio_fichaje_m}"
+                        <input type="number" id="radioFichajeTelegram" min="20" max="1000" value="${escHtml(d.radio_fichaje_m)}"
                                style="width:70px;padding:4px 6px;border:1px solid #d1d5db;border-radius:6px;font-size:12px">
                     </label>
                     <button type="button" onclick="window.marcarUbicacionCentro()"
@@ -549,7 +617,7 @@ window.abrirHorarioHabitual = async function(nombre) {
     document.getElementById('habDias').innerHTML = DIAS_SEMANA.map(d => `
         <div class="hab-fila">
             <span>${d.label}</span>
-            <input type="time" step="300" id="hab-${d.n}" value="${actual[d.n] || ''}">
+            <input type="time" step="300" id="hab-${d.n}" value="${escHtml(actual[d.n] || '')}">
             <button type="button" onclick="document.getElementById('hab-${d.n}').value=''">Libra</button>
         </div>`).join('');
 
@@ -718,9 +786,9 @@ function mostrarPinNuevo(nombre, pin) {
     fondo.innerHTML = `
         <div style="background:white;border-radius:14px;padding:26px;max-width:380px;width:100%;text-align:center;color:#1f2937">
             <div style="font-size:15px;color:#6b7280;margin-bottom:4px">PIN de</div>
-            <div style="font-size:19px;font-weight:800;margin-bottom:18px">${nombre}</div>
+            <div style="font-size:19px;font-weight:800;margin-bottom:18px">${escHtml(nombre)}</div>
             <div id="pinNuevoVal" style="font-family:ui-monospace,monospace;font-size:40px;font-weight:800;
-                 letter-spacing:6px;background:#f3f4f6;border-radius:12px;padding:16px;margin-bottom:16px">${pin}</div>
+                 letter-spacing:6px;background:#f3f4f6;border-radius:12px;padding:16px;margin-bottom:16px">${escHtml(pin)}</div>
             <div style="background:#fef3c7;color:#92400e;border-radius:9px;padding:12px;font-size:13px;
                  line-height:1.5;margin-bottom:18px;text-align:left">
                 <strong>Apúntalo ahora.</strong> No se puede volver a ver: si se pierde, hay que generar otro.
@@ -807,7 +875,7 @@ function escHtml(s) {
 function crearContenidoCronologico(fichajes) {
     const filas = fichajes
         .map(f => `
-            <tr data-centro="${escHtml(f.centro)}">
+            <tr>
                 <td class="fecha">${escHtml(f.fecha)}</td>
                 <td class="hora">${escHtml(f.hora)}</td>
                 <td><strong>${escHtml(f.empleado)}</strong></td>
@@ -824,7 +892,7 @@ function crearContenidoCronologico(fichajes) {
         .join('');
 
     const html = `
-        <div class="tab-content active" data-tab="Cronológico">
+        <div class="tab-content" data-tab="Cronológico">
             <table>
                 <thead>
                     <tr>
@@ -922,11 +990,9 @@ function crearPestanas(empleadosConCronologico) {
     tabsEl.innerHTML = tabsHtml;
 
     tabsEl.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-            e.target.classList.add('active');
-            document.querySelector(`[data-tab="${CSS.escape(e.target.dataset.empleado)}"]`).classList.add('active');
+        btn.addEventListener('click', () => {
+            pestanaActiva = btn.dataset.empleado;
+            activarPestana(pestanaActiva);
         });
     });
 }
@@ -1002,50 +1068,23 @@ function mostrarModal(titulo, mensaje, callback) {
 }
 
 function configurarFiltros() {
-    document.getElementById('filtroCentro')?.addEventListener('change', aplicarFiltros);
-    document.getElementById('filtroEmpleado')?.addEventListener('input', aplicarFiltros);
-    document.getElementById('filtroFechaDesde')?.addEventListener('change', aplicarFiltros);
-    document.getElementById('filtroFechaHasta')?.addEventListener('change', aplicarFiltros);
-    document.getElementById('btnLimpiarFiltros')?.addEventListener('click', limpiarFiltros);
-}
-
-function aplicarFiltros() {
-    const centro = (document.getElementById('filtroCentro')?.value || '').toLowerCase();
-    const empleado = (document.getElementById('filtroEmpleado')?.value || '').toLowerCase();
-    const desde = document.getElementById('filtroFechaDesde')?.value;
-    const hasta = document.getElementById('filtroFechaHasta')?.value;
-
-    document.querySelectorAll('tbody tr').forEach(fila => {
-        let mostrar = true;
-
-        if (centro) {
-            const celdaCentro = fila.dataset.centro || '';
-            mostrar = mostrar && celdaCentro.toLowerCase() === centro;
-        }
-
-        if (empleado) {
-            const celdaEmpleado = fila.querySelector('td:nth-child(3)');
-            if (celdaEmpleado && !celdaEmpleado.querySelector('.tipo')) {
-                mostrar = mostrar && celdaEmpleado.textContent.toLowerCase().includes(empleado);
-            }
-        }
-
-        if (desde || hasta) {
-            const fecha = fila.querySelector('td:first-child')?.textContent.trim();
-            if (desde && fecha < desde) mostrar = false;
-            if (hasta && fecha > hasta) mostrar = false;
-        }
-
-        fila.style.display = mostrar ? '' : 'none';
+    let espera = null;
+    document.getElementById('filtroCentro')?.addEventListener('change', pintarRegistros);
+    document.getElementById('filtroEmpleado')?.addEventListener('input', () => {
+        clearTimeout(espera);
+        espera = setTimeout(pintarRegistros, 200);
     });
+    // Las fechas se piden al servidor: puede haber meses que aún no están cargados.
+    document.getElementById('filtroFechaDesde')?.addEventListener('change', () => cargarRegistros({ aviso: true }));
+    document.getElementById('filtroFechaHasta')?.addEventListener('change', () => cargarRegistros({ aviso: true }));
+    document.getElementById('btnLimpiarFiltros')?.addEventListener('click', limpiarFiltros);
 }
 
 function limpiarFiltros() {
     document.getElementById('filtroCentro').value = '';
     document.getElementById('filtroEmpleado').value = '';
-    document.getElementById('filtroFechaDesde').value = '';
-    document.getElementById('filtroFechaHasta').value = '';
-    document.querySelectorAll('tbody tr').forEach(fila => fila.style.display = '');
+    ponerRangoPorDefecto();
+    cargarRegistros({ aviso: true });
 }
 
 function configurarBotones() {
@@ -1112,9 +1151,17 @@ function configurarBotones() {
     configurarFormEmpleados();
 
     document.getElementById('btnExportarExcel').addEventListener('click', () => {
+        const f = filtrosElegidos();
+        const es = (d) => d.split('-').reverse().join('/');
+        const que = [
+            f.desde ? `desde el ${es(f.desde)}` : '',
+            f.hasta ? `hasta el ${es(f.hasta)}` : '',
+            f.centro ? `de ${f.centro}` : '',
+            f.empleado.trim() ? `con «${f.empleado.trim()}» en el nombre` : '',
+        ].filter(Boolean).join(', ');
         mostrarModal(
             '📥 Exportar a Excel',
-            '¿Descargar todos los registros mostrados en Excel?',
+            `¿Descargar en Excel los registros ${que || '(todos)'}?`,
             exportarExcel
         );
     });
@@ -1153,18 +1200,47 @@ function logout() {
     window.location.href = '/';
 }
 
-function exportarExcel() {
-    if (fichajesGlobales.length === 0) {
+/** La librería de Excel se baja solo cuando se exporta. */
+function cargarXlsx() {
+    if (window.XLSX) return Promise.resolve();
+    return new Promise((ok, mal) => {
+        const script = document.createElement('script');
+        script.src = '/vendor/xlsx.mini.min.js';
+        script.onload = ok;
+        script.onerror = () => { script.remove(); mal(new Error('sin librería')); };
+        document.head.appendChild(script);
+    });
+}
+
+let exportando = false;
+
+async function exportarExcel() {
+    if (exportando) return;
+    exportando = true;
+    const filtros = filtrosElegidos();
+    mostrarMensaje('⏳ Generando archivo Excel...', 'info');
+    try {
+        // Se pide de nuevo y entero, página a página: en pantalla puede no caber todo.
+        const [{ filas }] = await Promise.all([cargarPaginas(pedirFichajes, filtros), cargarXlsx()]);
+        escribirExcel(filtrar(filas, filtros));
+    } catch (error) {
+        console.error('Error al exportar:', error);
+        mostrarMensaje('✗ No se ha podido exportar. No se ha descargado nada.', 'error');
+    } finally {
+        exportando = false;
+    }
+}
+
+function escribirExcel(filas) {
+    if (filas.length === 0) {
         mostrarMensaje('✗ No hay datos para exportar', 'error');
         return;
     }
 
-    mostrarMensaje('⏳ Generando archivo Excel...', 'info');
-
     const workbook = XLSX.utils.book_new();
     const porEmpleado = {};
     
-    fichajesGlobales.forEach(f => {
+    filas.forEach(f => {
         if (!porEmpleado[f.empleado]) {
             porEmpleado[f.empleado] = [];
         }
@@ -1198,13 +1274,15 @@ function exportarExcel() {
     mostrarMensaje('✓ Archivo exportado correctamente', 'success');
 }
 
+let relojMensaje = null;
 function mostrarMensaje(texto, tipo) {
     const msgEl = document.getElementById('message');
     msgEl.textContent = texto;
     msgEl.className = `message ${tipo}`;
-    setTimeout(() => {
+    clearTimeout(relojMensaje);
+    relojMensaje = setTimeout(() => {
         msgEl.className = 'message';
-    }, 3000);
+    }, tipo === 'error' ? 8000 : 3000);
 }
 
 /**
@@ -1255,14 +1333,14 @@ async function cargarHorarios() {
         const semanas = await res.json();
 
         if (!semanas.length) {
-            contenido.innerHTML = `<p style="color:#9ca3af;font-size:13px">No hay horarios con estado "${estado}"${centroSel ? ` en ${centroSel}` : ''}.</p>`;
+            contenido.innerHTML = `<p style="color:#9ca3af;font-size:13px">No hay horarios con estado "${escHtml(estado)}"${centroSel ? ` en ${escHtml(centroSel)}` : ''}.</p>`;
             return;
         }
 
         contenido.innerHTML = semanas.map((s, i) => `
             <div class="horario-grupo" data-semana-idx="${i}">
                 <div class="horario-grupo-header">
-                    <span class="horario-grupo-titulo">📅 ${s.semana} • ${s.centro || 'Sin centro'}</span>
+                    <span class="horario-grupo-titulo">📅 ${escHtml(s.semana)} • ${escHtml(s.centro || 'Sin centro')}</span>
                     <div class="horario-grupo-acciones">
                         <button class="btn-validar" style="background:#6b7280" data-abrir="${i}">Ver turnos</button>
                         ${estado === 'pendiente' ? `
@@ -1271,9 +1349,9 @@ async function cargarHorarios() {
                     </div>
                 </div>
                 <div style="font-size:13px;color:#6b7280;padding:4px 0">
-                    ${s.turnos} turno${Number(s.turnos) !== 1 ? 's' : ''} ·
-                    ${s.personas} persona${Number(s.personas) !== 1 ? 's' : ''} ·
-                    ${String(s.desde).slice(5)} → ${String(s.hasta).slice(5)}
+                    ${Number(s.turnos)} turno${Number(s.turnos) !== 1 ? 's' : ''} ·
+                    ${Number(s.personas)} persona${Number(s.personas) !== 1 ? 's' : ''} ·
+                    ${escHtml(String(s.desde).slice(5))} → ${escHtml(String(s.hasta).slice(5))}
                 </div>
                 <div class="detalle-semana" id="det-${i}"></div>
             </div>`).join('');
@@ -1287,17 +1365,17 @@ async function cargarHorarios() {
         }));
         contenido.querySelectorAll('[data-validar]').forEach(b => b.addEventListener('click', () => {
             const s = semanas[+b.dataset.validar];
-            window.validarHorario(s.semana, s.centro, 'validado');
+            window.validarHorario(s.semana, s.centro, 'validado', b);
         }));
         contenido.querySelectorAll('[data-rechazar]').forEach(b => b.addEventListener('click', () => {
             const s = semanas[+b.dataset.rechazar];
-            window.validarHorario(s.semana, s.centro, 'rechazado');
+            window.validarHorario(s.semana, s.centro, 'rechazado', b);
         }));
     } catch (err) {
         clearTimeout(to);
         const motivo = err?.name === 'AbortError'
             ? 'La consulta ha tardado demasiado.'
-            : `Error al cargar horarios (${err.message}).`;
+            : `Error al cargar horarios (${escHtml(err.message)}).`;
         contenido.innerHTML =
             `<p style="color:#ef4444;font-size:13px">${motivo}
              <button id="btnReintentarHorarios" style="background:none;border:none;color:#2563eb;cursor:pointer;text-decoration:underline;font-size:13px;padding:0">Reintentar</button></p>
@@ -1330,33 +1408,70 @@ async function cargarDetalleSemana(s, estado, caja) {
                 <tbody>${filas.map(h => {
                     const diaIdx = (new Date(h.fecha + 'T00:00:00').getDay() + 6) % 7;
                     return `<tr>
-                        <td><strong>${h.empleado}</strong></td>
-                        <td>${diasSemana[diaIdx]} ${String(h.fecha).slice(5)}</td>
-                        <td style="font-family:monospace">${h.hora_entrada} – ${h.hora_salida}</td>
-                        <td><span class="badge-estado badge-${h.estado}">${h.estado}</span></td>
+                        <td><strong>${escHtml(h.empleado)}</strong></td>
+                        <td>${diasSemana[diaIdx]} ${escHtml(String(h.fecha).slice(5))}</td>
+                        <td style="font-family:monospace">${escHtml(h.hora_entrada)} – ${escHtml(h.hora_salida)}</td>
+                        <td><span class="badge-estado badge-${escHtml(h.estado)}">${escHtml(h.estado)}</span></td>
                     </tr>`;
                 }).join('')}</tbody>
             </table>`;
     } catch (err) {
         clearTimeout(to);
         caja.innerHTML = `<p style="color:#ef4444;font-size:13px">${
-            err?.name === 'AbortError' ? 'Los turnos han tardado demasiado.' : `Error: ${err.message}`}</p>`;
+            err?.name === 'AbortError' ? 'Los turnos han tardado demasiado.' : `Error: ${escHtml(err.message)}`}</p>`;
     }
 }
 
-window.validarHorario = async function(semana, centro, estado) {
+let decidiendoSemana = false;
+
+window.validarHorario = async function(semana, centro, estado, boton) {
+    if (decidiendoSemana) return;
+    decidiendoSemana = true;
+    if (boton) boton.disabled = true;
     try {
-        const res = await fetch('/api/horarios', {
+        // Cambia la semana entera (no solo lo pendiente): se cuenta a todos los que tienen turno.
+        const lectura = await fetch(`/api/horarios?semana=${encodeURIComponent(semana)}`
+            + `&centro=${encodeURIComponent(centro || '')}&limite=3000`, { cache: 'no-store' });
+        if (!lectura.ok) throw new Error();
+        const propios = (await lectura.json())
+            .filter(h => String(h.centro || '').trim().toLowerCase() === String(centro || '').trim().toLowerCase());
+        const n = new Set(propios.map(h => String(h.empleado).trim())).size;
+        const personas = `${n} persona${n !== 1 ? 's' : ''}`;
+        const cual = `la semana ${semana.split('-W')[1] || semana} de ${centro || 'sin centro'}`;
+        const pregunta = estado === 'validado'
+            ? `¿Validar ${cual}?\n\nQueda publicada y se avisa en el móvil a ${personas}.`
+            : `¿Rechazar ${cual}?\n\nSus turnos (${personas}) quedan rechazados. No se avisa a nadie.`;
+        if (!confirm(pregunta)) return;
+
+        const enviar = (confirmar) => fetch('/api/horarios', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json', 'X-Auth-Token': tokenAdmin() },
-            body: JSON.stringify({ semana, centro, estado })
+            body: JSON.stringify({ semana, centro, estado, ...(confirmar ? { confirmar: true } : {}) })
         });
+        let res = await enviar(false);
         if (siNoAutorizado(res, 'login.html')) return;
-        if (!res.ok) throw new Error();
+        let datos = res.ok ? {} : await res.json().catch(() => ({}));
+        // 409: la semana incumple reglas del equipo. Se enseñan y, si aun así se quiere, se confirma.
+        if (res.status === 409 && datos.incidencias?.length) {
+            const n = datos.incidencias.length;
+            const lista = datos.incidencias.map(i => `· ${i.texto || i.mensaje || i.detalle || i.codigo}`).join('\n');
+            if (!confirm(`Todavía sin publicar: ${n === 1 ? 'una regla sin cumplir' : `${n} reglas sin cumplir`}\n\n`
+                + `${lista}\n\n¿Publicar igualmente?`)) {
+                mostrarMensaje('Sin publicar. No se ha avisado a nadie.', 'error');
+                return;
+            }
+            res = await enviar(true);
+            if (siNoAutorizado(res, 'login.html')) return;
+            datos = res.ok ? {} : await res.json().catch(() => ({}));
+        }
+        if (!res.ok) throw new Error(datos.error || '');
         mostrarMensaje(`✓ Semana ${estado === 'validado' ? 'validada' : 'rechazada'} correctamente`, 'success');
-        cargarHorarios();
-    } catch {
-        mostrarMensaje('✗ Error al actualizar el horario', 'error');
+        await cargarHorarios();
+    } catch (e) {
+        mostrarMensaje(`✗ ${e.message || 'Error al actualizar el horario'}`, 'error');
+    } finally {
+        decidiendoSemana = false;
+        if (boton) boton.disabled = false;
     }
 };
 
@@ -1440,12 +1555,12 @@ window.resolverSolicitud = function(id, estado) {
                 body: JSON.stringify({ id, estado, nota_admin })
             });
             if (siNoAutorizado(res, 'login.html')) return;
-            if (!res.ok) throw new Error();
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '');
             mostrarMensaje(`✓ Solicitud ${estado === 'aprobada' ? 'aprobada' : 'rechazada'} correctamente`, 'success');
             cargarSolicitudes();
             if (estado === 'aprobada') cargarDatosEnTiempoReal();
-        } catch {
-            mostrarMensaje('✗ Error al resolver la solicitud', 'error');
+        } catch (e) {
+            mostrarMensaje(`✗ ${e.message || 'Error al resolver la solicitud'}`, 'error');
         }
     });
 };
