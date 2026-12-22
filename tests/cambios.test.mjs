@@ -123,3 +123,33 @@ test('cada uno ve sus turnos, los de sus compañeros y lo que le han pedido', as
   assert.ok(!r.body.companeros.some((c) => c.nombre === 'Mare'), 'solo su local');
   assert.equal(r.body.enviadas.length, 2);
 });
+
+test('no se pasa un turno a quien ese día está de vacaciones, de baja o ya no trabaja aquí', async () => {
+  const H = async (emp, fecha) => Number((await db.execute({
+    sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES (?, ?, ?, '18:00', '01:30', 'x', 'validado', 1)",
+    args: [emp, CM, fecha],
+  })).lastInsertRowid);
+  const nochevieja = await H('Paola', '2026-12-31');
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Albert', '2026-12-28', '2027-01-03', 'vacaciones')");
+  const v = await pedir(PAOLA, { horario_id: nochevieja, companero: 'Albert' });
+  assert.equal(v.statusCode, 409);
+  assert.match(v.body.error, /Albert está de vacaciones/);
+
+  // Una baja sin fecha de vuelta también vale, y no se cuenta al compañero de qué es.
+  const enero = await H('Paola', '2027-01-08');
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Albert', '2027-01-05', '', 'baja')");
+  const b = await pedir(PAOLA, { horario_id: enero, companero: 'Albert' });
+  assert.equal(b.statusCode, 409);
+  assert.match(b.body.error, /Albert no está disponible/);
+  assert.doesNotMatch(b.body.error, /baja/);
+
+  // Aceptado antes de que le dieran de baja en la empresa: al aprobar se frena.
+  const dia20 = await H('Paola', '2026-12-20');
+  const r = await pedir(PAOLA, { horario_id: dia20, companero: 'Albert' });
+  assert.equal(r.statusCode, 201);
+  await llamar(ALBERT, { method: 'POST', query: { accion: 'responder' }, body: { id: r.body.id, acepta: true } });
+  await db.execute("INSERT INTO horario_fichas (empleado, centro, baja) VALUES ('Albert', 'Corte de Manga', '2026-12-19')");
+  const ok = await llamar(ENC, { method: 'POST', query: { accion: 'resolver' }, body: { id: r.body.id, aprobar: true } });
+  assert.equal(ok.statusCode, 409);
+  assert.match(ok.body.error, /Albert no está de alta/);
+});

@@ -94,8 +94,9 @@
         </div>
         <div class="campo hidden" id="campoFichaje"><label for="selFichaje">¿Cuál?</label><select id="selFichaje"></select></div>
         <div class="campo hidden" id="campoFecha"><label for="inFecha">Día</label><input type="date" id="inFecha">
-            <p class="sub" style="font-size:12px;margin-top:4px">Si saliste pasada la medianoche, pon el día siguiente.</p></div>
-        <div class="campo hidden" id="campoHora"><label for="inHora">Hora correcta</label><input type="time" id="inHora"></div>
+            <p class="sub" style="font-size:12px;margin-top:4px">Si saliste pasada la medianoche, puedes dejar el día en que entraste.</p></div>
+        <div class="campo hidden" id="campoHora"><label for="inHora">Hora correcta</label><input type="time" id="inHora">
+            <p class="sub hidden" id="avisoDia" role="status" style="font-size:13px;margin-top:4px;font-weight:600"></p></div>
         <div class="campo"><label for="inMotivo">Qué pasó</label><textarea id="inMotivo" rows="2" maxlength="300" placeholder="Por ejemplo: se me olvidó fichar la salida"></textarea></div>
         <div class="acciones">
             <button class="gris" type="button" id="btnCancelar">Cancelar</button>

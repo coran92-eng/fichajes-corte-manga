@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, esRedAutorizada, ipDeReq, huellaRed, auditar, distanciaMetros,
@@ -5,6 +6,7 @@ import {
   idDispositivo, esEncargadoOSuperior, verificarPin,
   esDispositivoConfianza, hayDispositivosDeConfianza, centroDeEmpleado,
   claveAdmin, claveEncargado, claveCoincide, hayUbicacionConfigurada, prepararSesion,
+  fallosDePinRecientes,
 } from "./_tareas-lib.js";
 import { avisarTelegram, escTelegram, conEnlacePanel } from "./_telegram.js";
 import { quienPide, sinAcceso, sinSensibles, ventanaDeEquipo, mismoNombre } from "./_acceso.js";
@@ -16,6 +18,31 @@ import { avisarLlegadaTarde } from "./_puntualidad.js";
 const DESHACER_MS = 2 * 60_000;
 
 const listaCsv = txt => String(txt || '').split(',').map(x => x.trim()).filter(Boolean);
+
+const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
+
+// Los locales que ofrece la app (los mismos que usan las pantallas).
+const CENTROS_APP = (() => {
+  try { return JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8')).centros || []; }
+  catch { return []; }
+})();
+
+/**
+ * ¿Es un local de verdad? Un centro inventado no tendría wifi ni código que pedir: se ficharía desde
+ * casa. No vale que exista la fila en centros_cfg (se crea sola con solo preguntar por un centro):
+ * tiene que estar en la app, en la ficha de alguien, o configurado por gerencia.
+ */
+async function centroConocido(db, centro) {
+  const limpio = String(centro).trim().toLowerCase();
+  if (CENTROS_APP.some(c => c.trim().toLowerCase() === limpio)) return true;
+  const r = await db.execute({
+    sql: `SELECT 1 FROM empleados WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))
+          UNION SELECT 1 FROM centros_cfg WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?))
+            AND (ips_autorizadas <> '' OR dispositivos_confianza <> '' OR ubicacion_lat <> '')`,
+    args: [centro, centro],
+  });
+  return r.rows.length > 0;
+}
 
 /**
  * Redes y dispositivos del local (antes era api/red-local.js; fusionado aquí
@@ -39,6 +66,23 @@ async function handlerRed(req, res, db) {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = centro ? await getCentroCfg(db, centro) : { ips_autorizadas: '', dispositivos_confianza: '' };
     const red = esRedAutorizada(req, cfg);
+    // Lo que necesita el móvil o el iPad para fichar: solo sí/no sobre ESTA petición.
+    const publico = {
+      centro,
+      estas_dentro: red.permitido && !red.sinConfigurar,
+      sin_configurar: !!red.sinConfigurar,
+      qr_configurado: hayQrConfigurado(),
+      es_de_confianza: esDispositivoConfianza(req, cfg),
+      qr_en_uso: hayQrConfigurado() && hayDispositivosDeConfianza(cfg),
+      qr_exigible: exigirQr(req, cfg),
+      // Con wifi autorizada y la ubicación del local puesta, fuera de la wifi se ficha por ubicación.
+      fichar_por_ubicacion: !red.sinConfigurar && hayUbicacionConfigurada(cfg),
+      ubicacion_configurada: hayUbicacionConfigurada(cfg),
+    };
+    // Los identificadores de los aparatos de confianza y las IP solo los ve gerencia: con uno de
+    // ellos en la cabecera, cualquiera se haría pasar por el iPad del bar.
+    if (!esEncargadoOSuperior(req)) return res.status(200).json(publico);
+
     // Cada aparato de confianza con cuándo se marcó, para poder quitar desde otro aparato uno
     // marcado por error (Coran, 18 dic 2026: «he marcado el iPad que no era, en el local que no era»).
     const yo = idDispositivo(req);
@@ -56,21 +100,12 @@ async function handlerRed(req, res, db) {
     }
 
     return res.status(200).json({
-      centro,
+      ...publico,
       red_actual: huellaRed(ipDeReq(req)),
       autorizadas: listaCsv(cfg.ips_autorizadas),
-      estas_dentro: red.permitido && !red.sinConfigurar,
-      sin_configurar: !!red.sinConfigurar,
-      qr_configurado: hayQrConfigurado(),
       dispositivos: listaCsv(cfg.dispositivos_confianza),
       dispositivos_info: dispositivosInfo,
       este_dispositivo: yo,
-      es_de_confianza: esDispositivoConfianza(req, cfg),
-      qr_en_uso: hayQrConfigurado() && hayDispositivosDeConfianza(cfg),
-      qr_exigible: exigirQr(req, cfg),
-      // Con wifi autorizada y la ubicación del local puesta, fuera de la wifi se ficha por ubicación.
-      fichar_por_ubicacion: !red.sinConfigurar && hayUbicacionConfigurada(cfg),
-      ubicacion_configurada: hayUbicacionConfigurada(cfg),
       ubicacion_lat: cfg.ubicacion_lat || '',
       ubicacion_lng: cfg.ubicacion_lng || '',
       radio_fichaje_m: cfg.radio_fichaje_m,
@@ -680,7 +715,11 @@ export default async function handler(req, res) {
     }
 
     if (req.method === "GET") {
-      const { empleado, limit, centro, desde, hasta } = req.query;
+      const { empleado, limit, centro } = req.query;
+      // Una sola lectura: lo que se valida es lo mismo que se consulta. Con Number para validar y
+      // parseInt para consultar, «1.7e12» pasaba la ventana y luego pedía desde 1.
+      const entero = v => (v ? Math.trunc(Number(v)) : undefined);
+      const desde = entero(req.query.desde), hasta = entero(req.query.hasta);
 
       // Sin sesión no se ve nada. Un empleado ve su historial, y de su centro
       // solo el «equipo de hoy»; el iPad del bar, solo eso último.
@@ -703,13 +742,13 @@ export default async function handler(req, res) {
         conditions.push("(LOWER(TRIM(COALESCE(centro,''))) = LOWER(TRIM(?)) OR TRIM(COALESCE(centro,'')) = '')");
         args.push(centro);
       }
-      if (desde) {
+      if (desde !== undefined) {
         conditions.push("timestamp >= ?");
-        args.push(parseInt(desde, 10));
+        args.push(desde);
       }
-      if (hasta) {
+      if (hasta !== undefined) {
         conditions.push("timestamp < ?");
-        args.push(parseInt(hasta, 10));
+        args.push(hasta);
       }
 
       let query = "SELECT * FROM fichajes";
@@ -735,6 +774,9 @@ export default async function handler(req, res) {
 
       if (!empleado || !tipo || !fecha || !hora || !timestamp) {
         return res.status(400).json({ error: "Faltan campos requeridos" });
+      }
+      if (!TIPOS_FICHAJE.includes(tipo)) {
+        return res.status(400).json({ error: "Tipo de fichaje no válido" });
       }
 
       const sinConexion = req.body.sin_conexion === true;
@@ -791,6 +833,9 @@ export default async function handler(req, res) {
       if (centroPedido) {
         await initSchema(db);
         centro = await centroDeEmpleado(db, empleado, centroPedido);
+        if (!await centroConocido(db, centro)) {
+          return res.status(400).json({ error: "Ese local no existe. Vuelve a abrir la app y elige tu local." });
+        }
         cfg = await getCentroCfg(db, centro);
         const red = esRedAutorizada(req, cfg);
 
@@ -800,12 +845,15 @@ export default async function handler(req, res) {
         // por quien aún no tiene PIN. Si alguien se queda sin móvil, gerencia
         // lo arregla después en «Arreglar fichajes», que queda auditado.
         const sesionToken = req.body.sesion || req.headers['x-sesion'] || '';
-        const identidad = await verificarPin(db, empleado, pin, sesionToken);
+        const identidad = await verificarPin(db, empleado, pin, sesionToken, req);
         if (identidad.ok && identidad.sinPin) {
           return res.status(403).json({
             error: "Todavía no tienes PIN. Pídeselo a gerencia: sin PIN no se puede fichar.",
             motivo: "sin_pin",
           });
+        }
+        if (identidad.bloqueado) {
+          return res.status(403).json({ error: identidad.motivo, motivo: "bloqueado" });
         }
         if (!identidad.ok) {
           return res.status(403).json({
@@ -868,9 +916,26 @@ export default async function handler(req, res) {
         // (Coran, 9 dic 2026: «con la wifi o estando en el propio local, por localización»).
         const presencia = red.permitido ? { ok: true } : presenciaPorUbicacion(cfg, req.body.ubicacion);
         if (!red.permitido && !sinConexion) {
+          // Mismo tope y misma auditoría que el acceso con contraseña (api/auth.js): sin ellos,
+          // desde aquí se podía probar la contraseña de gerencia sin límite.
+          let autorizado = false;
+          if (!presencia.ok && password_responsable) {
+            if ((await fallosDePinRecientes(db, req, 'LOGIN_FALLIDO')).bloqueado) {
+              // 403 y no 429: la app ya enseña el mensaje de los 403.
+              return res.status(403).json({ error: "Demasiados intentos fallidos. Espera unos minutos y vuelve a probar.", motivo: "bloqueado" });
+            }
+            autorizado = claveResponsableValida(password_responsable);
+            if (!autorizado) {
+              await auditar(db, req, {
+                tipo_evento: 'LOGIN_FALLIDO', entidad: 'auth',
+                device_id: idDispositivo(req),
+                ip: huellaRed(ipDeReq(req)),
+              }).catch(() => {});
+            }
+          }
           if (presencia.ok) {
             porUbicacion = presencia.distancia;
-          } else if (!claveResponsableValida(password_responsable)) {
+          } else if (!autorizado) {
             // Excepción con contraseña de responsable: si alguien tiene que
             // fichar desde fuera por un motivo real, ese tiempo debe quedar
             // registrado igualmente.

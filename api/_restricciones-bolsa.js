@@ -92,9 +92,17 @@ export async function bolsaPorRestricciones(db, { centro, lunes }, deps = {}) {
           AND fecha >= ? AND fecha <= ? AND de_su_parte = 1 ORDER BY fecha`,
     args: [centro, lunes, domingo],
   })).rows;
+  // Solo los de este local (su ficha es de aquí y no tiene restricción en otro esa semana, o la tiene
+  // aquí): si no, publicar en un local borraba los descuentos de la gente del otro.
   const apuntados = (await db.execute({
-    sql: "SELECT id, empleado, horas, fecha, nota FROM festivos_movimientos WHERE tipo = 'restriccion' AND fecha >= ? AND fecha <= ?",
-    args: [lunes, domingo],
+    sql: `SELECT id, empleado, horas, fecha, nota FROM festivos_movimientos m WHERE tipo = 'restriccion' AND fecha >= ? AND fecha <= ?
+          AND (EXISTS (SELECT 1 FROM horario_restricciones r WHERE LOWER(TRIM(r.empleado)) = LOWER(TRIM(m.empleado))
+                 AND LOWER(TRIM(r.centro)) = LOWER(TRIM(?)) AND r.fecha >= ? AND r.fecha <= ? AND r.de_su_parte = 1)
+            OR (EXISTS (SELECT 1 FROM horario_fichas f WHERE LOWER(TRIM(f.empleado)) = LOWER(TRIM(m.empleado))
+                  AND LOWER(TRIM(f.centro)) = LOWER(TRIM(?)))
+              AND NOT EXISTS (SELECT 1 FROM horario_restricciones o WHERE LOWER(TRIM(o.empleado)) = LOWER(TRIM(m.empleado))
+                  AND LOWER(TRIM(o.centro)) <> LOWER(TRIM(?)) AND o.fecha >= ? AND o.fecha <= ? AND o.de_su_parte = 1)))`,
+    args: [lunes, domingo, centro, lunes, domingo, centro, centro, lunes, domingo],
   })).rows;
   const personas = new Map();
   for (const x of [...restricciones, ...apuntados]) if (!personas.has(norm(x.empleado))) personas.set(norm(x.empleado), String(x.empleado).trim());

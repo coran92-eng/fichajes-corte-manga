@@ -251,12 +251,14 @@
         }
 
         .horario-cell input[type="time"] {
-            width: 92px;
-            padding: 5px 7px;
+            width: 118px;
+            padding: 5px 4px;
             border: 1px solid #d1d5db;
             border-radius: 6px;
-            font-size: 13px;
-            font-family: 'Courier New', monospace;
+            /* 16px o más: con menos, iOS amplía la pantalla al tocar el campo. */
+            font-size: 16px;
+            font-family: inherit;
+            font-variant-numeric: tabular-nums;
             text-align: center;
             background: white;
             color: #1f2937;
@@ -987,7 +989,7 @@
         });
     })();
     </script>
-    <script type="module" src="horario-encargado.js?v=3"></script>
+    <script type="module" src="horario-encargado.js?v=5"></script>
 <script src="sw-update.js"></script>
 </body>
 </html>

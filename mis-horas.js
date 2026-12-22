@@ -120,6 +120,45 @@ function mesAnterior() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/**
+ * En qué día se guardará una salida, cuando no es el que se ve en el formulario
+ * o ya es pasada la medianoche. Misma regla que colocarSalida (api/solicitudes.js).
+ * `actual` es la salida que se corrige, si se corrige una.
+ */
+function avisoSalida(fichajes, fecha, hora, actual) {
+    if (!fecha || !hora) return '';
+    const t = (f, h) => Date.parse(`${f}T${h}:00Z`); // hora de pared: aquí solo se compara
+    const todos = fichajes.map((f) => ({ ...f, ts: t(f.fecha, f.hora) })).sort((a, b) => a.ts - b.ts);
+    const entradas = todos.filter((f) => f.tipo === 'entrada');
+    const max = 16 * 3600_000;
+    const siguiente = (e) => entradas.find((x) => x.ts > e.ts)?.ts ?? Infinity;
+    const antesDe = (ts) => entradas.filter((e) => e.ts < ts).pop();
+    const cerrada = (e) => todos.some((f) => f.tipo === 'salida' && f.id !== actual?.id && f.ts > e.ts && f.ts < siguiente(e) && f.ts - e.ts <= max);
+    const viejo = actual ? t(actual.fecha, actual.hora) : 0;
+    let suya = actual && antesDe(viejo);
+    if (suya && todos.some((f) => f.tipo === 'salida' && f.id !== actual.id && f.ts > suya.ts && f.ts < viejo)) suya = null;
+    for (const n of suya ? [0, 1, -1] : [0, 1]) {
+        const dia = new Date(t(fecha, '00:00') + n * 86400_000).toISOString().slice(0, 10);
+        const ts = t(dia, hora);
+        const e = suya || antesDe(ts);
+        if (!e || ts <= e.ts || ts - e.ts > max || (suya ? ts >= siguiente(e) : cerrada(e))) continue;
+        if (dia === fecha && dia === e.fecha) return '';
+        const [, m, d] = dia.split('-').map(Number);
+        return `Se guardará como salida del ${d}/${m} a las ${hora}.`;
+    }
+    return '';
+}
+
+function actualizarAviso() {
+    const que = document.querySelector('input[name="que"]:checked')?.value;
+    const f = que === 'hora-mal' ? datos.fichajes.find((x) => String(x.id) === $('selFichaje').value) : null;
+    let aviso = '';
+    if (que === 'falta-salida') aviso = avisoSalida(datos.fichajes, $('inFecha').value || diaAbierto, $('inHora').value);
+    else if (f?.tipo === 'salida') aviso = avisoSalida(datos.fichajes, f.fecha, $('inHora').value, f);
+    $('avisoDia').textContent = aviso;
+    $('avisoDia').classList.toggle('hidden', !aviso);
+}
+
 // ── Pedir corrección ─────────────────────────────────────────
 function abrir(fecha) {
     diaAbierto = fecha;
@@ -140,6 +179,7 @@ function actualizarCampos() {
     $('campoFichaje').classList.toggle('hidden', !(que === 'hora-mal' || que === 'sobra'));
     $('campoFecha').classList.toggle('hidden', !que?.startsWith('falta'));
     $('campoHora').classList.toggle('hidden', !que || que === 'sobra');
+    actualizarAviso();
 }
 
 async function enviar(e) {
@@ -175,6 +215,7 @@ $('btnAntes').addEventListener('click', () => moverMes(-1));
 $('btnDespues').addEventListener('click', () => moverMes(1));
 $('dias').addEventListener('click', (e) => { const b = e.target.closest('[data-dia]'); if (b) abrir(b.dataset.dia); });
 $('opciones').addEventListener('change', actualizarCampos);
+for (const id of ['selFichaje', 'inFecha', 'inHora']) $(id).addEventListener('input', actualizarAviso);
 $('btnCancelar').addEventListener('click', cerrar);
 $('velo').addEventListener('click', (e) => { if (e.target === $('velo')) cerrar(); });
 $('hoja').addEventListener('submit', enviar);

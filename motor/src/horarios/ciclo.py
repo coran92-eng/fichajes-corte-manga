@@ -78,61 +78,122 @@ def _abrir(bd: Bd, centro: str, lunes: date, ahora: datetime, avisar, dotacion_j
     avisar({"tipo": "plazo_abierto", "centro": centro, "lunes": lunes.isoformat(), "cierra_en": cierra})
 
 
+def _semana(bd: Bd, centro: str, lunes: date) -> tuple[str, dict]:
+    """(estado, resumen) de la semana; ('', {}) si aún no existe."""
+    f = bd.ejecutar("SELECT estado, resumen FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?",
+                    (centro, lunes.isoformat()))
+    return (f[0]["estado"], json.loads(f[0]["resumen"] or "{}")) if f else ("", {})
+
+
 def _generar(bd: Bd, centro: str, lunes: date, avisar, dotacion_json, limite_segundos: float) -> bool:
+    estado, anterior = _semana(bd, centro, lunes)
     _estado(bd, centro, lunes, "generando")
     try:
         datos = cargar_datos_bd(bd, centro, lunes, dotacion_json)
         resumen = guardar_resultado_bd(bd, centro, lunes, generar_semana(datos, limite_segundos), datos)
     except Exception as e:  # el ciclo sigue con las demás semanas; gerencia recibe el error
-        _estado(bd, centro, lunes, "cerrada", {"error": f"{type(e).__name__}: {e}", "traza": traceback.format_exc()[-2000:]})
+        fallo = {"error": f"{type(e).__name__}: {e}", "traza": traceback.format_exc()[-2000:]}
+        # Si ya había horario, se queda como estaba (con su informe) y se le añade el error.
+        if estado == "generada":
+            _estado(bd, centro, lunes, "generada", anterior | fallo)
+        else:
+            _estado(bd, centro, lunes, "cerrada", fallo)
         avisar({"tipo": "error", "centro": centro, "lunes": lunes.isoformat(), "error": str(e)})
         return False
     avisar({"tipo": "horario_generado", "centro": centro, "lunes": lunes.isoformat(), "resumen": resumen})
     return True
 
 
+def _atender(bd: Bd, centro: str, lunes: date, accion: str, ahora: datetime, avisar, dotacion_json,
+             limite_segundos: float) -> str | None:
+    """Abre o genera una semana pedida a mano. Devuelve lo hecho, o None si no se ha podido."""
+    # Rehacer una semana publicada pondría turnos nuevos encima de los que el equipo ya tiene; una que ya
+    # ha pasado entera no tiene sentido. La que está en marcha y sin publicar sí se puede generar (por
+    # ejemplo, si falló el domingo), pero ya no se le abre plazo.
+    estado, resumen = _semana(bd, centro, lunes)
+    hoy = ahora.astimezone(MADRID).date()
+    motivo = None
+    if estado == "publicada":
+        motivo = "esa semana ya está publicada: no se vuelve a hacer. Los cambios se hacen a mano"
+    elif lunes + timedelta(days=6) < hoy:
+        motivo = "esa semana ya ha pasado: no se vuelve a hacer"
+    elif accion == "abrir" and lunes <= hoy:
+        motivo = "esa semana ya ha empezado: no se le puede abrir el plazo"
+    if motivo:
+        avisar({"tipo": "error", "centro": centro, "lunes": lunes.isoformat(), "error": motivo})
+        return None
+    abre, cierra = fechas_de_plazo(lunes)
+    bd.ejecutar("INSERT OR IGNORE INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen,"
+                " actualizado_en) VALUES (?, ?, ?, ?, 'programada', '{}', ?)",
+                (centro, lunes.isoformat(), _ms(min(abre, ahora)), _ms(cierra), _ms(ahora)))
+    if accion == "abrir":
+        return f"abierto {lunes}" if _abrir_o_avisar(bd, centro, lunes, ahora, avisar, dotacion_json) else None
+    return f"generado {lunes}" if _generar(bd, centro, lunes, avisar, dotacion_json, limite_segundos) else None
+
+
+def _abrir_o_avisar(bd: Bd, centro: str, lunes: date, ahora: datetime, avisar, dotacion_json) -> bool:
+    """`_abrir` sin tumbar el ciclo: el error queda en la semana (con «fase», para que no impida generar
+    al cerrar el plazo) y le llega a gerencia."""
+    try:
+        _abrir(bd, centro, lunes, ahora, avisar, dotacion_json)
+    except Exception as e:
+        estado, resumen = _semana(bd, centro, lunes)
+        texto = f"No se pudo abrir el plazo: {type(e).__name__}: {e}"
+        _estado(bd, centro, lunes, estado, resumen | {"error": texto, "fase": "abrir", "traza": traceback.format_exc()[-2000:]})
+        avisar({"tipo": "error", "centro": centro, "lunes": lunes.isoformat(), "error": texto})
+        return False
+    resumen = _semana(bd, centro, lunes)[1]
+    if resumen.get("error"):  # ya ha salido bien: fuera el error de antes
+        _estado(bd, centro, lunes, "abierta", {k: v for k, v in resumen.items() if k not in ("error", "fase", "traza")})
+    return True
+
+
 def ejecutar_ciclo(bd: Bd, centro: str, ahora: datetime, avisar: Callable[[dict], None], dotacion_json: Path,
                    limite_segundos: float = 180, abrir: date | None = None, generar: date | None = None) -> list[str]:
-    """Hace lo que toque a esta hora. Devuelve lo hecho («abierto AAAA-MM-DD», «cerrado …», «generado …»)."""
+    """Hace lo que toque a esta hora. Devuelve lo hecho («abierto AAAA-MM-DD», «cerrado …», «generado …»).
+    Cada semana va por separado: la que falla no para las demás."""
     hechas: list[str] = []
     _programar(bd, centro, ahora)
-    for lunes in (abrir, generar):
+    pedido = lambda lunes, accion: _atender(bd, centro, lunes, accion, ahora, avisar, dotacion_json,  # noqa: E731
+                                            limite_segundos)
+    for lunes, accion in ((abrir, "abrir"), (generar, "generar")):
         if lunes is not None:
-            abre, cierra = fechas_de_plazo(lunes)
-            bd.ejecutar("INSERT OR IGNORE INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen,"
-                        " actualizado_en) VALUES (?, ?, ?, ?, 'programada', '{}', ?)",
-                        (centro, lunes.isoformat(), _ms(min(abre, ahora)), _ms(cierra), _ms(ahora)))
-    if abrir is not None:
-        _abrir(bd, centro, abrir, ahora, avisar, dotacion_json)
-        hechas.append(f"abierto {abrir}")
+            hechas += [h for h in [pedido(lunes, accion)] if h]
     if generar is not None:
-        if _generar(bd, centro, generar, avisar, dotacion_json, limite_segundos):
-            hechas.append(f"generado {generar}")
         return hechas
 
     # Lo que se pidió desde la app («Abrir plazo ya», «Generar ahora») sin llave de GitHub.
     for sol in bd.ejecutar("SELECT * FROM horario_solicitudes WHERE centro = ? ORDER BY creado_en", (centro,)):
-        lunes = date.fromisoformat(sol["lunes"])
-        bd.ejecutar("DELETE FROM horario_solicitudes WHERE centro = ? AND lunes = ? AND accion = ?",
-                    (centro, sol["lunes"], sol["accion"]))
-        hechas += ejecutar_ciclo(bd, centro, ahora, avisar, dotacion_json, limite_segundos,
-                                 **{("abrir" if sol["accion"] == "abrir" else "generar"): lunes})
+        try:
+            hecho = pedido(date.fromisoformat(sol["lunes"]), "abrir" if sol["accion"] == "abrir" else "generar")
+            # Se borra al terminar: si la app se cae a medias, la petición sigue para la próxima pasada.
+            bd.ejecutar("DELETE FROM horario_solicitudes WHERE centro = ? AND lunes = ? AND accion = ? AND creado_en = ?",
+                        (centro, sol["lunes"], sol["accion"], sol["creado_en"]))
+        except Exception as e:
+            print(f"petición {sol['accion']} {sol['lunes']} sin atender:", e)
+            continue
+        hechas += [hecho] if hecho else []
 
     filas = bd.ejecutar("SELECT * FROM horario_semanas WHERE centro = ? ORDER BY lunes", (centro,))
     for f in filas:
-        lunes = date.fromisoformat(f["lunes"])
-        estado = f["estado"]
-        if estado == "programada" and _ms(ahora) >= f["abre_en"] and lunes != abrir:
-            _abrir(bd, centro, lunes, ahora, avisar, dotacion_json)
-            hechas.append(f"abierto {lunes}")
-            continue
-        if estado == "abierta" and _ms(ahora) >= f["cierra_en"]:
-            _estado(bd, centro, lunes, "cerrada")
-            hechas.append(f"cerrado {lunes}")
-            estado = "cerrada"
-        if estado == "cerrada" and not json.loads(f["resumen"] or "{}").get("error"):
-            if _generar(bd, centro, lunes, avisar, dotacion_json, limite_segundos):
-                hechas.append(f"generado {lunes}")
+        try:
+            lunes = date.fromisoformat(f["lunes"])
+            estado = f["estado"]
+            resumen = json.loads(f["resumen"] or "{}")
+            if estado == "programada" and _ms(ahora) >= f["abre_en"] and not resumen.get("error"):
+                if _abrir_o_avisar(bd, centro, lunes, ahora, avisar, dotacion_json):
+                    hechas.append(f"abierto {lunes}")
+                continue
+            if estado == "abierta" and _ms(ahora) >= f["cierra_en"]:
+                _estado(bd, centro, lunes, "cerrada")
+                hechas.append(f"cerrado {lunes}")
+                estado = "cerrada"
+            # «generando» al empezar una pasada es una que se cortó (nunca hay dos a la vez): se repite.
+            if estado == "generando" or (estado == "cerrada" and (not resumen.get("error") or resumen.get("fase") == "abrir")):
+                if _generar(bd, centro, lunes, avisar, dotacion_json, limite_segundos):
+                    hechas.append(f"generado {lunes}")
+        except Exception as e:  # ni siquiera se ha podido apuntar el fallo (la app no responde)
+            print(f"semana {f['lunes']} sin terminar:", e)
     return hechas
 
 

@@ -137,3 +137,24 @@ test('un día de compensación cuenta su jornada (40 ÷ 5 = 8 h), como en la bol
   await validar();
   assert.deepEqual(await descuentos(), []);
 });
+
+test('publicar en otro local la misma semana no borra el descuento de la gente de este', async () => {
+  const SA = 'La Sastreria BCN';
+  await db.execute({ sql: "INSERT INTO empleados (nombre, centro, pin_hash) VALUES ('Paola', ?, 'h9')", args: [SA] });
+  await db.execute({ sql: "INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola', ?, 'sala', 20)", args: [SA] });
+  for (const f of ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14']) {
+    await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Paola', ?, ?, '10:00', '14:00', ?, 'validado', 1)", args: [SA, f, SEMANA] });
+  }
+  await db.execute({ sql: "INSERT INTO horario_restricciones (centro, empleado, fecha, tipo, creado_en, de_su_parte) VALUES (?, 'Paola', '2027-01-15', 'dia', 1, 1)", args: [SA] });
+  await alValidarSemana(db, SEMANA, SA, deps());
+  const dePaola = async () => (await bolsaDe(db, { nombre: 'Paola', ahora: Date.UTC(2027, 0, 20) })).movimientos
+    .filter((m) => m.tipo === 'restriccion').map((m) => m.horas);
+  assert.deepEqual(await dePaola(), [-4]);
+
+  await marcar({ empleado: 'Carlos', fecha: '2027-01-17', tipo: 'desde', hora: '17:30', de_su_parte: true });
+  await semanaDeCarlos();
+  await db.execute({ sql: "UPDATE horarios SET estado = 'validado' WHERE centro = ?", args: [CM] });
+  await alValidarSemana(db, SEMANA, CM, deps());
+  assert.deepEqual(await dePaola(), [-4]);
+  assert.deepEqual((await descuentos()).map((m) => m.horas), [-0.5]);
+});
