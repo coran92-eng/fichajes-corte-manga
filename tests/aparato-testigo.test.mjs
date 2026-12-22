@@ -106,6 +106,17 @@ test('varias peticiones a la vez: un solo testigo por iPad y nadie se pierde', a
   assert.equal(await confianza(nuevo(OTRO, t2)), true);
 });
 
+test('el iPad ya pasado manda el identificador nuevo: con testigo vale, sin él no', async () => {
+  const t = (await qr({ headers: nuevo(VIEJO) })).headers['X-Aparato-Nuevo'];
+  const id = t.split('.')[1];
+  await qr({ headers: nuevo(id, t) });
+  assert.deepEqual((await lista()).sort(), [OTRO, id].sort());
+  assert.equal(await confianza(nuevo(id, t), FUERA), true);
+  assert.equal(await confianza(nuevo(id), WIFI), false);
+  const info = (await red({ headers: { ...ADMIN(), ...nuevo(id, t) } })).body.dispositivos_info;
+  assert.equal(info.find((i) => i.este).id, id);
+});
+
 test('después de «Quitar», el testigo deja de valer (también a medio pasar)', async () => {
   const t = (await qr({ headers: nuevo(VIEJO) })).headers['X-Aparato-Nuevo'];
   // Antes de confirmarlo: la lista enseña ese iPad una sola vez y «Quitar» se lleva las dos formas.
@@ -209,6 +220,7 @@ test('api-cliente guarda el testigo que llega (uno por local) y lo manda', async
   assert.equal(p.vistas[0].get('X-Aparato'), `${uno},${dos}`);
   assert.equal(p.vistas[0].get('X-Aparato-Acepta'), '1');
   assert.equal(p.m.get('aparato'), `${dos},${otro}`);
+  assert.equal(p.m.get('device_id'), 'ap_x', 'lo que miraría la versión anterior si se vuelve atrás');
 });
 
 test('si el navegador no puede guardar, no dice que acepta testigos', async () => {

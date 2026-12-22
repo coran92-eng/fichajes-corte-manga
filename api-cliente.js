@@ -116,7 +116,12 @@
         if (!t) return;
         const local = (x) => x.split('.')[0];
         const otros = leer(localStorage, 'aparato').split(',').filter((x) => x && local(x) !== local(t));
-        try { localStorage.setItem('aparato', otros.concat(t).join(',')); } catch { /* se pedirá otra vez */ }
+        try {
+            localStorage.setItem('aparato', otros.concat(t).join(','));
+            // El identificador pasa a ser el nuevo: si hubiera que volver a la versión anterior de la app,
+            // que solo mira X-Device-Id, el iPad seguiría reconocido. Aquí, sin testigo, no vale nada.
+            localStorage.setItem('device_id', t.split('.')[1]);
+        } catch { /* se pedirá otra vez */ }
     }
 
     const SESION_SIN_FECHA = Date.parse('2026-12-22T00:00:00Z');   // las de antes no caducaban

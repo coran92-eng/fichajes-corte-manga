@@ -786,9 +786,12 @@ export function exigirQr(req, cfg) {
 }
 
 // ── Identidad y turno ─────────────────────────────────────────
-// El PIN se guarda con scrypt y sal al azar: «s1$sal$hash». Antes era un SHA-256 con el nombre, que
-// con seis cifras se revienta al instante si se filtra la base. Los antiguos se cambian solos la
-// primera vez que su dueño acierta el PIN.
+// El PIN va a guardarse con scrypt y sal al azar: «s1$sal$hash», en vez del SHA-256 con el nombre, que
+// con seis cifras se revienta al instante si se filtra la base. En dos fases: esta versión ya sabe
+// COMPROBAR los dos formatos, pero sigue escribiendo el antiguo, que la versión anterior entiende.
+const GUARDAR_PIN_SCRYPT = false; // fase 2: poner a true cuando esta versión lleve una semana publicada (así se puede volver atrás)
+/** Las pruebas cambian esto para probar las dos fases. */
+export const AJUSTES_PIN = { guardarScrypt: GUARDAR_PIN_SCRYPT };
 const SCRYPT = { N: 8192, r: 8, p: 1 };   // unos 20 ms: al entrar se prueba contra toda la plantilla
 const textoPin = (nombre, pin) => `${String(nombre).trim().toLowerCase()}:${String(pin)}`;
 const derivarPin = (nombre, pin, sal) => crypto.scryptSync(textoPin(nombre, pin), sal, 32, SCRYPT).toString('base64url');
@@ -803,6 +806,7 @@ function tapar(bytes, sal) {
 }
 
 export function hashPin(nombre, pin, anterior = '') {
+  if (!AJUSTES_PIN.guardarScrypt) return hashAntiguo(nombre, pin);
   const sal = crypto.randomBytes(16).toString('base64url');
   const hash = `s1$${sal}$${derivarPin(nombre, pin, sal)}`;
   if (!anterior || !process.env.QR_SECRET) return hash;
@@ -822,7 +826,8 @@ export function pinCoincide(guardado, nombre, pin) {
   return igualSeguro(guardado, hashAntiguo(nombre, pin));
 }
 
-const esHashAntiguo = (guardado) => !String(guardado).startsWith('s1$');
+/** ¿Toca pasarlo a scrypt ahora que se ha acertado? En la fase 1, nunca. */
+const tocaRehash = (guardado) => AJUSTES_PIN.guardarScrypt && !String(guardado).startsWith('s1$');
 
 /** Tras acertar el PIN. Solo si no lo han cambiado entretanto; si no se puede escribir, se hará otra vez. */
 async function rehashEmpleado(db, nombre, pin, anterior) {
@@ -882,7 +887,7 @@ export async function verificarPin(db, nombre, pin, sesion = '', req = { headers
     }).catch(() => {});
     return { ok: false, motivo: 'PIN incorrecto' };
   }
-  if (esHashAntiguo(hash)) await rehashEmpleado(db, persona, pin, hash);
+  if (tocaRehash(hash)) await rehashEmpleado(db, persona, pin, hash);
   return { ok: true, sinPin: false };
 }
 
@@ -936,7 +941,7 @@ export async function identificarPorPin(db, pin) {
     // tiempo de respuesta no delate en qué posición estaba el acierto.
     if (pinCoincide(e.pin_hash, e.nombre, limpio)) encontrado = e;
   }
-  if (!encontrado || !esHashAntiguo(encontrado.pin_hash)) return encontrado;
+  if (!encontrado || !tocaRehash(encontrado.pin_hash)) return encontrado;
   const { nombre, centro, rol, pin_hash } = encontrado;
   return { nombre, centro, rol, pin_hash: await rehashEmpleado(db, nombre, limpio, pin_hash) };
 }
@@ -1044,7 +1049,7 @@ export async function esPinAdmin(db, pin) {
   const guardado = r.rows[0]?.valor || '';
   if (!guardado) return false;
   if (!pinCoincide(guardado, '\u0000gerencia', limpio)) return false;
-  if (esHashAntiguo(guardado)) {
+  if (tocaRehash(guardado)) {
     await db.execute({ sql: 'UPDATE mantenimiento SET valor = ? WHERE clave = ? AND valor = ?',
       args: [hashPinAdmin(limpio), CLAVE_PIN_ADMIN, guardado] }).catch((e) => console.error('Rehash del PIN:', e));
   }
@@ -1455,7 +1460,7 @@ export async function cuentaPorPin(db, pin, { inactivas = false } = {}) {
   const f = filas.find((x) => pinCoincide(x.pin_hash, '\u0000cuenta', limpio));
   if (!f) return null;
   const cuenta = filaACuenta(f);
-  if (esHashAntiguo(cuenta.pin_hash)) {
+  if (tocaRehash(cuenta.pin_hash)) {
     const nuevo = hashPin('\u0000cuenta', limpio, cuenta.pin_hash);
     await db.execute({ sql: 'UPDATE cuentas_gerencia SET pin_hash = ? WHERE id = ? AND pin_hash = ?', args: [nuevo, cuenta.id, cuenta.pin_hash] })
       .catch((e) => console.error('Rehash del PIN:', e));

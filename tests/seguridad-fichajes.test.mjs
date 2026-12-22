@@ -24,9 +24,7 @@ const CM = 'Corte de Manga';
 const SB = 'La Sastreria BCN';
 const WIFI = '81.40.1.2';
 const GENTE = { Carlos: '000123', Paola: '654321', Marta: '111222', Luis: '333444', Ana: '555666' };
-// El hash lleva sal al azar: se calcula una vez, el mismo para la ficha y para su sesión.
-const HASHES = Object.fromEntries(Object.keys(GENTE).map((n) => [n, L.hashPin(n, GENTE[n])]));
-const hashDe = (n) => HASHES[n];
+const hashDe = (n) => L.hashPin(n, GENTE[n]);
 const sesionDe = (n) => L.emitirSesionEmpleado(n, hashDe(n));
 const ADMIN = () => ({ 'x-auth-token': L.emitirSesionResponsable('ADMIN', 'adm') });
 

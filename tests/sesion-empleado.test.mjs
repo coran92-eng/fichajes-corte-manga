@@ -1,5 +1,5 @@
 // Las sesiones del móvil no caducaban nunca: ahora caducan a los 90 días sin usarlas y se renuevan solas.
-// Y el PIN pasa de un SHA-256 rápido a scrypt sin echar a nadie.
+// Y el PIN pasa de un SHA-256 rápido a scrypt sin echar a nadie (en dos fases, para poder volver atrás).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -29,7 +29,11 @@ let db;
 const hashDe = async (n) => (await db.execute({ sql: 'SELECT pin_hash FROM empleados WHERE nombre = ?', args: [n] })).rows[0].pin_hash;
 const valida = (t, ts = HOY) => enFecha(ts, async () => !!(await L.validarSesionEmpleado(db, t)));
 
+/** El interruptor de fase 2; se deja puesto en las pruebas de scrypt y quitado en las de fase 1. */
+const conScrypt = (si) => { L.AJUSTES_PIN.guardarScrypt = si; };
+
 beforeEach(async () => {
+  conScrypt(true);
   db = baseDePrueba();
   await crearEmpleados(db, [['Ana', viejoHash('Ana', '123456')], ['Luis', viejoHash('Luis', '222333')]]);
   // initSchema solo prepara la primera base del proceso: aquí cada prueba tiene la suya.
@@ -117,6 +121,51 @@ test('el PIN de gerencia y el de una cuenta propia también migran sin cerrar su
   assert.equal((await L.cuentaPorPin(db, '888888')).nombre, 'Dani');
   assert.equal(await L.cuentaPorPin(db, '888880'), null);
   assert.equal(await L.pinYaEnUso(db, '888888'), true);
+});
+
+// ── Fase 1: se comprueban los dos formatos, se escribe el antiguo ──
+test('tal como se publica, no se escribe scrypt', async () => {
+  const fuente = readFileSync(new URL('../api/_tareas-lib.js', import.meta.url), 'utf8');
+  assert.match(fuente, /const GUARDAR_PIN_SCRYPT = false;/);
+});
+
+test('fase 1: entrar o fichar no cambia el hash, y un PIN nuevo se guarda como antes', async () => {
+  conScrypt(false);
+  assert.equal(L.hashPin('Ana', '123456'), viejoHash('Ana', '123456'));
+  assert.equal((await L.identificarPorPin(db, '123456')).nombre, 'Ana');
+  assert.equal((await L.verificarPin(db, 'Luis', '222333')).ok, true);
+  assert.equal(await hashDe('Ana'), viejoHash('Ana', '123456'));
+  assert.equal(await hashDe('Luis'), viejoHash('Luis', '222333'));
+  // Volver a poner las mismas cifras no cierra la sesión, como antes.
+  const s = await emitir(HOY, 'Ana', await hashDe('Ana'));
+  await db.execute({ sql: "UPDATE empleados SET pin_hash = ? WHERE nombre = 'Ana'", args: [L.hashPin('Ana', '123456')] });
+  assert.equal(await valida(s), true);
+});
+
+test('fase 1: lo que ya esté en scrypt (vuelta desde la fase 2) sigue entrando', async () => {
+  await L.identificarPorPin(db, '123456');
+  const guardado = await hashDe('Ana');
+  const sesion = await emitir(HOY, 'Ana', guardado);
+  conScrypt(false);
+  assert.equal((await L.identificarPorPin(db, '123456')).nombre, 'Ana');
+  assert.equal((await L.verificarPin(db, 'Ana', '123456')).ok, true);
+  assert.equal(await valida(sesion), true);
+  assert.equal(await hashDe('Ana'), guardado);
+});
+
+test('fase 1: gerencia y cuentas propias, igual que antes', async () => {
+  conScrypt(false);
+  const { prepararTablaCuentas } = await import('../api/_cuentas.js');
+  await db.execute("CREATE TABLE IF NOT EXISTS mantenimiento (clave TEXT PRIMARY KEY, ts INTEGER, valor TEXT)");
+  await prepararTablaCuentas(db);
+  // prepararTablaCuentas solo crea la tabla en la primera base del proceso.
+  await db.execute(`CREATE TABLE IF NOT EXISTS cuentas_gerencia (id INTEGER PRIMARY KEY, nombre TEXT, pin_hash TEXT, activa INTEGER NOT NULL DEFAULT 1,
+    locales TEXT DEFAULT '[]', personas TEXT DEFAULT '[]', creado_en INTEGER DEFAULT 0, ultimo_acceso INTEGER DEFAULT 0)`);
+  await L.guardarPinAdmin(db, '777777');
+  await db.execute({ sql: "INSERT INTO cuentas_gerencia (id, nombre, pin_hash) VALUES (1, 'Dani', ?)", args: [viejoHash('\u0000cuenta', '888888')] });
+  assert.equal(await L.esPinAdmin(db, '777777'), true);
+  assert.equal((await L.cuentaPorPin(db, '888888')).pin_hash, viejoHash('\u0000cuenta', '888888'));
+  assert.equal((await db.execute("SELECT valor FROM mantenimiento WHERE clave = 'pin_admin'")).rows[0].valor, viejoHash('\u0000gerencia', '777777'));
 });
 
 // ── Renovación ──────────────────────────────────────────────
