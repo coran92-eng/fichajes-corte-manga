@@ -462,7 +462,7 @@ function pintar(d, avisos = [], tiempos = null) {
 
     const kpis = `
         <div class="kpis">
-            ${kpi('Horas trabajadas', fmtH(horas(hSem)), delta(hSem, hAnt, 'h'))}
+            ${kpi('Horas fichadas', fmtH(horas(hSem)), delta(hSem, hAnt, 'h'))}
             ${kpi('Frente al cuadrante', pSem ? fmtH(horas(pSem)) : '—',
                   pSem ? deltaTxt(horas(hSem - pSem), 'h', hSem > pSem) : '<span class="flat">sin cuadrante</span>')}
             ${kpi('Puntualidad', puntual === null ? '—' : `${puntual}%`,

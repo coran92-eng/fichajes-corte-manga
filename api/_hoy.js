@@ -3,6 +3,7 @@
  * cada cosa con lo necesario para resolverla desde ahí mismo:
  *  - fichajes sin conexión por aprobar (de cualquier día),
  *  - correcciones de fichaje pendientes,
+ *  - días en que lo fichado no cuadra con el horario (última semana; el mes entero, en Nóminas),
  *  - semanas de horario generadas sin validar,
  *  - turnos sin cerrar (más de 12 h desde la última marca, sin salida),
  *  - cajas en naranja o rojo de los últimos 7 días,
@@ -21,6 +22,7 @@ import { declaracionesPorRevisar } from './_festivos.js';
 import { propinasPorValidar } from './_propinas.js';
 import { fechaMadrid } from './_reloj.js';
 import { SQL_POR_APROBAR } from './_nominas.js';
+import { diasPorRevisar } from './_horas-contadas.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
@@ -44,7 +46,7 @@ export async function marcarVisto(db, tipo, ref, ahora = Date.now()) {
   await db.execute({ sql: 'INSERT OR IGNORE INTO hoy_vistos (tipo, ref, visto_en) VALUES (?, ?, ?)', args: [tipo, String(ref), ahora] });
 }
 
-export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush = GERENCIA } = {}) {
+export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush = GERENCIA, gerencia = false } = {}) {
   try { await prepararVistos(db); await prepararAvisos(db); } catch { /* base sin preparar */ }
   const hoy = fechaMadrid(ahora);
   const ayer = fechaMadrid(ahora - DIA);
@@ -130,6 +132,11 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
 
   let cambios = [];
   try { cambios = await cambiosPorAprobar(db); } catch { /* sin tabla todavía */ }
+  // Decide lo que se paga: solo se le enseña a gerencia.
+  let horasRaras = [];
+  if (gerencia) {
+    try { horasRaras = await diasPorRevisar(db, { desde: fechaMadrid(ahora - 7 * DIA), hasta: hoy, ahora }); } catch (e) { console.error('Días que no cuadran:', e); }
+  }
   let declaraciones = [];
   try { declaraciones = await declaracionesPorRevisar(db); } catch { /* sin tabla todavía */ }
   let propinas = [];
@@ -146,7 +153,7 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
     sinConexion: mio(sinConexion),
     correcciones: mio(correcciones), semanas: mio(semanas), horariosManuales: mio(horariosManuales), sinCerrar: mio(sinCerrar),
     cajas: mio(cajas), incidencias: mio(incidencias), tareas: mio(tareas), paraRevisar: mio(paraRevisar),
-    cambios: mio(cambios), declaraciones: mio(declaraciones), propinas: mio(propinas),
+    horasRaras: mio(horasRaras), cambios: mio(cambios), declaraciones: mio(declaraciones), propinas: mio(propinas),
   };
   const dentroVista = mios.size ? Object.fromEntries(Object.entries(dentro).filter(([c]) => mios.has(String(c).trim().toLowerCase()))) : dentro;
   const pendientes = Object.values(vista).reduce((n, l) => n + l.length, 0);

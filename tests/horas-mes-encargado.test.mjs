@@ -33,9 +33,9 @@ test('gerencia lo ve todo; el encargado, solo lo previsto y lo trabajado', async
   const e = await pedir('ENCARGADO', 'enc');
   assert.equal(e.statusCode, 200);
   assert.equal(e.body.filas[0].trabajado_h, 8);
-  const permitido = new Set(['nombre', 'rol', 'horario_h', 'trabajado_h', 'turnos_abiertos', 'por_aprobar_h', 'visitante', 'local_origen']);
+  const permitido = new Set(['nombre', 'rol', 'horario_h', 'trabajado_h', 'fichado_h', 'turnos_abiertos', 'por_aprobar_h', 'visitante', 'local_origen']);
   for (const f of e.body.filas) for (const k of Object.keys(f)) assert.ok(permitido.has(k), k);
-  assert.deepEqual(Object.keys(e.body).sort(), ['centro', 'cerrado', 'desde', 'filas', 'hasta', 'mes']);
+  assert.deepEqual(Object.keys(e.body).sort(), ['centro', 'cerrado', 'desde', 'filas', 'hasta', 'mes', 'por_horario']);
 });
 test('el CSV de la gestoría, solo gerencia; sin sesión, nada', async () => {
   assert.equal((await pedir('ENCARGADO', 'enc', { formato: 'csv' })).statusCode, 403);

@@ -247,6 +247,8 @@
                 cont.innerHTML = '<div class="empty">No hay empleados en este centro.</div>';
                 return;
             }
+            // Desde diciembre de 2026 cuentan las horas del horario; lo fichado, al lado, solo para comparar.
+            const [uno, otro] = informe.por_horario ? ['trabajado_h', 'fichado_h'] : ['horario_h', 'trabajado_h'];
             const rolLabel = { cocina: 'Cocina', sala: 'Sala', mixto: 'Mixto' };
             // Quien viene de otro local tiene su horario y su diferencia allí.
             const rows = filas.map(f => {
@@ -256,9 +258,9 @@
                 return `<tr>
                     <td><span class="rol-dot ${rolCls}"></span>${escapeHtml(f.nombre)}${visita}${sinCerrar}${f.por_aprobar_h ? ` <small class="diff-neg">${horas(f.por_aprobar_h)} por aprobar</small>` : ''}</td>
                     <td>${rolLabel[f.rol] || 'Sin rol'}</td>
-                    <td class="mono">${f.visitante ? '—' : horas(f.horario_h)}</td>
-                    <td class="mono">${horas(f.trabajado_h)}</td>
-                    ${f.visitante ? '<td class="mono diff-zero">—</td>' : diferencia(f.trabajado_h - f.horario_h)}
+                    <td class="mono">${f.visitante && !informe.por_horario ? '—' : horas(f[uno])}</td>
+                    <td class="mono">${horas(f[otro])}</td>
+                    ${f.visitante ? '<td class="mono diff-zero">—</td>' : diferencia(f[otro] - f[uno])}
                 </tr>`;
             }).join('');
             const propias = filas.filter(f => !f.visitante);
@@ -270,14 +272,14 @@
             cont.innerHTML = `${nota ? `<p class="diff-zero" style="font-size:13px;margin-bottom:8px">${escapeHtml(nota)}</p>` : ''}<table>
                 <thead><tr>
                     <th>Empleado</th><th>Rol</th>
-                    <th>Horario</th><th>Trabajado</th><th>Trabajado − horario</th>
+                    ${informe.por_horario ? '<th>Cuentan</th><th>Fichado</th><th>Fichado − lo que cuenta</th>' : '<th>Horario</th><th>Trabajado</th><th>Trabajado − horario</th>'}
                 </tr></thead>
                 <tbody>${rows}</tbody>
                 <tfoot><tr>
                     <td>Total</td><td></td>
-                    <td class="mono">${horas(suma(propias, 'horario_h'))}</td>
-                    <td class="mono">${horas(suma(filas, 'trabajado_h'))}</td>
-                    ${diferencia(suma(propias, 'trabajado_h') - suma(propias, 'horario_h'))}
+                    <td class="mono">${horas(suma(informe.por_horario ? filas : propias, uno))}</td>
+                    <td class="mono">${horas(suma(filas, otro))}</td>
+                    ${diferencia(suma(propias, otro) - suma(propias, uno))}
                 </tr></tfoot>
             </table>`;
         }

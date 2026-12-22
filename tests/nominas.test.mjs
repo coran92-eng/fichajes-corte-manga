@@ -42,17 +42,18 @@ before(async () => {
   await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Albert', '2026-12-28', '2027-01-03', 'vacaciones')");
 });
 
-test('horas del mes: trabajado con descansos y turnos que cruzan la medianoche', async () => {
+test('horas del mes: cuenta el horario; un día fichado sin turno no suma solo', async () => {
   const { filas, dias_mes, hasta } = await horasDelMes(db, { mes: '2026-12', centro: CM, ahora: ENERO });
   assert.equal(dias_mes, 31);
   assert.equal(hasta, '2026-12-31');
   const paola = filas.find((f) => f.nombre === 'Paola');
-  assert.equal(paola.trabajado_h, 23.5);
+  assert.equal(paola.trabajado_h, 16, 'los turnos del 2 y del 5; el 3 fichó sin turno');
+  assert.equal(paola.fichado_h, 23.5, 'lo fichado, con descansos y cruzando la medianoche, para comparar');
   assert.equal(paola.horario_h, 16, 'solo cuenta el horario validado');
   assert.equal(paola.contrato_semanal_h, 28);
   assert.equal(paola.contrato_mes_h, 124, '28 h × 31 días / 7');
   assert.equal(paola.esperado_h, 124);
-  assert.equal(paola.diferencia_h, -100.5);
+  assert.equal(paola.diferencia_h, -108);
   const albert = filas.find((f) => f.nombre === 'Albert');
   assert.equal(albert.trabajado_h, 0, 'lo de noviembre no cuenta y el turno abierto no suma');
   assert.equal(albert.turnos_abiertos, 1);
@@ -75,7 +76,8 @@ test('el mes en curso se cuenta hasta ayer', async () => {
   assert.equal(r.hasta, '2026-12-03');
   assert.equal(r.dias_contados, 3);
   const paola = r.filas.find((f) => f.nombre === 'Paola');
-  assert.equal(paola.trabajado_h, 15.5);
+  assert.equal(paola.trabajado_h, 8);
+  assert.equal(paola.fichado_h, 15.5);
   assert.equal(paola.esperado_h, 12, '28 × 3 / 7');
   assert.equal(paola.horario_h, 8);
 });
@@ -87,23 +89,24 @@ test('el Excel para el gestor: separado por punto y coma y con coma decimal', as
   const lineas = csv.trim().split('\r\n');
   assert.match(lineas[0], /^Persona;Centro;/);
   const paola = lineas.find((l) => l.startsWith('Paola;'));
-  assert.match(paola, /;23,5;-100,5;/);
+  assert.match(paola, /;16;-108;/);
+  assert.match(csv, /Horas trabajadas: las del horario publicado/, 'el gestor sabe qué son');
   const sinFicha = aCsv({ desde: '2026-12-01', hasta: '2026-12-31', cerrado: true, filas: [{ nombre: 'Nueva', centro: CM,
     contrato_semanal_h: 0, esperado_h: 0, horario_h: 0, trabajado_h: 6, diferencia_h: 6, ausencias_dias: 0, ausencias: [], turnos_abiertos: 0 }] });
   assert.match(sinFicha, /Nueva;Corte de Manga;;0;0;6;;0;;0/, 'sin contrato no hay diferencia que dar');
 });
 
 test('horas de un rango (la semana del resumen de los lunes)', async () => {
-  const r = await horasDeRango(db, { desde: msDeMadrid('2026-11-30', '00:00'), hasta: msDeMadrid('2026-12-07', '00:00'), centro: CM });
-  assert.equal(r.get('paola').trabajadoMin, 23.5 * 60, 'las claves van por nombre en minúsculas');
+  const r = await horasDeRango(db, { desde: msDeMadrid('2026-11-30', '00:00'), hasta: msDeMadrid('2026-12-07', '00:00'), centro: CM, ahora: ENERO });
+  assert.equal(r.get('paola').trabajadoMin, 16 * 60, 'las claves van por nombre en minúsculas');
   assert.equal(r.get('albert').trabajadoMin, 8 * 60);
 });
 
 test('resumen de los lunes: horas de cada uno frente a su contrato', async () => {
-  const lineas = await lineasSemana(db, { desde: msDeMadrid('2026-11-30', '00:00'), hasta: msDeMadrid('2026-12-07', '00:00'), centro: CM });
+  const lineas = await lineasSemana(db, { desde: msDeMadrid('2026-11-30', '00:00'), hasta: msDeMadrid('2026-12-07', '00:00'), centro: CM, ahora: ENERO });
   assert.deepEqual(lineas, [
     'Albert: 8 h de 40 (-32 h) · 1 sin cerrar',
-    'Paola: 23,5 h de 28 (-4,5 h)',
+    'Paola: 16 h de 28 (-12 h)',
   ]);
 });
 
@@ -137,7 +140,7 @@ test('solo gerencia ve las horas para nóminas, y puede bajarlas para el gestor'
   const gerencia = { 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') };
   const ok = await llamar(gerencia);
   assert.equal(ok.statusCode, 200);
-  assert.equal(ok.body.filas.find((f) => f.nombre === 'Paola').trabajado_h, 23.5);
+  assert.equal(ok.body.filas.find((f) => f.nombre === 'Paola').trabajado_h, 16);
   const csv = await llamar(gerencia, { formato: 'csv' });
   assert.equal(csv.statusCode, 200);
   assert.match(csv.headers['Content-Type'], /text\/csv/);

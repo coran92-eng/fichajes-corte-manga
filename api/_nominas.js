@@ -1,27 +1,25 @@
 /**
  * Horas para nóminas (fase 3 de gerencia).
  *
- * Por persona y mes: las horas de contrato, las que tocaban según el horario
- * validado, las que se han fichado de verdad y la diferencia. Las ausencias
- * (vacaciones, bajas, permisos) no cuentan como horas que faltan: se descuentan
- * de lo esperado. El mes en curso se cuenta hasta ayer, para no comparar un día
- * a medias.
+ * Por persona y mes: las horas de contrato, las que cuentan como trabajadas y
+ * la diferencia. Las ausencias (vacaciones, bajas, permisos) no cuentan como
+ * horas que faltan: se descuentan de lo esperado. El mes en curso se cuenta
+ * hasta ayer, para no comparar un día a medias.
  *
- * Lo trabajado sale de emparejar entrada → salida (menos descansos). Un turno
- * cuenta en el día en que se entró, aunque acabe pasada la medianoche. Una
- * entrada sin salida no suma nada: sale como «turno sin cerrar» para que se
- * arregle antes de mandar las horas al gestor.
+ * Lo trabajado son las horas del horario publicado desde el 1 de diciembre de
+ * 2026, y lo fichado antes de esa fecha o en quien no trabaja con horario: la
+ * regla entera está en api/_horas-contadas.js. Un turno cuenta en el día en que
+ * empieza, aunque acabe pasada la medianoche.
  */
 import { estaPorAprobar } from './_tareas-lib.js';
 import { msDeMadrid, fechaMadrid } from './_reloj.js';
 import { avisarGerencia, prepararAvisos } from './_avisos.js';
 import { horasQueTocan, horasDeCompensacion, esCompensacion, ausenciaPorDia, ausenciasContadas, lunesDeFecha } from './_horas-ausencia.js';
 import { avisarFestivosSinCargar } from './_festivos.js';
+import { horasContadas, diasPorRevisar, ajustesEntre, localesDeCasa, sinHoras, CUENTA_HORARIO_DESDE } from './_horas-contadas.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
-/** Un turno no dura más de esto: una salida más tarde es de otro turno (falta la salida del primero). */
-const TURNO_MAX_MS = 16 * HORA;
 /** A partir de este día del mes se avisa a gerencia de que toca revisar las horas. */
 export const DIA_AVISO_NOMINAS = 25;
 /** «Hasta» de una ausencia sin fecha de vuelta. */
@@ -43,86 +41,24 @@ const utc = (fecha) => { const [y, m, d] = fecha.split('-').map(Number); return 
 const sumarDias = (fecha, n) => new Date(utc(fecha) + n * DIA).toISOString().slice(0, 10);
 const diasEntre = (a, b) => Math.round((utc(b) - utc(a)) / DIA);
 
-/**
- * Turnos que empiezan en [desde, hasta), emparejados por PERSONA aunque entre en un local y salga en
- * otro (quien cubre un turno fuera, o una salida corregida que lleva el local de casa). Cada turno es
- * del local donde se entró; si la entrada se añadió a mano y la salida no, del de la salida.
- * Un turno con la entrada, la salida o un descanso por aprobar no suma en trabajadoMin: va aparte.
- * @returns {Promise<Map<string, {nombre, porCentro: Map<string, {centro, trabajadoMin, turnos, turnosAbiertos,
- *   porAprobarMin, porAprobarTurnos}>, porAprobar: {ts, min}[]}>>}
- */
-async function turnosPorPersona(db, { desde, hasta }) {
-  // SELECT *: `corregido` es una columna añadida después; puede no estar.
-  const r = await db.execute({
-    sql: 'SELECT * FROM fichajes WHERE timestamp >= ? AND timestamp < ? ORDER BY timestamp ASC',
-    args: [desde, hasta + TURNO_MAX_MS],
-  });
-  const porPersona = new Map();
-  for (const f of r.rows) {
-    const k = norm(f.empleado);
-    if (!porPersona.has(k)) porPersona.set(k, { nombre: f.empleado, eventos: [] });
-    porPersona.get(k).eventos.push({ tipo: f.tipo, ts: Number(f.timestamp), centro: String(f.centro || '').trim(), corregido: Number(f.corregido) === 1, dudoso: estaPorAprobar(f) });
-  }
-  const salida = new Map();
-  for (const [k, { nombre, eventos }] of porPersona) {
-    const porCentro = new Map();
-    const porAprobar = [];
-    let entrada = null, descanso = null, descansoMin = 0, dudoso = false;
-    const cerrar = (fin) => {
-      if (entrada == null) return;
-      if (entrada.ts >= desde && entrada.ts < hasta) {
-        const centro = fin && entrada.corregido && !fin.corregido ? fin.centro : entrada.centro;
-        const c = norm(centro);
-        if (!porCentro.has(c)) porCentro.set(c, { centro, ...sinHoras() });
-        const res = porCentro.get(c);
-        const pendiente = dudoso || entrada.dudoso || !!fin?.dudoso;
-        const min = fin == null ? 0 : Math.max(0, (fin.ts - entrada.ts) / 60000 - descansoMin);
-        if (fin == null) res.turnosAbiertos++;
-        else res.turnos++;
-        if (pendiente) {
-          res.porAprobarMin += min;
-          res.porAprobarTurnos++;
-          porAprobar.push({ ts: entrada.ts, min });
-        } else res.trabajadoMin += min;
-      }
-      entrada = null; descanso = null; descansoMin = 0; dudoso = false;
-    };
-    for (const e of eventos) {
-      if (entrada != null && e.ts - entrada.ts > TURNO_MAX_MS) cerrar(null);
-      // Un descanso por aprobar deja pendiente el turno entero (la entrada y la salida se miran al cerrar).
-      if (entrada != null && (e.tipo === 'inicio_descanso' || e.tipo === 'fin_descanso')) dudoso ||= e.dudoso;
-      if (e.tipo === 'entrada') { cerrar(null); entrada = e; }
-      else if (e.tipo === 'salida') {
-        if (descanso != null) { descansoMin += (e.ts - descanso) / 60000; descanso = null; }
-        cerrar(e);
-      } else if (e.tipo === 'inicio_descanso' && entrada != null) descanso = e.ts;
-      else if (e.tipo === 'fin_descanso' && descanso != null) { descansoMin += (e.ts - descanso) / 60000; descanso = null; }
-    }
-    cerrar(null);
-    if (porCentro.size) salida.set(k, { nombre, porCentro, porAprobar });
-  }
-  return salida;
-}
-
-const sinHoras = () => ({ trabajadoMin: 0, turnos: 0, turnosAbiertos: 0, porAprobarMin: 0, porAprobarTurnos: 0 });
-
 /** Suma de varios locales, redondeando los minutos al final. */
 function sumaTurnos(partes) {
   const t = sinHoras();
   for (const p of partes) for (const k in t) t[k] += p[k];
   t.trabajadoMin = Math.round(t.trabajadoMin);
+  t.fichadoMin = Math.round(t.fichadoMin);
   t.porAprobarMin = Math.round(t.porAprobarMin);
   return t;
 }
 
 /** Lo que una persona tiene por aprobar en los turnos que empiezan en [desde, hasta): [{ts, min}]. */
-export async function turnosPorAprobar(db, { nombre, desde, hasta }) {
-  return (await turnosPorPersona(db, { desde, hasta })).get(norm(nombre))?.porAprobar || [];
+export async function turnosPorAprobar(db, { nombre, desde, hasta, ahora = Date.now() }) {
+  return (await horasContadas(db, { desde, hasta, nombre, ahora })).get(norm(nombre))?.porAprobar || [];
 }
 
 /** Lo trabajado por una persona en cualquier local, en los turnos que empiezan en [desde, hasta): minutos, como en «Mis horas». */
-export async function minutosTrabajadosDe(db, { nombre, desde, hasta }) {
-  const t = (await turnosPorPersona(db, { desde, hasta })).get(norm(nombre));
+export async function minutosTrabajadosDe(db, { nombre, desde, hasta, ahora = Date.now() }) {
+  const t = (await horasContadas(db, { desde, hasta, nombre, ahora })).get(norm(nombre));
   return sumaTurnos(t ? [...t.porCentro.values()] : []).trabajadoMin;
 }
 
@@ -133,26 +69,13 @@ const apartadas = (t) => (t.porAprobarTurnos ? { por_aprobar_h: r1(t.porAprobarM
  * Horas trabajadas en un local, por persona, de los turnos que empiezan en [desde, hasta).
  * @returns {Promise<Map<string, {nombre, trabajadoMin, turnos, turnosAbiertos}>>}
  */
-export async function horasDeRango(db, { desde, hasta, centro }) {
+export async function horasDeRango(db, { desde, hasta, centro, ahora = Date.now() }) {
   const salida = new Map();
-  for (const [k, { nombre, porCentro }] of await turnosPorPersona(db, { desde, hasta })) {
+  for (const [k, { nombre, porCentro }] of await horasContadas(db, { desde, hasta, ahora })) {
     const aqui = porCentro.get(norm(centro));
     if (aqui) salida.set(k, { nombre, ...sumaTurnos([aqui]) });
   }
   return salida;
-}
-
-/**
- * El local de cada persona: el de su alta como empleado (como equipo, vacaciones y «Mis horas»); si ya
- * no está dada de alta, el de su ficha de horarios. Solo ahí van su contrato y lo que se le espera.
- */
-async function localesDeCasa(db) {
-  const casa = new Map();
-  for (const f of (await db.execute('SELECT empleado AS nombre, centro FROM horario_fichas')).rows) casa.set(norm(f.nombre), String(f.centro || '').trim());
-  for (const e of (await db.execute('SELECT nombre, centro FROM empleados')).rows) {
-    if (String(e.centro || '').trim()) casa.set(norm(e.nombre), String(e.centro).trim());
-  }
-  return casa;
 }
 
 function minutosDeHorario(h) {
@@ -216,14 +139,24 @@ async function porEncimaDelContrato(db, { primero, ultimo, ayer, fichas }) {
     args: [desde, fin],
   });
   const porSemana = new Map();
-  for (const x of h.rows) {
-    const k = `${norm(x.empleado)}|${lunesDe(x.fecha)}`;
-    porSemana.set(k, (porSemana.get(k) || 0) + minutosDeHorario(x) / 60);
-  }
+  const sumarHoras = (empleado, fecha, min) => {
+    const k = `${norm(empleado)}|${lunesDe(fecha)}`;
+    porSemana.set(k, (porSemana.get(k) || 0) + min / 60);
+  };
+  // Un día decidido por gerencia («no vino», «cuenta lo fichado»…) vale lo decidido, tenga o no turno.
+  const decididos = (await ajustesEntre(db, desde, fin)).filter((a) => a.minutos !== null && a.fecha >= CUENTA_HORARIO_DESDE);
+  const yaDecidido = new Set(decididos.map((a) => `${norm(a.empleado)}|${a.fecha}`));
   // Las ausencias de todas esas semanas, no solo las del mes natural.
   const ausencias = (await db.execute({
     sql: "SELECT * FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?)", args: [fin, desde],
   })).rows;
+  // Un turno que quedó puesto en un día de baja, vacaciones o compensación no se trabajó: no suma.
+  const ausente = (k, f) => f >= CUENTA_HORARIO_DESDE && ausencias.some((a) => norm(a.empleado) === k && a.desde <= f && f <= (a.hasta || HASTA_ABIERTA));
+  for (const x of h.rows) {
+    const k = norm(x.empleado);
+    if (!yaDecidido.has(`${k}|${x.fecha}`) && !ausente(k, x.fecha)) sumarHoras(x.empleado, x.fecha, minutosDeHorario(x));
+  }
+  for (const a of decididos) sumarHoras(a.empleado, a.fecha, a.minutos);
   for (const [k, ficha] of fichas) {
     const semanal = Number(ficha.horas_contrato || 0);
     if (!semanal) continue;
@@ -282,7 +215,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
   const dias_contados = hasta < primero ? 0 : diasEntre(primero, hasta) + 1;
 
   const turnos = dias_contados
-    ? await turnosPorPersona(db, { desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(sumarDias(hasta, 1), '00:00') })
+    ? await horasContadas(db, { desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(sumarDias(hasta, 1), '00:00'), ahora })
     : new Map();
   const casa = await localesDeCasa(db);
   const c = norm(centro);
@@ -336,7 +269,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
       const t = sumaTurnos([suyos.get(c)]);
       filas.push({
         nombre, rol, centro, contrato_semanal_h: 0, contrato_mes_h: 0, esperado_h: 0, horario_h: 0,
-        trabajado_h: r1(t.trabajadoMin / 60), diferencia_h: 0, turnos: t.turnos, turnos_abiertos: t.turnosAbiertos,
+        trabajado_h: r1(t.trabajadoMin / 60), fichado_h: r1(t.fichadoMin / 60), diferencia_h: 0, turnos: t.turnos, turnos_abiertos: t.turnosAbiertos,
         ausencias_dias: 0, ausencias: [], sin_ficha: false, por_encima_h: 0, por_encima_tipo: '',
         visitante: true, local_origen: casa.get(k), ...apartadas(t),
       });
@@ -366,6 +299,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
       esperado_h,
       horario_h: r1((horario.get(k) || 0) / 60),
       trabajado_h,
+      fichado_h: r1(t.fichadoMin / 60),
       diferencia_h: r1(trabajado_h - esperado_h),
       turnos: t.turnos,
       turnos_abiertos: t.turnosAbiertos,
@@ -380,7 +314,10 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
     });
   }
   filas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  return { mes, centro, desde: primero, hasta, dias_mes, dias_contados, cerrado: hasta === ultimo, semana_pendiente: encima.pendiente, filas };
+  return {
+    mes, centro, desde: primero, hasta, dias_mes, dias_contados, cerrado: hasta === ultimo, semana_pendiente: encima.pendiente,
+    por_horario: ultimo >= CUENTA_HORARIO_DESDE, filas,
+  };
 }
 
 const coma = (x) => String(x).replace('.', ',');
@@ -416,6 +353,7 @@ export function aCsv(informe) {
     const [, m, d] = informe.semana_pendiente.split('-');
     lineas.push(celda(`Falta la semana del ${d}/${m}: aún no ha terminado.`));
   }
+  if (informe.por_horario) lineas.push(celda('Horas trabajadas: las del horario publicado. Lo fichado de cada día está en el registro de jornada.'));
   return '﻿' + lineas.join('\r\n') + '\r\n';
 }
 
@@ -453,6 +391,8 @@ export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
   if (fuera.length) partes.push(`Fuera de contrato: ${nombres}${fuera.length > 4 ? ` y ${fuera.length - 4} más` : ''}.`);
   else partes.push('Todos dentro de su contrato.');
   if (porAprobar) partes.push(`${coma(r1(porAprobar))} h por aprobar (no sumadas): decídelo en «Hoy» antes de mandarlo.`);
+  const raros = (await diasPorRevisar(db, { desde: `${mes}-01`, hasta: fechaMadrid(ahora - DIA), ahora })).length;
+  if (raros) partes.push(`${raros} ${raros === 1 ? 'día no cuadra' : 'días no cuadran'} con el horario: míralos en Nóminas.`);
   if (abiertos) partes.push(`${abiertos} ${abiertos === 1 ? 'turno sin cerrar' : 'turnos sin cerrar'}: arréglalos antes de mandarlo.`);
   const r = await avisarGerencia(db, {
     nivel: 'momento', tipo: 'nominas', centro: '', clave, url: '/nominas.html',
@@ -463,11 +403,11 @@ export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
 }
 
 /**
- * Líneas para el resumen de los lunes: horas fichadas de cada uno en la semana
+ * Líneas para el resumen de los lunes: horas de cada uno en la semana
  * frente a lo que le toca por contrato (sin contar los días de ausencia).
  */
-export async function lineasSemana(db, { desde, hasta, centro }) {
-  const trabajado = await turnosPorPersona(db, { desde, hasta });
+export async function lineasSemana(db, { desde, hasta, centro, ahora = Date.now() }) {
+  const trabajado = await horasContadas(db, { desde, hasta, ahora });
   const casa = await localesDeCasa(db);
   const c = norm(centro);
   const primero = fechaMadrid(desde);

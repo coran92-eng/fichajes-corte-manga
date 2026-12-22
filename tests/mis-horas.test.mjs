@@ -65,12 +65,14 @@ test('cada persona ve su mes: días con horario y fichajes, resumen y sus fichaj
   assert.deepEqual(b.dias.map((d) => d.fecha), ['2026-12-02', '2026-12-03', '2026-12-04'], 'hasta hoy, incluidos los días que tocaba y no hay fichajes');
   const d2 = b.dias[0];
   assert.equal(d2.horario, '10:00–18:00');
-  assert.equal(d2.minutos, 475);
+  assert.equal(d2.minutos, 480, 'cuenta el horario, no los 475 fichados');
+  assert.equal(d2.tramos.length, 1, 'y lo fichado se sigue viendo');
   assert.equal(d2.horario_min, 480);
   assert.equal(b.dias[1].sin_fichar, true);
   assert.equal(b.dias[2].sin_cerrar, true);
   assert.equal(b.resumen.contrato_semanal_h, 28);
-  assert.equal(b.resumen.trabajado_h, 7.9);
+  assert.equal(b.dias[1].minutos, 480, 'se le olvidó fichar: cuenta su turno');
+  assert.equal(b.resumen.trabajado_h, 16);
   assert.ok(b.fichajes.every((f) => f.id && f.tipo && f.fecha && f.hora), 'para poder pedir la corrección del fichaje concreto');
   assert.ok(!b.fichajes.some((f) => 'device_id' in f), 'sin datos técnicos');
 });

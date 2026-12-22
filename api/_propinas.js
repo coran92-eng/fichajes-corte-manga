@@ -5,7 +5,8 @@
  * anterior al 24 de este. Se suma lo de tarjeta y lo de efectivo, y se reparte
  * entre todos los que tienen horas en el horario VALIDADO del local, en
  * proporción a esas horas (como «Horas para nóminas»). No cuentan los turnos de
- * los días de baja, vacaciones o ausencia apuntados en la app.
+ * los días de baja, vacaciones o ausencia apuntados en la app. Si gerencia ha
+ * decidido un día a mano («no vino», «cuenta lo fichado»), vale lo decidido.
  *
  * El encargado mete lo de tarjeta y efectivo y lo envía («propuesto»); gerencia
  * lo revisa, puede ajustarlo, y lo valida (cierra).
@@ -17,6 +18,7 @@
 import { auditar } from './_tareas-lib.js';
 import { avisarPersona, avisarGerencia } from './_avisos.js';
 import { fechaMadrid } from './_reloj.js';
+import { ajustesEntre } from './_horas-contadas.js';
 
 const HASTA_ABIERTA = '9999-12-31';
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -116,17 +118,22 @@ export async function horasDePropinas(db, { centro, desde, hasta }) {
     ausencias.get(k).push({ desde: a.desde, hasta: a.hasta || HASTA_ABIERTA });
   }
   const ausente = (emp, fecha) => (ausencias.get(norm(emp)) || []).some((a) => a.desde <= fecha && fecha <= a.hasta);
+  const decididos = new Map((await ajustesEntre(db, desde, hasta)).filter((a) => a.minutos !== null).map((a) => [`${norm(a.empleado)}|${a.fecha}`, a]));
   const porPersona = new Map();
+  const sumar = (empleado, minutos) => {
+    const k = norm(empleado);
+    if (!porPersona.has(k)) porPersona.set(k, { empleado: String(empleado).trim(), minutos: 0 });
+    porPersona.get(k).minutos += minutos;
+  };
   let sinValidar = 0;
   for (const x of h) {
     const estado = norm(x.estado);
     if (estado === 'rechazado') continue;
     if (ausente(x.empleado, x.fecha)) continue;
     if (estado !== 'validado') { sinValidar++; continue; }
-    const k = norm(x.empleado);
-    if (!porPersona.has(k)) porPersona.set(k, { empleado: String(x.empleado).trim(), minutos: 0 });
-    porPersona.get(k).minutos += minutosDeHorario(x);
+    if (!decididos.has(`${norm(x.empleado)}|${x.fecha}`)) sumar(x.empleado, minutosDeHorario(x));
   }
+  for (const a of decididos.values()) if (norm(a.centro) === norm(centro)) sumar(a.empleado, a.minutos);
   const personas = [...porPersona.values()].filter((p) => p.minutos > 0)
     .sort((a, b) => a.empleado.localeCompare(b.empleado, 'es'));
   return { personas, sinValidar };

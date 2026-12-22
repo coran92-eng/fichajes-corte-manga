@@ -62,7 +62,9 @@ async function cargar() {
 function pintar() {
     const { resumen: s } = datos;
     $('quien').textContent = datos.nombre + (datos.centro ? ` · ${datos.centro}` : '');
-    const tarjetas = [['Trabajadas', `${num(s.trabajado_h)} h`], ['Según tu horario', `${num(s.horario_h)} h`]];
+    // Desde diciembre de 2026 lo que cuenta es el horario: lo fichado se ve en cada día.
+    const porHorario = datos.mes >= '2026-12';
+    const tarjetas = [['Trabajadas', `${num(s.trabajado_h)} h`], ...(porHorario ? [] : [['Según tu horario', `${num(s.horario_h)} h`]])];
     // Sin conexión y sin aprobar: no están en «Trabajadas».
     if (s.por_aprobar_h) tarjetas.push(['Por aprobar', `${num(s.por_aprobar_h)} h`]);
     if (s.contrato_semanal_h) {
@@ -87,14 +89,16 @@ function pintar() {
     $('bolsaCard').classList.toggle('hidden', !datos.bolsa);
     if (datos.bolsa) pintarBolsa($('bolsa'), datos.bolsa, { gerencia: false, empleado: true, alCambiar: cargar, aviso: toast });
     $('nota').textContent = (s.hasta
-        ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias} días de ausencia, que no cuentan` : ''}.`
-        : 'Este mes aún no tiene días cerrados.') + saldo;
+        ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias === 1 ? '1 día de ausencia, que no cuenta' : `${s.ausencias_dias} días de ausencia, que no cuentan`}` : ''}.`
+        : 'Este mes aún no tiene días cerrados.') + (porHorario ? ' Cuentan las horas de tu horario, aunque fiches antes o después.' : '') + saldo;
 
     const dias = [...datos.dias].reverse();
     $('dias').innerHTML = dias.length ? dias.map((d) => {
         const fichado = d.tramos.map((t) => `${t.entrada || '¿?'} – ${t.salida || '¿?'}${t.descanso_min ? ` (descanso ${t.descanso_min} min)` : ''}`).join(', ');
         const chips = [
             d.sin_fichar ? '<span class="chip c-rojo">No hay fichajes</span>' : '',
+            d.sin_turno ? '<span class="chip c-ambar">Sin turno: lo decide gerencia</span>' : '',
+            d.en_marcha ? '<span class="chip c-gris">Turno en marcha</span>' : '',
             d.sin_cerrar ? '<span class="chip c-ambar">Falta un fichaje</span>' : '',
             d.por_aprobar ? '<span class="chip c-ambar">Por aprobar</span>' : '',
             d.corregido ? '<span class="chip c-gris">Corregido</span>' : '',
@@ -105,6 +109,7 @@ function pintar() {
             <div class="fila"><span class="fecha">${esc(fechaBonita(d.fecha))}</span><span class="horas">${[d.minutos ? `${hm(d.minutos)} h` : '', d.por_aprobar_min ? `${hm(d.por_aprobar_min)} h por aprobar` : ''].filter(Boolean).join(' · ')}</span></div>
             ${d.horario ? `<div class="linea">Horario: ${esc(d.horario)}</div>` : ''}
             ${fichado ? `<div class="linea">Fichado: ${esc(fichado)}</div>` : ''}
+            ${d.ajuste ? `<div class="linea">${d.ajuste.minutos === null ? 'Gerencia lo ha revisado: vale tu horario.' : `Gerencia ha puesto ${hm(d.ajuste.minutos)} h.`}${d.ajuste.nota ? ` «${esc(d.ajuste.nota)}»` : ''}</div>` : ''}
             <div class="chips">${chips}${puede ? `<button class="enlace" type="button" data-dia="${d.fecha}">Algo no cuadra</button>` : ''}</div>
         </div>`;
     }).join('') : '<div class="vacio">No hay nada este mes todavía.</div>';
