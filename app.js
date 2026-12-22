@@ -972,6 +972,7 @@ async function enviarPendientes(aMano = false) {
     if (!cola.length) return;
     enviandoCola = true;
     let enviados = 0;
+    let porAprobar = false;
     try {
         for (const item of cola) {
             let r;
@@ -991,6 +992,7 @@ async function enviarPendientes(aMano = false) {
                 confirmarConocido(item.fichaje, d);
                 quitarDeCola(item.fichaje.id_cliente);
                 enviados++;
+                porAprobar ||= !!d.por_aprobar;
                 continue;
             }
             if (!seguia) continue;
@@ -1006,7 +1008,11 @@ async function enviarPendientes(aMano = false) {
     } finally {
         enviandoCola = false;
     }
-    if (enviados) {
+    if (porAprobar) {
+        // Más tiempo en pantalla que un «enviado»: tiene que leerse.
+        mostrarMensaje('Guardado. Como no se pudo comprobar que estabas en el local, gerencia tiene que aprobarlo.', 'error');
+        actualizarUltimaAccion();
+    } else if (enviados) {
         mostrarMensaje(`✓ ${enviados === 1 ? 'Enviado el fichaje' : `Enviados ${enviados} fichajes`} que tenías guardado${enviados === 1 ? '' : 's'}`, 'success');
         actualizarUltimaAccion();
     } else if (aMano && colaFichajes().length) {

@@ -63,6 +63,8 @@ function pintar() {
     const { resumen: s } = datos;
     $('quien').textContent = datos.nombre + (datos.centro ? ` · ${datos.centro}` : '');
     const tarjetas = [['Trabajadas', `${num(s.trabajado_h)} h`], ['Según tu horario', `${num(s.horario_h)} h`]];
+    // Sin conexión y sin aprobar: no están en «Trabajadas».
+    if (s.por_aprobar_h) tarjetas.push(['Por aprobar', `${num(s.por_aprobar_h)} h`]);
     if (s.contrato_semanal_h) {
         tarjetas.push(['Por contrato', `${num(s.esperado_h)} h`]);
         const c = s.diferencia_h >= 1 ? 'mas' : s.diferencia_h <= -1 ? 'menos' : '';
@@ -90,12 +92,13 @@ function pintar() {
         const chips = [
             d.sin_fichar ? '<span class="chip c-rojo">No hay fichajes</span>' : '',
             d.sin_cerrar ? '<span class="chip c-ambar">Falta un fichaje</span>' : '',
+            d.por_aprobar ? '<span class="chip c-ambar">Por aprobar</span>' : '',
             d.corregido ? '<span class="chip c-gris">Corregido</span>' : '',
             d.pendiente ? '<span class="chip c-azul">Corrección pedida</span>' : '',
         ].join('');
         const puede = !d.pendiente && datos.mes >= mesAnterior();
         return `<div class="dia">
-            <div class="fila"><span class="fecha">${esc(fechaBonita(d.fecha))}</span><span class="horas">${d.minutos ? hm(d.minutos) + ' h' : ''}</span></div>
+            <div class="fila"><span class="fecha">${esc(fechaBonita(d.fecha))}</span><span class="horas">${[d.minutos ? `${hm(d.minutos)} h` : '', d.por_aprobar_min ? `${hm(d.por_aprobar_min)} h por aprobar` : ''].filter(Boolean).join(' · ')}</span></div>
             ${d.horario ? `<div class="linea">Horario: ${esc(d.horario)}</div>` : ''}
             ${fichado ? `<div class="linea">Fichado: ${esc(fichado)}</div>` : ''}
             <div class="chips">${chips}${puede ? `<button class="enlace" type="button" data-dia="${d.fecha}">Algo no cuadra</button>` : ''}</div>

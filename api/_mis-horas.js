@@ -7,9 +7,9 @@
  * disposición de cada trabajador (art. 34.9 ET), y es mejor que vea y pida
  * corregir un error antes del día 25 que cuando le llega la nómina.
  */
-import { fechaMadrid } from './_reloj.js';
+import { fechaMadrid, msDeMadrid } from './_reloj.js';
 import { registroDeJornada } from './_registro.js';
-import { horasDelMes } from './_nominas.js';
+import { horasDelMes, turnosPorAprobar, estaPorAprobar } from './_nominas.js';
 import { saldoDe } from './_vacaciones.js';
 import { bolsaDe } from './_festivos.js';
 import { propinasDe } from './_propinas.js';
@@ -34,7 +34,7 @@ export async function misHoras(db, { nombre, mes, ahora = Date.now() }) {
 
   const porDia = new Map();
   const dia = (fecha) => {
-    if (!porDia.has(fecha)) porDia.set(fecha, { fecha, horario: '', horario_min: 0, tramos: [], minutos: 0, corregido: false, sin_cerrar: false, sin_fichar: false, pendiente: false });
+    if (!porDia.has(fecha)) porDia.set(fecha, { fecha, horario: '', horario_min: 0, tramos: [], minutos: 0, corregido: false, sin_cerrar: false, sin_fichar: false, pendiente: false, por_aprobar: false });
     return porDia.get(fecha);
   };
   if (primero <= hasta) {
@@ -52,14 +52,27 @@ export async function misHoras(db, { nombre, mes, ahora = Date.now() }) {
       d.horario_min += minutosHorario(x.hora_entrada, x.hora_salida);
     }
   }
+  // Lo fichado sin conexión y sin aprobar no suma en el día: va aparte.
+  const finMes = new Date(Date.parse(`${ultimo}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+  const apartados = await turnosPorAprobar(db, { nombre, desde: msDeMadrid(primero, '00:00'), hasta: msDeMadrid(finMes, '00:00') });
+  for (const t of apartados) {
+    const d = dia(fechaMadrid(t.ts));
+    const min = Math.round(t.min);
+    d.por_aprobar = true;
+    d.por_aprobar_min = (d.por_aprobar_min || 0) + min;
+    d.minutos = Math.max(0, d.minutos - min);
+  }
   // Un día que tocaba trabajar sin ningún fichaje (hoy aún puede llegar).
   for (const d of porDia.values()) d.sin_fichar = d.horario_min > 0 && !d.tramos.length && d.fecha < hoy;
 
   const fichajes = (await db.execute({
-    sql: `SELECT id, tipo, fecha, hora, corregido FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
+    // SELECT *: por_aprobar es una columna añadida después; puede no estar.
+    sql: `SELECT * FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
           AND fecha >= ? AND fecha <= ? ORDER BY timestamp`,
     args: [nombre, primero, ultimo],
-  })).rows.map((f) => ({ id: Number(f.id), tipo: f.tipo, fecha: f.fecha, hora: String(f.hora).slice(0, 5), corregido: Number(f.corregido) === 1 }));
+  })).rows.map((f) => ({ id: Number(f.id), tipo: f.tipo, fecha: f.fecha, hora: String(f.hora).slice(0, 5), corregido: Number(f.corregido) === 1, por_aprobar: estaPorAprobar(f) }));
+  // También el día de una marca suelta por aprobar (sin turno que apartar todavía).
+  for (const f of fichajes) if (f.por_aprobar && porDia.has(f.fecha)) porDia.get(f.fecha).por_aprobar = true;
 
   let solicitudes = [];
   try {
@@ -74,6 +87,7 @@ export async function misHoras(db, { nombre, mes, ahora = Date.now() }) {
 
   const fila = centro ? (await horasDelMes(db, { mes, centro, ahora })).filas.find((f) => f.nombre.trim().toLowerCase() === nombre.trim().toLowerCase()) : null;
   const resumen = {
+    por_aprobar_h: Math.round(apartados.reduce((n, t) => n + t.min, 0) / 6) / 10,
     contrato_semanal_h: fila?.contrato_semanal_h || 0, esperado_h: fila?.esperado_h || 0, horario_h: fila?.horario_h || 0,
     trabajado_h: fila?.trabajado_h || 0, diferencia_h: fila?.diferencia_h || 0, ausencias_dias: fila?.ausencias_dias || 0,
     hasta: primero <= fechaMadrid(ahora - 86400_000) ? (fechaMadrid(ahora - 86400_000) < ultimo ? fechaMadrid(ahora - 86400_000) : ultimo) : '',
