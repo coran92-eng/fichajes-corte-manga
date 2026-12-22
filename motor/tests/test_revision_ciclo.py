@@ -229,3 +229,11 @@ def test_la_peticion_se_conserva_si_no_se_puede_ni_apuntar_el_fallo(base, dot):
     with pytest.raises(RuntimeError, match="503"):  # con la app caída la pasada acaba en rojo
         pasar(Caida(base), dot)
     assert len(base.ejecutar("SELECT * FROM horario_solicitudes")) == 1
+
+
+def test_la_semana_en_marcha_sin_publicar_si_se_puede_generar(base, dot, monkeypatch):
+    # AHORA es martes 22 dic: la semana del 21 ya ha empezado, pero si no está publicada gerencia aún
+    # puede necesitar generarla (por ejemplo, si falló el domingo).
+    sin_solver(monkeypatch)
+    en_marcha = date(2026, 12, 21)
+    assert pasar(base, dot, generar=en_marcha) == [f"generado {en_marcha}"]

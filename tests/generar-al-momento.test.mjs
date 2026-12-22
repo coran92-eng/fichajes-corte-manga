@@ -244,3 +244,21 @@ test('reabrir con el plazo ya pasado (semana generada «al momento»): se elige 
   await db.execute({ sql: "UPDATE horario_semanas SET estado = 'generada', cierra_en = ? WHERE lunes = ?", args: [Date.UTC(2026, 10, 29, 22, 59), L] });
   assert.equal((await reabrir()).statusCode, 409);
 });
+
+// Revisión del 22 dic 2026: rehacer una semana publicada pondría turnos nuevos encima de los que el equipo ya tiene.
+test('una semana ya publicada no se vuelve a generar: se dice al momento y no se apunta', async () => {
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen, actualizado_en) VALUES (?, '2027-01-11', 0, 0, 'publicada', '{}', 0)", args: [CM] });
+  const res = await generar();
+  assert.equal(res.statusCode, 409);
+  assert.match(res.body.error, /publicada/);
+  assert.deepEqual(await cola(), []);
+  assert.equal(llamadas.length, 0);
+});
+
+test('una semana que ya ha pasado entera no se genera; la que está en marcha, sí', async () => {
+  // T0 es el lunes 21 dic 2026 a las 00:00 de Madrid: la semana del 14 ya pasó; la del 21 empieza hoy.
+  const pasada = await generar('2026-12-14');
+  assert.equal(pasada.statusCode, 409);
+  assert.match(pasada.body.error, /ya ha pasado/);
+  assert.equal((await generar('2026-12-21')).statusCode, 202);
+});

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fichaje-v79';
+const CACHE_NAME = 'fichaje-v80';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -9,7 +9,7 @@ const urlsToCache = [
   '/turno-olvidado.js',
   // Lo demás que la pantalla de fichar necesita para arrancar sin cobertura. La dirección de app.js
   // va con su ?v= tal cual la pide index.html (tests/precache.test.mjs lo comprueba).
-  '/app.js?v=31',
+  '/app.js?v=32',
   '/inicio-equipo.js',
   '/sw-update.js',
   '/config.json',

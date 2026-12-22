@@ -761,6 +761,15 @@ async function reabrirPlazo(db, q, d) {
 async function lanzarMotor(db, q, d) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
   const centro = q.centro || 'Corte de Manga';
+  // Revisión del 22 dic 2026: rehacer una semana publicada pondría turnos nuevos encima de los que el equipo
+  // ya tiene, y una que ya ha pasado no tiene sentido. El motor también lo rechaza; aquí se dice al momento.
+  const sem = (await db.execute({
+    sql: 'SELECT estado FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?', args: [centro, q.lunes],
+  })).rows[0];
+  if (String(sem?.estado) === 'publicada') {
+    return [409, { error: 'Esa semana ya está publicada: no se vuelve a generar. Los cambios se hacen a mano en el horario.' }];
+  }
+  if (sumarDiasIso(q.lunes, 6) < fechaMadrid(d.ahora())) return [409, { error: 'Esa semana ya ha pasado.' }];
   await db.execute({
     sql: 'INSERT OR REPLACE INTO horario_solicitudes (centro, lunes, accion, creado_en) VALUES (?, ?, ?, ?)',
     args: [centro, q.lunes, q.accion, d.ahora()],

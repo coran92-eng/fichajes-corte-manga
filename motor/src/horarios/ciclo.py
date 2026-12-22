@@ -107,13 +107,18 @@ def _generar(bd: Bd, centro: str, lunes: date, avisar, dotacion_json, limite_seg
 def _atender(bd: Bd, centro: str, lunes: date, accion: str, ahora: datetime, avisar, dotacion_json,
              limite_segundos: float) -> str | None:
     """Abre o genera una semana pedida a mano. Devuelve lo hecho, o None si no se ha podido."""
-    # Rehacer una semana publicada o ya empezada pondría turnos nuevos encima de los que el equipo ya tiene.
+    # Rehacer una semana publicada pondría turnos nuevos encima de los que el equipo ya tiene; una que ya
+    # ha pasado entera no tiene sentido. La que está en marcha y sin publicar sí se puede generar (por
+    # ejemplo, si falló el domingo), pero ya no se le abre plazo.
     estado, resumen = _semana(bd, centro, lunes)
+    hoy = ahora.astimezone(MADRID).date()
     motivo = None
     if estado == "publicada":
         motivo = "esa semana ya está publicada: no se vuelve a hacer. Los cambios se hacen a mano"
-    elif lunes < ahora.astimezone(MADRID).date():
-        motivo = "esa semana ya ha empezado: no se vuelve a hacer. Los cambios se hacen a mano"
+    elif lunes + timedelta(days=6) < hoy:
+        motivo = "esa semana ya ha pasado: no se vuelve a hacer"
+    elif accion == "abrir" and lunes <= hoy:
+        motivo = "esa semana ya ha empezado: no se le puede abrir el plazo"
     if motivo:
         avisar({"tipo": "error", "centro": centro, "lunes": lunes.isoformat(), "error": motivo})
         return None
