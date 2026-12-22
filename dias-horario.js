@@ -10,6 +10,10 @@
         return `<button class="${clase}" type="button" data-accion="horas" data-quien="${esc(d.empleado)}" data-fecha="${esc(d.fecha)}" data-min="${min}">${texto}</button>`;
     }
 
+    /** Lo fichado al cuarto de hora: «Contar 6 h» son 6 horas, no 6:02. */
+    const redondo = (min) => Math.round(min / 15) * 15;
+    const contar = (d, clase) => boton(d, clase, `Contar ${(redondo(d.fichado_min) / 60).toLocaleString('es-ES')} h`, redondo(d.fichado_min));
+
     /** { que, detalle, acciones } en HTML ya escapado. */
     function describir(d) {
         const quien = `${esc(d.empleado)} · ${ddmm(d.fecha)}`;
@@ -30,11 +34,11 @@
         if (d.tipo === 'diferencia') {
             return { que: `${quien}: fichó ${horas(d.fichado_min)} y su turno era de ${horas(d.horario_min)}`,
                 detalle: `Turno ${esc(d.horario)} · fichado ${esc(d.fichado)}${local}. Cuenta el turno.`,
-                acciones: boton(d, 'verde', 'Dejar el turno', '') + boton(d, 'gris', `Contar ${horas(d.fichado_min)}`, d.fichado_min) + otras };
+                acciones: boton(d, 'verde', 'Dejar el turno', '') + contar(d, 'gris') + otras };
         }
         return { que: `${quien}: fichó ${horas(d.fichado_min)} sin tener turno`,
             detalle: `Fichado ${esc(d.fichado)}${d.ausencia ? ` · ese día tenía ${esc(AUSENCIA[d.ausencia] || d.ausencia)}` : ''}${local}. No cuentan hasta que decidas.`,
-            acciones: boton(d, 'verde', `Contar ${horas(d.fichado_min)}`, d.fichado_min) + boton(d, 'rojo', 'No cuentan', 0) + otras };
+            acciones: contar(d, 'verde') + boton(d, 'rojo', 'No cuentan', 0) + otras };
     }
 
     async function pedir(metodo, url, cuerpo) {

@@ -89,7 +89,7 @@ function pintar() {
     $('bolsaCard').classList.toggle('hidden', !datos.bolsa);
     if (datos.bolsa) pintarBolsa($('bolsa'), datos.bolsa, { gerencia: false, empleado: true, alCambiar: cargar, aviso: toast });
     $('nota').textContent = (s.hasta
-        ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias} días de ausencia, que no cuentan` : ''}.`
+        ? `Cuentas hasta el ${fechaBonita(s.hasta)}${s.contrato_semanal_h ? ` · contrato de ${num(s.contrato_semanal_h)} h a la semana` : ''}${s.ausencias_dias ? ` · ${s.ausencias_dias === 1 ? '1 día de ausencia, que no cuenta' : `${s.ausencias_dias} días de ausencia, que no cuentan`}` : ''}.`
         : 'Este mes aún no tiene días cerrados.') + (porHorario ? ' Cuentan las horas de tu horario, aunque fiches antes o después.' : '') + saldo;
 
     const dias = [...datos.dias].reverse();

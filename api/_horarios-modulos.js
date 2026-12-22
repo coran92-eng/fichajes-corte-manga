@@ -1115,9 +1115,9 @@ export async function atenderModulo(db, req, res, deps = {}) {
     try { informe = await horasDelMes(db, { mes: q.mes, centro: q.centro, ahora: d.ahora() }); }
     catch (e) { return responder([400, { error: e.message }]); }
     if (!gerencia) {
-      const ver = ['nombre', 'rol', 'horario_h', 'trabajado_h', 'turnos_abiertos', 'por_aprobar_h', 'visitante', 'local_origen'];
+      const ver = ['nombre', 'rol', 'horario_h', 'trabajado_h', 'fichado_h', 'turnos_abiertos', 'por_aprobar_h', 'visitante', 'local_origen'];
       return responder([200, {
-        mes: informe.mes, centro: informe.centro, desde: informe.desde, hasta: informe.hasta, cerrado: informe.cerrado,
+        mes: informe.mes, centro: informe.centro, desde: informe.desde, hasta: informe.hasta, cerrado: informe.cerrado, por_horario: informe.por_horario,
         filas: informe.filas.map((f) => Object.fromEntries(ver.filter((k) => k in f).map((k) => [k, f[k]]))),
       }]);
     }

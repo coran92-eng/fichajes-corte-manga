@@ -64,7 +64,7 @@
             <div style="border:2px solid #f59e0b;border-radius:12px;padding:10px;margin-bottom:12px">
                 <b style="font-size:14px">Declarado por ${esc(b.nombre)}, para revisar (${pend.length})</b>
                 ${pend.map((d) => `<div class="bolsa-mov" style="flex-wrap:wrap">
-                    <div class="q"><b>${esc(lineaDecl(d))}</b>${d.nota ? `<small style="color:#1f2937">«${esc(d.nota)}»</small>` : ''}<small>${esc([deDonde(d), evidencia(d)].filter(Boolean).join(' '))}</small>
+                    <div class="q" style="flex-basis:100%"><b>${esc(lineaDecl(d))}</b>${d.nota ? `<small style="color:#1f2937">«${esc(d.nota)}»</small>` : ''}<small>${esc([deDonde(d), evidencia(d)].filter(Boolean).join(' '))}</small>
                     ${d.cubierto_por_saldo ? '<small style="color:#b91c1c">Ojo: es anterior a su saldo de partida; si lo apruebas, contaría dos veces.</small>' : ''}</div>
                     <div style="display:flex;gap:6px;align-items:center">
                         <input type="number" step="0.25" min="0.5" max="16" value="${d.horas}" data-horas="${d.id}" style="width:70px;font:inherit;padding:6px;border:1px solid #d1d5db;border-radius:8px" aria-label="Horas">
@@ -74,7 +74,7 @@
             </div>` : '';
         const bloqueMio = empleado ? `
             <div style="margin:12px 0">
-                ${decl.length ? `<b style="font-size:14px">Lo que has declarado</b>${decl.map((d) => `<div class="bolsa-mov"><div class="q"><b>${esc(lineaDecl(d))}</b>
+                ${decl.length ? `<b style="font-size:14px">Lo que has declarado</b>${decl.map((d) => `<div class="bolsa-mov" style="flex-wrap:wrap;justify-content:flex-start"><div class="q" style="flex-basis:100%"><b>${esc(lineaDecl(d))}</b>
                     <small>${esc([d.estado === 'aprobada' && d.horas_aprobadas !== d.horas ? `Aprobadas ${n(d.horas_aprobadas)}.` : '', deDonde(d), d.nota_gerencia || d.nota || ''].filter(Boolean).join(' '))}</small></div>${chip(d.estado)}${d.estado === 'pendiente' ? `<button class="bolsa-quitar" type="button" data-retirar="${d.id}">Quitar</button>` : ''}</div>`).join('')}` : ''}
                 <button class="bolsa-btn" type="button" data-abrir-declarar style="width:100%;margin-top:8px;padding:11px">Meter mis festivos de antes de la app</button>
                 <form class="bolsa-form" data-form="declarar" style="display:none">
