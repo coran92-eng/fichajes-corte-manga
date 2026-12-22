@@ -6,6 +6,7 @@ const ddmm = (f) => { const [, m, d] = String(f || '').split('-'); return d && m
 const euros = (n) => `${Number(n) >= 0 ? '+' : '−'}${Math.abs(Number(n) || 0).toFixed(2).replace('.', ',')} €`;
 const haceHoras = (ts) => { const h = Math.round((Date.now() - Number(ts)) / 3600000); return h < 1 ? 'hace menos de 1 h' : `hace ${h} h`; };
 const TURNO = { manana: 'mañana', tarde: 'tarde' };
+const TIPO_FICHAJE = { entrada: 'entrada', salida: 'salida', inicio_descanso: 'inicio de descanso', fin_descanso: 'fin de descanso' };
 
 function toast(texto) {
     const t = document.getElementById('toast');
@@ -166,6 +167,12 @@ function pintar(h) {
     document.getElementById('fecha').textContent = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
     const bloques = [];
 
+    const hora = (ts) => new Date(ts).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    bloques.push(tarjeta('Fichajes sin conexión por aprobar', (h.sinConexion || []).map((f) => item(
+        `${esc(f.empleado)} · ${esc(TIPO_FICHAJE[f.tipo] || f.tipo)} del ${ddmm(f.fecha)} a las ${esc(String(f.hora).slice(0, 5))}`,
+        `${esc(f.centro || 'Sin local')}${f.llegado_en ? ` · llegó el ${hora(f.llegado_en)}` : ''} · ${esc(f.por_que)}`,
+        `<button class="verde" data-accion="fichaje-si" data-id="${f.id}">Aprobar</button><button class="rojo" data-accion="fichaje-no" data-id="${f.id}" data-quien="${esc(f.empleado)}">Rechazar</button>`))));
+
     bloques.push(tarjeta('Correcciones de fichaje', h.correcciones.map((c) => {
         const que = c.tipo_solicitud === 'crear' ? 'añadir' : c.tipo_solicitud === 'eliminar' ? 'quitar' : 'cambiar';
         const horas = c.hora_original && c.hora_propuesta ? `${esc(String(c.hora_original).slice(0, 5))} → ${esc(String(c.hora_propuesta).slice(0, 5))}`
@@ -298,6 +305,13 @@ async function accion(b) {
         const nota = a === 'rechazar' ? (prompt('¿Por qué? (lo verá la persona, opcional)') ?? null) : '';
         if (nota === null) { b.disabled = false; return; }
         r = await api('PUT', '/api/solicitudes', { id: b.dataset.id, estado: a === 'aprobar' ? 'aprobada' : 'rechazada', nota_admin: nota });
+    } else if (a === 'fichaje-si') {
+        r = await api('PUT', '/api/fichajes', { id: Number(b.dataset.id), accion: 'aprobar' });
+    } else if (a === 'fichaje-no') {
+        // Se borra: el cuadro de texto hace de confirmación y «Cancelar» no toca nada.
+        const motivo = prompt(`¿Rechazar y borrar este fichaje de ${b.dataset.quien}? Escribe el motivo (lo verá la persona).`);
+        if (!motivo?.trim()) { if (motivo !== null) toast('Escribe el motivo para rechazarlo.'); b.disabled = false; return; }
+        r = await api('PUT', '/api/fichajes', { id: Number(b.dataset.id), accion: 'rechazar', motivo: motivo.trim() });
     } else if (a === 'validar') {
         if (!confirm(`¿Validar y publicar la semana del ${ddmm(b.dataset.lunes)}? A cada uno le llegará su horario.`)) { b.disabled = false; return; }
         r = await api('PUT', '/api/horarios', { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' });
@@ -316,7 +330,12 @@ async function accion(b) {
             if (!r.ok) break;
         }
     }
-    if (!r.ok) { toast(r.datos.error || 'No se ha podido hacer.'); b.disabled = false; return; }
+    if (!r.ok) {
+        toast(r.datos.error || 'No se ha podido hacer.');
+        b.disabled = false;
+        if (a.startsWith('fichaje')) cargar();   // p. ej. otro ya lo resolvió
+        return;
+    }
     toast('Hecho');
     cargar();
 }

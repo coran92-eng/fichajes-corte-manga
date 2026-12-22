@@ -26,6 +26,13 @@ export const DIA_AVISO_NOMINAS = 25;
 /** «Hasta» de una ausencia sin fecha de vuelta. */
 const HASTA_ABIERTA = '9999-12-31';
 
+/**
+ * Fichajes sin conexión sin probar (columna por_aprobar, 22 dic 2026): no cuentan hasta que gerencia
+ * los aprueba. Una corrección aprobada o un arreglo a mano (corregido) ya es esa aprobación.
+ */
+export const estaPorAprobar = (f) => Number(f.por_aprobar) === 1 && Number(f.corregido) !== 1;
+export const SQL_POR_APROBAR = 'por_aprobar = 1 AND COALESCE(corregido, 0) = 0';
+
 const norm = (s) => String(s || '').trim().toLowerCase();
 const r1 = (x) => Math.round(x * 10) / 10;
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
@@ -39,7 +46,9 @@ const diasEntre = (a, b) => Math.round((utc(b) - utc(a)) / DIA);
  * Turnos que empiezan en [desde, hasta), emparejados por PERSONA aunque entre en un local y salga en
  * otro (quien cubre un turno fuera, o una salida corregida que lleva el local de casa). Cada turno es
  * del local donde se entró; si la entrada se añadió a mano y la salida no, del de la salida.
- * @returns {Promise<Map<string, {nombre, porCentro: Map<string, {centro, trabajadoMin, turnos, turnosAbiertos}>}>>}
+ * Un turno con la entrada, la salida o un descanso por aprobar no suma en trabajadoMin: va aparte.
+ * @returns {Promise<Map<string, {nombre, porCentro: Map<string, {centro, trabajadoMin, turnos, turnosAbiertos,
+ *   porAprobarMin, porAprobarTurnos}>, porAprobar: {ts, min}[]}>>}
  */
 async function turnosPorPersona(db, { desde, hasta }) {
   // SELECT *: `corregido` es una columna añadida después; puede no estar.
@@ -51,26 +60,36 @@ async function turnosPorPersona(db, { desde, hasta }) {
   for (const f of r.rows) {
     const k = norm(f.empleado);
     if (!porPersona.has(k)) porPersona.set(k, { nombre: f.empleado, eventos: [] });
-    porPersona.get(k).eventos.push({ tipo: f.tipo, ts: Number(f.timestamp), centro: String(f.centro || '').trim(), corregido: Number(f.corregido) === 1 });
+    porPersona.get(k).eventos.push({ tipo: f.tipo, ts: Number(f.timestamp), centro: String(f.centro || '').trim(), corregido: Number(f.corregido) === 1, dudoso: estaPorAprobar(f) });
   }
   const salida = new Map();
   for (const [k, { nombre, eventos }] of porPersona) {
     const porCentro = new Map();
-    let entrada = null, descanso = null, descansoMin = 0;
+    const porAprobar = [];
+    let entrada = null, descanso = null, descansoMin = 0, dudoso = false;
     const cerrar = (fin) => {
       if (entrada == null) return;
       if (entrada.ts >= desde && entrada.ts < hasta) {
         const centro = fin && entrada.corregido && !fin.corregido ? fin.centro : entrada.centro;
         const c = norm(centro);
-        if (!porCentro.has(c)) porCentro.set(c, { centro, trabajadoMin: 0, turnos: 0, turnosAbiertos: 0 });
+        if (!porCentro.has(c)) porCentro.set(c, { centro, ...sinHoras() });
         const res = porCentro.get(c);
+        const pendiente = dudoso || entrada.dudoso || !!fin?.dudoso;
+        const min = fin == null ? 0 : Math.max(0, (fin.ts - entrada.ts) / 60000 - descansoMin);
         if (fin == null) res.turnosAbiertos++;
-        else { res.turnos++; res.trabajadoMin += Math.max(0, (fin.ts - entrada.ts) / 60000 - descansoMin); }
+        else res.turnos++;
+        if (pendiente) {
+          res.porAprobarMin += min;
+          res.porAprobarTurnos++;
+          porAprobar.push({ ts: entrada.ts, min });
+        } else res.trabajadoMin += min;
       }
-      entrada = null; descanso = null; descansoMin = 0;
+      entrada = null; descanso = null; descansoMin = 0; dudoso = false;
     };
     for (const e of eventos) {
       if (entrada != null && e.ts - entrada.ts > TURNO_MAX_MS) cerrar(null);
+      // Un descanso por aprobar deja pendiente el turno entero (la entrada y la salida se miran al cerrar).
+      if (entrada != null && (e.tipo === 'inicio_descanso' || e.tipo === 'fin_descanso')) dudoso ||= e.dudoso;
       if (e.tipo === 'entrada') { cerrar(null); entrada = e; }
       else if (e.tipo === 'salida') {
         if (descanso != null) { descansoMin += (e.ts - descanso) / 60000; descanso = null; }
@@ -79,18 +98,29 @@ async function turnosPorPersona(db, { desde, hasta }) {
       else if (e.tipo === 'fin_descanso' && descanso != null) { descansoMin += (e.ts - descanso) / 60000; descanso = null; }
     }
     cerrar(null);
-    if (porCentro.size) salida.set(k, { nombre, porCentro });
+    if (porCentro.size) salida.set(k, { nombre, porCentro, porAprobar });
   }
   return salida;
 }
 
+const sinHoras = () => ({ trabajadoMin: 0, turnos: 0, turnosAbiertos: 0, porAprobarMin: 0, porAprobarTurnos: 0 });
+
 /** Suma de varios locales, redondeando los minutos al final. */
 function sumaTurnos(partes) {
-  const t = { trabajadoMin: 0, turnos: 0, turnosAbiertos: 0 };
-  for (const p of partes) { t.trabajadoMin += p.trabajadoMin; t.turnos += p.turnos; t.turnosAbiertos += p.turnosAbiertos; }
+  const t = sinHoras();
+  for (const p of partes) for (const k in t) t[k] += p[k];
   t.trabajadoMin = Math.round(t.trabajadoMin);
+  t.porAprobarMin = Math.round(t.porAprobarMin);
   return t;
 }
+
+/** Lo que una persona tiene por aprobar en los turnos que empiezan en [desde, hasta): [{ts, min}]. */
+export async function turnosPorAprobar(db, { nombre, desde, hasta }) {
+  return (await turnosPorPersona(db, { desde, hasta })).get(norm(nombre))?.porAprobar || [];
+}
+
+/** Las horas apartadas de una fila; solo si hay algo. */
+const apartadas = (t) => (t.porAprobarTurnos ? { por_aprobar_h: r1(t.porAprobarMin / 60), por_aprobar_turnos: t.porAprobarTurnos } : {});
 
 /**
  * Horas trabajadas en un local, por persona, de los turnos que empiezan en [desde, hasta).
@@ -301,7 +331,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
         nombre, rol, centro, contrato_semanal_h: 0, contrato_mes_h: 0, esperado_h: 0, horario_h: 0,
         trabajado_h: r1(t.trabajadoMin / 60), diferencia_h: 0, turnos: t.turnos, turnos_abiertos: t.turnosAbiertos,
         ausencias_dias: 0, ausencias: [], sin_ficha: false, por_encima_h: 0, por_encima_tipo: '',
-        visitante: true, local_origen: casa.get(k),
+        visitante: true, local_origen: casa.get(k), ...apartadas(t),
       });
       continue;
     }
@@ -337,6 +367,7 @@ export async function horasDelMes(db, { mes, centro, ahora = Date.now() }) {
       sin_ficha: !ficha,
       por_encima_h: porEncima.get(k)?.horas || 0,
       por_encima_tipo: porEncima.get(k)?.tipo || '',
+      ...apartadas(t),
       // Ya incluidas en trabajado_h: el desglose de lo que hizo en otros locales.
       ...(fuera.length ? { otros_locales: fuera.map((p) => ({ centro: p.centro, trabajado_h: r1(p.trabajadoMin / 60) })) } : {}),
     });
@@ -368,6 +399,12 @@ export function aCsv(informe) {
       f.por_encima_h ? coma(f.por_encima_h) : '', f.por_encima_h ? f.por_encima_tipo : '', origen].map(celda).join(';'));
   }
   lineas.push('', celda(`Del ${informe.desde} al ${informe.hasta}${informe.cerrado ? '' : ' (mes sin cerrar)'}`));
+  // Las visitas ya están en la fila de su local (salvo que solo se vean aquí).
+  const pendientes = informe.filas.filter((f) => f.por_aprobar_turnos);
+  if (pendientes.length) {
+    const total = r1(pendientes.filter((f) => !f.visitante).reduce((n, f) => n + f.por_aprobar_h, 0));
+    lineas.push(celda(`Por aprobar (no sumadas): ${coma(total)} h — ${pendientes.map((f) => `${f.nombre} ${coma(f.por_aprobar_h)} h${f.visitante ? ' (visita)' : ''}`).join(', ')}. Apruébalas en «Hoy».`));
+  }
   if (informe.semana_pendiente) {
     const [, m, d] = informe.semana_pendiente.split('-');
     lineas.push(celda(`Falta la semana del ${d}/${m}: aún no ha terminado.`));
@@ -393,12 +430,13 @@ export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
 
   const centros = (await db.execute("SELECT DISTINCT centro FROM empleados WHERE TRIM(centro) <> ''")).rows.map((r) => r.centro);
   const fuera = [];
-  let abiertos = 0;
+  let abiertos = 0, porAprobar = 0;
   for (const centro of centros) {
     const inf = await horasDelMes(db, { mes, centro, ahora });
     for (const f of inf.filas) {
       if (f.visitante) continue; // ya cuenta en la fila de su local
       abiertos += f.turnos_abiertos;
+      porAprobar += f.por_aprobar_h || 0;
       if ((f.contrato_semanal_h > 0 || f.trabajado_h > 0) && Math.abs(f.diferencia_h) >= 1) fuera.push(f);
     }
   }
@@ -407,6 +445,7 @@ export async function revisarNominas(db, ahora = Date.now(), deps = {}) {
   const partes = [];
   if (fuera.length) partes.push(`Fuera de contrato: ${nombres}${fuera.length > 4 ? ` y ${fuera.length - 4} más` : ''}.`);
   else partes.push('Todos dentro de su contrato.');
+  if (porAprobar) partes.push(`${coma(r1(porAprobar))} h por aprobar (no sumadas): decídelo en «Hoy» antes de mandarlo.`);
   if (abiertos) partes.push(`${abiertos} ${abiertos === 1 ? 'turno sin cerrar' : 'turnos sin cerrar'}: arréglalos antes de mandarlo.`);
   const r = await avisarGerencia(db, {
     nivel: 'momento', tipo: 'nominas', centro: '', clave, url: '/nominas.html',
@@ -450,7 +489,7 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
     const t = sumaTurnos(partes);
     const hechas = r1(t.trabajadoMin / 60);
     const toca = deFuera ? 0 : r1(horasQueTocan(semanal, dias, ausenciasContadas(ausentes.get(k) || [], primero, ultimo)));
-    if (!hechas && !toca) continue;
+    if (!hechas && !toca && !t.porAprobarTurnos) continue;
     let l;
     if (deFuera) l = `${nombre}: ${coma(hechas)} h de visita (su local es ${casa.get(k)})`;
     else {
@@ -459,6 +498,7 @@ export async function lineasSemana(db, { desde, hasta, centro }) {
       if (Math.abs(dif) >= 0.5) l += ` (${horasTexto(dif)})`;
       for (const p of partes) if (casa.get(k) && p.centro && norm(p.centro) !== c && p.trabajadoMin > 0) l += ` · ${coma(r1(p.trabajadoMin / 60))} h en ${p.centro}`;
     }
+    if (t.porAprobarTurnos) l += ` · ${coma(r1(t.porAprobarMin / 60))} h por aprobar`;
     if (t.turnosAbiertos) l += ` · ${t.turnosAbiertos} sin cerrar`;
     lineas.push(l);
   }

@@ -1,6 +1,7 @@
 /**
  * «Hoy»: la pantalla de inicio de gerencia. Solo lo que espera una decisión,
  * cada cosa con lo necesario para resolverla desde ahí mismo:
+ *  - fichajes sin conexión por aprobar (de cualquier día),
  *  - correcciones de fichaje pendientes,
  *  - semanas de horario generadas sin validar,
  *  - turnos sin cerrar (más de 12 h desde la última marca, sin salida),
@@ -19,6 +20,7 @@ import { cambiosPorAprobar } from './_cambios.js';
 import { declaracionesPorRevisar } from './_festivos.js';
 import { propinasPorValidar } from './_propinas.js';
 import { fechaMadrid } from './_reloj.js';
+import { SQL_POR_APROBAR } from './_nominas.js';
 
 const HORA = 3600_000;
 const DIA = 24 * HORA;
@@ -47,6 +49,21 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
   const hoy = fechaMadrid(ahora);
   const ayer = fechaMadrid(ahora - DIA);
   const visto = (tipo) => `NOT EXISTS (SELECT 1 FROM hoy_vistos v WHERE v.tipo = '${tipo}' AND v.ref = CAST(x.id AS TEXT))`;
+
+  // Sin límite de días y el más antiguo primero: sus horas no cuentan hasta que se decida.
+  const sinConexion = [];
+  for (const f of await filas(db, `SELECT id, empleado, centro, tipo, fecha, hora, timestamp FROM fichajes
+      WHERE ${SQL_POR_APROBAR} ORDER BY timestamp`)) {
+    // Cuándo llegó y qué faltó quedaron en la auditoría al recibirlo.
+    let envio = {};
+    const a = (await filas(db, `SELECT payload FROM evento_auditoria WHERE tipo_evento = 'FICHAJE_SIN_CONEXION' AND entidad_id = ?`, [String(f.id)]))[0];
+    try { envio = JSON.parse(a?.payload || '{}'); } catch { /* auditoría ilegible */ }
+    sinConexion.push({
+      ...f, id: Number(f.id), timestamp: Number(f.timestamp), llegado_en: Number(envio.enviado) || 0,
+      por_que: envio.codigo_del_bar === false ? 'Sin un código del bar válido para esa hora.'
+        : 'Ni la wifi del local ni la ubicación prueban que estuviera allí.',
+    });
+  }
 
   const correcciones = await filas(db, `SELECT id, empleado, centro, tipo_solicitud, tipo_fichaje, fecha, hora_original,
       hora_propuesta, motivo, creado_en FROM solicitudes WHERE estado = 'pendiente' ORDER BY creado_en`);
@@ -126,6 +143,7 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
   const sinPin = mio(sinPinFilas).map((e) => e.nombre);
   const sinFicha = mio(sinFichaFilas).map((e) => e.nombre);
   const vista = {
+    sinConexion: mio(sinConexion),
     correcciones: mio(correcciones), semanas: mio(semanas), horariosManuales: mio(horariosManuales), sinCerrar: mio(sinCerrar),
     cajas: mio(cajas), incidencias: mio(incidencias), tareas: mio(tareas), paraRevisar: mio(paraRevisar),
     cambios: mio(cambios), declaraciones: mio(declaraciones), propinas: mio(propinas),
