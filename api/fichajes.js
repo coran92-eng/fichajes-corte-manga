@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { getDbClient } from "./_db.js";
 import {
   initSchema, getCentroCfg, esRedAutorizada, ipDeReq, huellaRed, auditar, distanciaMetros,
@@ -21,11 +20,10 @@ const listaCsv = txt => String(txt || '').split(',').map(x => x.trim()).filter(B
 
 const TIPOS_FICHAJE = ['entrada', 'salida', 'inicio_descanso', 'fin_descanso'];
 
-// Los locales que ofrece la app (los mismos que usan las pantallas).
-const CENTROS_APP = (() => {
-  try { return JSON.parse(readFileSync(new URL('../config.json', import.meta.url), 'utf8')).centros || []; }
-  catch { return []; }
-})();
+// Los locales que ofrece la app: los mismos que config.json (tests/funciones-vercel.test.mjs lo comprueba).
+// Escritos aquí y no leídos del archivo: Vercel convierte estas funciones a CommonJS e «import.meta» las
+// tumba enteras al arrancar (22 dic 2026: fichar dio error 500 en producción).
+const CENTROS_APP = ['Corte de Manga', 'La Sastreria BCN', 'La Sastreria MDR'];
 
 /**
  * ¿Es un local de verdad? Un centro inventado no tendría wifi ni código que pedir: se ficharía desde
