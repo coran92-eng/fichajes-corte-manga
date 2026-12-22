@@ -216,3 +216,17 @@ test('cierre de mes, CSV, «Mis horas», panel y resumen semanal: lo pendiente v
   const aviso = (await db.execute("SELECT texto FROM avisos_gerencia WHERE tipo = 'nominas'")).rows[0];
   assert.match(aviso.texto, /14 h por aprobar/);
 });
+
+test('rechazar una entrada avisa de que su salida se queda suelta; aprobar sale en el registro de cambios', async () => {
+  const { exportarRegistro } = await import('../api/_registro.js');
+  const t0 = Date.now() - 6 * 3600_000;
+  const ent = await sinRed({ id_cliente: 'suelta-1', tipo: 'entrada', timestamp: t0 }, 'Cyrus', 'h2');
+  const sal = await sinRed({ id_cliente: 'suelta-2', tipo: 'salida', timestamp: t0 + 3600_000 }, 'Cyrus', 'h2');
+  assert.equal((await decidir({ id: sal.body.id, accion: 'aprobar' })).body.aviso, undefined);
+  const r = await decidir({ id: ent.body.id, accion: 'rechazar', motivo: 'No estabas' });
+  assert.equal(r.statusCode, 200);
+  assert.match(r.body.aviso, /sin entrada/);
+  const dia = (ms) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Madrid' }).format(ms);
+  const x = await exportarRegistro(db, { desde: dia(t0 - 86400_000), hasta: dia(Date.now()) });
+  assert.ok(x.cambios.some((c) => c.startsWith('Cyrus') && c.includes('aprobado (fichado sin conexión)')), x.cambios.join('\n'));
+});

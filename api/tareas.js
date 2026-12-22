@@ -128,7 +128,7 @@ async function handlerPlantillas(req, res, db) {
             (familia_id, version, centro, nombre, instrucciones, bloque, rol_responsable,
              ventana_inicio, ventana_fin, tolerancia_min, tipo_evidencia, evidencia_config,
              criticidad, recurrencia, orden, activa, vigente_desde, vigente_hasta, creado_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '', ?)`,
+            VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, '', ?)`,
       args: [familia_id, centroPlantilla, String(b.nombre).trim(), b.instrucciones || '',
              b.bloque, b.rol_responsable, b.ventana_inicio, b.ventana_fin,
              Number(b.tolerancia_min ?? 30), b.tipo_evidencia, b.evidencia_config || '',

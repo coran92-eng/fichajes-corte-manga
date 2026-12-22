@@ -747,7 +747,20 @@ async function decidirPendiente(db, req, res) {
     const chatId = await telegramChatDeEmpleado(db, fila.empleado);
     if (chatId) await avisarEmpleado(chatId, `❌ ${escTelegram(texto)}`);
   }
-  return res.status(200).json({ success: true });
+  // Sin su entrada, la salida de ese turno se queda suelta: que gerencia lo sepa al momento.
+  let aviso = '';
+  if (accion === 'rechazar' && fila.tipo === 'entrada') {
+    const sig = (await db.execute({
+      sql: `SELECT tipo, fecha, hora FROM fichajes WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND tipo IN ('entrada', 'salida')
+              AND timestamp > ? AND timestamp <= ? ORDER BY timestamp LIMIT 1`,
+      args: [fila.empleado, Number(fila.timestamp), Number(fila.timestamp) + 16 * 3600000],
+    })).rows[0];
+    if (sig?.tipo === 'salida') {
+      const [, m, d] = String(sig.fecha).split('-');
+      aviso = `Rechazado. Su salida del ${d}/${m} a las ${String(sig.hora).slice(0, 5)} se queda sin entrada: arréglala en «Arreglar fichajes».`;
+    }
+  }
+  return res.status(200).json({ success: true, ...(aviso ? { aviso } : {}) });
 }
 
 export default async function handler(req, res) {

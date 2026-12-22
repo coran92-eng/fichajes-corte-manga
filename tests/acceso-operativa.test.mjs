@@ -170,3 +170,11 @@ test('caja: repetir la apertura no crea la de mañana', async () => {
   assert.equal((await abrir('Paola', { pin: '111111' }, paola())).statusCode, 409);
   assert.equal(Number((await db.execute('SELECT COUNT(*) AS n FROM caja_turnos')).rows[0].n), 1);
 });
+
+test('tareas: gerencia crea una plantilla desde cero (daba siempre error 500)', async () => {
+  const r = await llamar(tareas, { method: 'POST', query: { modulo: 'plantillas' }, headers: gerencia(),
+    body: { centro: CM, nombre: 'Limpiar la plancha', bloque: 'CIERRE', rol_responsable: 'COCINA', ventana_inicio: '22:00', ventana_fin: '23:30', tipo_evidencia: 'CHECK' } });
+  assert.ok([200, 201].includes(r.statusCode), JSON.stringify(r.body));
+  const lista = await llamar(tareas, { query: { modulo: 'plantillas', centro: CM }, headers: gerencia() });
+  assert.match(JSON.stringify(lista.body), /Limpiar la plancha/);
+});

@@ -319,6 +319,7 @@ async function accion(b) {
         const motivo = prompt(`¿Rechazar y borrar este fichaje de ${b.dataset.quien}? Escribe el motivo (lo verá la persona).`);
         if (!motivo?.trim()) { if (motivo !== null) toast('Escribe el motivo para rechazarlo.'); b.disabled = false; return; }
         r = await api('PUT', '/api/fichajes', { id: Number(b.dataset.id), accion: 'rechazar', motivo: motivo.trim() });
+        if (r.ok && r.datos.aviso) alert(r.datos.aviso);
     } else if (a === 'validar') {
         if (!confirm(`¿Validar y publicar la semana del ${ddmm(b.dataset.lunes)}? A cada uno le llegará su horario.`)) { b.disabled = false; return; }
         const pedido = { semana: semanaIso(b.dataset.lunes), centro: b.dataset.centro, estado: 'validado' };

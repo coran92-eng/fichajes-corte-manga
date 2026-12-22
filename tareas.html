@@ -383,7 +383,8 @@
     function pedirPin(subtitulo) {
         // Sin PIN solo puede actuar un encargado o gerencia: no se pide un número que no existe.
         const ficha = empleados.find(x => x.nombre === empleadoSel);
-        if (ficha && !ficha.tiene_pin) {
+        // A un empleado y al iPad el servidor no les dice quién tiene PIN: solo cuenta si dice que no.
+        if (ficha && ficha.tiene_pin === false) {
             if (esEncargado) return Promise.resolve('-');   // el servidor no lo mira: vale la sesión
             aviso('Pide a gerencia tu PIN para poder hacer esto.', 'error', 8000);
             return Promise.resolve(null);
@@ -473,7 +474,7 @@
         empleadoSel = e.nombre;
         rolSel = (e.rol || '').toLowerCase();
         pinCache = { valor: '', ts: 0, empleado: '' };
-        if (!e.tiene_pin) {
+        if (e.tiene_pin === false) {
             aviso(`${e.nombre} todavía no tiene PIN. Pídeselo al encargado para poder registrar tareas.`, 'error', 8000);
         }
         render();

@@ -106,7 +106,7 @@ function tramosDe(filas) {
 }
 
 // ── cambios ─────────────────────────────────────────────────────────────────
-const EVENTOS_DE_CAMBIO = ['CORRECCION_APLICADA', 'TURNO_CERRADO_A_MANO', 'FICHAJE_BORRADO', 'FICHAJES_REPARADOS', 'EMPLEADO_FUSIONADO'];
+const EVENTOS_DE_CAMBIO = ['CORRECCION_APLICADA', 'TURNO_CERRADO_A_MANO', 'FICHAJE_BORRADO', 'FICHAJE_APROBADO', 'FICHAJES_REPARADOS', 'EMPLEADO_FUSIONADO'];
 const norm = (s) => String(s || '').trim().toLowerCase();
 const minuto = (f) => f ? `${f.fecha} ${String(f.hora).slice(0, 5)}` : '';
 const instante = (ms) => `${fechaMadrid(ms)} ${horaMadrid(ms)}`;
@@ -168,6 +168,11 @@ async function cambiosDelRegistro(db, { desde, hasta }) {
         empleado: deQuien(p.fila.empleado, ts), centro: p.fila.centro, fichaje: p.fila.tipo, accion: 'borrado',
         antes: minuto(p.fila), cuando: ts,
         quien: cuenta || (p.por === 'deshacer' ? 'La propia persona (deshacer)' : 'Gerencia'),
+      });
+    } else if (e.tipo_evento === 'FICHAJE_APROBADO' && p.fila) {
+      anotar({
+        empleado: deQuien(p.fila.empleado, ts), centro: p.fila.centro, fichaje: p.fila.tipo, accion: 'aprobado (fichado sin conexión)',
+        antes: minuto(p.fila), despues: minuto(p.fila), cuando: ts, quien: cuenta || (p.por === 'encargado' ? 'Encargado' : 'Gerencia'),
       });
     } else if (e.tipo_evento === 'FICHAJES_REPARADOS') {
       for (const c of p.cambios || []) {
