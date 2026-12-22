@@ -1,6 +1,6 @@
 // Horas de más (Coran, 22 dic 2026): al pedir sus días, cada uno puede ofrecerse para hacer horas de más
 // esa semana (qué días, a qué horas y como mucho cuántas). Solo quien tiene tope en su ficha (lo pone
-// gerencia): jornada completa, extraordinarias; media jornada, complementarias sin pasar de 40 h.
+// gerencia): jornada completa, extraordinarias; media jornada, complementarias por debajo de 40 h.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { baseDePrueba, respuesta, peticion, crearEmpleados } from './ayuda.mjs';
@@ -133,10 +133,12 @@ test('con el plazo cerrado ya no se puede cambiar', async () => {
 });
 
 test('ficha: el tope de horas de más tiene sus límites', async () => {
-  const parcialDeMas = await ficha({ empleado: 'Paola', horas_contrato: 30, horas_mas_max: 12 });
+  // Media jornada: contrato y complementarias tienen que quedar POR DEBAJO de la jornada completa
+  // (ET art. 12.5.c): con 30 h de contrato, 10 h de más serían 40 y ya no vale; 9,5 sí.
+  const parcialDeMas = await ficha({ empleado: 'Paola', horas_contrato: 30, horas_mas_max: 10 });
   assert.equal(parcialDeMas.statusCode, 400);
-  assert.match(parcialDeMas.body.error, /40/);
-  assert.equal((await ficha({ empleado: 'Paola', horas_contrato: 30, horas_mas_max: 10 })).statusCode, 200);
+  assert.match(parcialDeMas.body.error, /por debajo de 40 h.*9,5 h/);
+  assert.equal((await ficha({ empleado: 'Paola', horas_contrato: 30, horas_mas_max: 9.5 })).statusCode, 200);
   // Jornada completa: con 9 h al día y 2 días libres seguidos no caben más de 5 h de más.
   const completaDeMas = await ficha({ empleado: 'Carlos', horas_contrato: 40, horas_mas_max: 6 });
   assert.equal(completaDeMas.statusCode, 400);
@@ -146,7 +148,7 @@ test('ficha: el tope de horas de más tiene sus límites', async () => {
   // Una app sin actualizar no manda el campo: se queda como estaba.
   assert.equal((await ficha({ empleado: 'Carlos', horas_contrato: 40 })).statusCode, 200);
   const f = await db.execute("SELECT empleado, horas_mas_max FROM horario_fichas WHERE empleado IN ('Paola', 'Carlos') ORDER BY empleado");
-  assert.deepEqual(f.rows.map((x) => [x.empleado, x.horas_mas_max]), [['Carlos', 5], ['Paola', 10]]);
+  assert.deepEqual(f.rows.map((x) => [x.empleado, x.horas_mas_max]), [['Carlos', 5], ['Paola', 9.5]]);
 });
 
 test('cierre del mes: horas por encima del contrato en el horario, por semanas', async () => {

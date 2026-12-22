@@ -4,7 +4,7 @@ contrato para cubrir huecos, antes que llamar a un extra.
 - Solo dentro de lo que marcó: días y franjas, y como mucho las horas que dijo esa semana.
 - Nunca más del tope de su ficha (lo pone gerencia). Sin tope en la ficha, no se puede ofrecer.
 - Jornada completa (40 h): horas extraordinarias; como mucho 80 al año (ET art. 35.2).
-- Media jornada: horas complementarias; contrato + complementarias nunca pasan de 40 h (ET art. 12.5).
+- Media jornada: horas complementarias; contrato + complementarias no llegan a 40 h (ET art. 12.5.c).
 - Siguen valiendo el resto de reglas: 9 h al día, 12 h de descanso y 2 días libres seguidos.
 """
 from dataclasses import replace
@@ -82,10 +82,11 @@ def test_como_mucho_lo_que_dijo_esa_semana():
     assert _horas(generar(d, limite_segundos=30)) == 42
 
 
-def test_media_jornada_nunca_pasa_de_40():
+def test_media_jornada_nunca_llega_a_40():
+    # ET art. 12.5.c: contrato más complementarias no pueden alcanzar la jornada completa.
     d = _ofrece(_uno_que_no_llega(horas=30.0, horas_mas_max=15.0), range(7))
-    assert horas_mas_permitidas(d.trabajadores[0], d) == 10
-    assert _horas(generar(d, limite_segundos=30)) == 40
+    assert horas_mas_permitidas(d.trabajadores[0], d) == 9.5
+    assert _horas(generar(d, limite_segundos=30)) == 39.5
 
 
 def test_jornada_completa_como_mucho_80_al_anio():

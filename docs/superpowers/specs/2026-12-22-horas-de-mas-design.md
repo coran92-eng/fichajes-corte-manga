@@ -24,7 +24,7 @@ pasar de 40 h; las horas se pagan (precio y forma, pendiente de la gestoría).
 |---|---|---|
 | Jornada completa (40 h) | extraordinarias; tope de ficha hasta 5 h/semana | 9 h al día × 5 días (2 libres seguidos) |
 | Extraordinarias al año | 80 h; el generador deja de dárselas al llegar | ET art. 35.2 |
-| Media jornada | complementarias; contrato + de más ≤ 40 h | ET art. 12.5 |
+| Media jornada | complementarias; contrato + de más por debajo de 40 h (como mucho 39,5) | ET art. 12.5.c |
 | 9 h al día, 12 h de descanso, 2 días libres seguidos | sin cambios | reglas de siempre |
 | Voluntario | solo quien se ofrece esa semana, y solo en lo que marcó | ET art. 35.4 |
 

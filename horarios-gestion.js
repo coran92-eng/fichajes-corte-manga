@@ -254,7 +254,7 @@ async function cargarFichas() {
             <td><input type="checkbox" data-c="cocina" ${areas.includes('cocina') ? 'checked' : ''}></td>
             <td><input type="number" min="0" max="40" step="0.5" data-c="horas_contrato" value="${f.horas_contrato}"></td>
             <td><input type="number" min="0" max="40" step="0.5" data-c="horas_max" value="${f.horas_max ?? ''}" placeholder="="></td>
-            <td><input type="number" min="0" max="20" step="0.5" data-c="horas_mas_max" value="${Number(f.horas_mas_max) || ''}" placeholder="0" title="Horas de más por semana que puede ofrecer, como mucho. Jornada completa: hasta 5 (extraordinarias). Media jornada: sin pasar de 40 h en total (complementarias)."></td>
+            <td><input type="number" min="0" max="20" step="0.5" data-c="horas_mas_max" value="${Number(f.horas_mas_max) || ''}" placeholder="0" title="Horas de más por semana que puede ofrecer, como mucho. Jornada completa: hasta 5 (extraordinarias). Media jornada: por debajo de 40 h en total (complementarias)."></td>
             <td><input type="checkbox" data-c="produccion" ${f.produccion ? 'checked' : ''}></td>
             <td><input type="checkbox" data-c="puede_abrir" ${f.puede_abrir ? 'checked' : ''}></td>
             <td><input type="checkbox" data-c="puede_cerrar" ${f.puede_cerrar ? 'checked' : ''}></td>

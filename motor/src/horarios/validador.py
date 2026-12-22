@@ -59,7 +59,7 @@ def horas_mas_permitidas(t: Trabajador, datos: DatosSemana) -> float:
 
     Solo si gerencia le ha puesto tope en la ficha y se ha ofrecido algún día. Como mucho lo que dijo esa
     semana. Jornada completa: no pasa de 80 extraordinarias en el año. Media jornada: contrato más
-    complementarias nunca pasan de 40 h (ET art. 12.5)."""
+    complementarias tienen que quedar por debajo de la jornada completa (ET art. 12.5.c): 39,5 h."""
     if t.horas_mas_max <= 0 or not any(x.trabajador_id == t.id for x in datos.disponibilidad):
         return 0.0
     tope = t.horas_mas_max
@@ -68,7 +68,7 @@ def horas_mas_permitidas(t: Trabajador, datos: DatosSemana) -> float:
     if t.horas_contrato >= MAX_SEMANA:
         tope = min(tope, MAX_HORAS_MAS_ANIO - datos.horas_mas_anio.get(t.id, 0.0))
     else:
-        tope = min(tope, MAX_SEMANA - horas_objetivo(t, datos)[1])
+        tope = min(tope, MAX_SEMANA - 0.5 - horas_objetivo(t, datos)[1])
     return math.floor(max(0.0, tope) * 2) / 2
 
 

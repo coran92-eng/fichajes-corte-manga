@@ -43,9 +43,12 @@ const RELOJ_CADA_MS = 4 * 60_000;
 
 const PREFERENCIAS = ['manana', 'tarde', 'librar', 'igual'];
 // Horas de más (Coran, 22 dic 2026). Jornada completa: extraordinarias; con 9 h al día como mucho y 2 días
-// libres seguidos, no caben más de 45 h a la semana. Media jornada: complementarias, sin pasar de 40 h.
+// libres seguidos, no caben más de 45 h a la semana. Media jornada: complementarias; contrato y
+// complementarias tienen que quedar por debajo de la jornada completa (ET art. 12.5.c): como mucho 39,5 h.
 const JORNADA_COMPLETA = 40;
 const TOPE_SEMANA_CON_EXTRAS = 45;
+const TOPE_SEMANA_PARCIAL = JORNADA_COMPLETA - 0.5;
+const horasTxt = (h) => String(h).replace('.', ',');
 const tipoHorasMas = (contrato) => (Number(contrato) >= JORNADA_COMPLETA ? 'extraordinarias' : 'complementarias');
 const AREAS = ['sala', 'cocina'];
 
@@ -489,8 +492,8 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     if (b.horas_mas_max !== undefined) {
       deMas = b.horas_mas_max === '' || b.horas_mas_max == null ? 0 : Number(b.horas_mas_max);
       if (!(deMas >= 0)) return [400, { error: 'Horas de más: pon un número de horas (0 si no puede).' }];
-      if (horas < JORNADA_COMPLETA && horas + deMas > JORNADA_COMPLETA) {
-        return [400, { error: `Media jornada: contrato y horas de más no pueden pasar de ${JORNADA_COMPLETA} h (como mucho ${JORNADA_COMPLETA - horas} h de más).` }];
+      if (horas < JORNADA_COMPLETA && horas + deMas > TOPE_SEMANA_PARCIAL) {
+        return [400, { error: `Media jornada: contrato y horas de más tienen que quedar por debajo de ${JORNADA_COMPLETA} h (como mucho ${horasTxt(Math.max(0, TOPE_SEMANA_PARCIAL - horas))} h de más).` }];
       }
       if (horas >= JORNADA_COMPLETA && horas + deMas > TOPE_SEMANA_CON_EXTRAS) {
         return [400, { error: `Jornada completa: como mucho ${TOPE_SEMANA_CON_EXTRAS - horas} h de más a la semana (9 h al día, 5 días).` }];
