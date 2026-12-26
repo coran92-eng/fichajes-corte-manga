@@ -37,6 +37,7 @@ import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovim
 import { diasPorRevisar, decidirDia, quitarDecision } from './_horas-contadas.js';
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
+import { verMisVacaciones, pedirVacaciones, anularPedida, resolverPedida, vacacionesPorAprobar, pedidasQuePisan } from './_vacaciones-equipo.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, borrarAusencia, MAX_DIAS_REGISTRO } from './_registro.js';
 
@@ -596,6 +597,7 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     // La norma es que no libren dos a la vez: se apunta igual, pero se dice con quién coincide.
     let avisos = [];
     try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
+    try { avisos.push(...await pedidasQuePisan(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo })); } catch { /* sin datos */ }
     // Encima de otra de distinto tipo: vale, pero cada día cuenta una sola vez (baja, luego compensación, luego vacaciones).
     for (const a of pisadas) {
       const gana = [tipo, a.tipo].includes('baja') ? 'baja' : 'compensación';
@@ -1200,7 +1202,27 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (req.method !== 'GET') return responder([405, { error: 'Method not allowed' }]);
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
     const anio = Number(q.anio) || Number(new Date(d.ahora()).getUTCFullYear());
-    return responder([200, await saldosDelAnio(db, { anio, centro: q.centro, ahora: d.ahora() })]);
+    const saldos = await saldosDelAnio(db, { anio, centro: q.centro, ahora: d.ahora() });
+    // Lo que ha pedido el equipo lo decide gerencia: al encargado no se le enseña.
+    if (nivelDesdeReq(req) === 'ADMIN') saldos.pedidas = await vacacionesPorAprobar(db, d.ahora(), q.centro);
+    return responder([200, saldos]);
+  }
+
+  if (q.modulo === 'mis-vacaciones') {
+    // Cada uno coge, cambia o quita las suyas con su PIN; gerencia las aprueba (Coran, 26 dic 2026).
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    const cuerpo = req.body || {};
+    if (req.method === 'POST' && q.accion === 'resolver') {
+      if (quien.rol !== 'responsable' || quien.nivel !== 'ADMIN') return responder([403, { error: 'Las vacaciones las aprueba gerencia.' }]);
+      return responder(await resolverPedida(db, cuerpo, quien.nivel, req, d, d.ahora()));
+    }
+    if (quien.rol !== 'empleado') return responder([403, { error: 'Esto es para cada persona del equipo, con su PIN.' }]);
+    if (req.method === 'GET') return responder([200, await verMisVacaciones(db, quien.nombre, d.ahora())]);
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    if (q.accion === 'pedir') return responder(await pedirVacaciones(db, quien.nombre, cuerpo, d, d.ahora()));
+    if (q.accion === 'anular') return responder(await anularPedida(db, quien.nombre, cuerpo, d.ahora()));
+    return responder([400, { error: 'Acción desconocida' }]);
   }
 
   if (q.modulo === 'cambios') {

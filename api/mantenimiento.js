@@ -47,6 +47,7 @@ export const COLUMNAS_CON_NOMBRE = [
   ['horario_huecos', 'quien'],
   ['horario_cambios', 'solicitante'],
   ['horario_cambios', 'companero'],
+  ['horario_vacaciones_pedidas', 'empleado'],
   ['horario_saldos', 'empleado', ['anio']],
   ['push_suscripciones', 'empleado'],
   ['propinas_lineas', 'empleado', ['reparto_id']],

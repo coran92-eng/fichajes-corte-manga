@@ -103,16 +103,18 @@ export async function guardarSaldo(db, b, ahora = Date.now(), req = null) {
   return [200, { ok: true }];
 }
 
-async function datosDelAnio(db, anio, nombres) {
+async function datosDelAnio(db, anio, nombres, cambio = null) {
   await prepararSaldos(db);
   await prepararBolsa(db);
   const ini = `${anio}-01-01`;
   const fin = `${anio}-12-31`;
   // Con los días de alrededor: una semana de lunes a domingo puede empezar o acabar en otro año.
-  const ausencias = (await db.execute({
+  let ausencias = (await db.execute({
     sql: "SELECT id, empleado, desde, hasta, tipo FROM horario_ausencias WHERE desde <= ? AND (hasta = '' OR hasta >= ?) ORDER BY desde",
     args: [sumar(fin, 6), lunesDeFecha(ini)],
   })).rows.filter((a) => !nombres || nombres.has(norm(a.empleado)));
+  // Cómo quedaría con un cambio que aún no está hecho (api/_vacaciones-equipo.js).
+  if (cambio) ausencias = cambio(ausencias);
   const festivos = (await db.execute({ sql: 'SELECT fecha, nombre, centros FROM horario_festivos WHERE fecha >= ? AND fecha <= ? ORDER BY fecha', args: [ini, fin] }))
     .rows.map((f) => ({ fecha: f.fecha, nombre: f.nombre || '', centros: f.centros }));
   // El local de cada persona (el de empleados; si no, el de su ficha) y sus fechas de alta y baja.
@@ -234,9 +236,9 @@ async function primerAnio(db) {
  * (vacaciones y festivos, también en negativo), año a año desde el primero. Se calcula siempre: un
  * cambio en un año pasado se nota solo en los siguientes.
  */
-async function saldosConArrastre(db, anio, gente, hoy) {
+async function saldosConArrastre(db, anio, gente, hoy, cambio = null) {
   const nombres = new Set(gente.map(norm));
-  const actual = await datosDelAnio(db, anio, nombres);
+  const actual = await datosDelAnio(db, anio, nombres, cambio);
   const res = new Map();
   /** Lo que la app propone que pase de 2026, y lo que gerencia confirmó si ya no coincide. */
   const propuestas = new Map();
@@ -248,7 +250,7 @@ async function saldosConArrastre(db, anio, gente, hoy) {
   // Más allá del año que viene no se arrastra: se irían sumando vacaciones de años que no han llegado.
   const arrastra = anio <= Number(hoy.slice(0, 4)) + 1;
   const anteriores = [];
-  for (let y = ANIO_INICIO; arrastra && y < anio; y++) anteriores.push([y, await datosDelAnio(db, y, nombres)]);
+  for (let y = ANIO_INICIO; arrastra && y < anio; y++) anteriores.push([y, await datosDelAnio(db, y, nombres, cambio)]);
   for (const n of gente) {
     // Quien no tiene ni alta ni datos se supone que ya estaba en 2026: en 2027 se pregunta por él.
     const entro = desde.get(norm(n)) ?? (anio === ANIO_INICIO + 1 ? ANIO_INICIO : Infinity);
@@ -335,9 +337,9 @@ export async function saldosDelAnio(db, { anio, centro, ahora = Date.now() }) {
   };
 }
 
-/** El saldo de una persona (para «Mis horas»). */
-export async function saldoDe(db, { nombre, anio, ahora = Date.now() }) {
-  return (await saldosConArrastre(db, anio, [nombre], fechaMadrid(ahora))).saldos.get(nombre);
+/** El saldo de una persona (para «Mis horas»). `cambio(ausencias)`: cómo quedaría con otras ausencias. */
+export async function saldoDe(db, { nombre, anio, ahora = Date.now(), cambio = null }) {
+  return (await saldosConArrastre(db, anio, [nombre], fechaMadrid(ahora), cambio)).saldos.get(nombre);
 }
 
 /** Al apuntar una ausencia: con quién del mismo local coincide libre esos días. */
