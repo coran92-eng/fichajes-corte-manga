@@ -195,6 +195,11 @@ function pintar(h) {
         [c.mensaje ? `«${esc(c.mensaje)}»` : '', ...(c.avisos || []).map((a) => `<span class="rojo-t">⚠ ${esc(a)}</span>`)].filter(Boolean).join(' · ') || 'Los dos están de acuerdo.',
         `<button class="verde" data-accion="cambio-si" data-id="${c.id}">Aprobar</button><button class="rojo" data-accion="cambio-no" data-id="${c.id}">Rechazar</button>`))));
 
+    bloques.push(tarjeta('Vacaciones por aprobar', (h.vacaciones || []).map((v) => item(
+        esc(v.texto),
+        [v.mensaje ? `«${esc(v.mensaje)}»` : '', [v.problema, ...(v.avisos || [])].filter(Boolean).map((a) => `<span class="rojo-t">⚠ ${esc(a)}</span>`).join(' · ') || 'Cumple las reglas.'].filter(Boolean).join(' · '),
+        `${v.problema ? '' : `<button class="verde" data-accion="vacas-si" data-id="${v.id}">Aprobar</button>`}<button class="rojo" data-accion="vacas-no" data-id="${v.id}">Rechazar</button>`))));
+
     bloques.push(tarjeta('Horarios por validar', h.semanas.map((s) => item(
         `Semana del ${ddmm(s.lunes)}${s.centro ? ` · ${esc(s.centro)}` : ''}`, textoHoras(s.resumen),
         `<a class="boton azul" href="/cuadrante.html?centro=${encodeURIComponent(s.centro || '')}&lunes=${esc(s.lunes)}">Ver cuadrante</a><a class="boton gris" href="/horario-encargado.html">Retocar</a><button class="verde" data-accion="validar" data-lunes="${esc(s.lunes)}" data-centro="${esc(s.centro)}">Validar y publicar</button>`,
@@ -341,6 +346,11 @@ async function accion(b) {
         const nota = a === 'cambio-no' ? (prompt('¿Por qué? (lo verán los dos, opcional)') ?? null) : '';
         if (nota === null) { b.disabled = false; return; }
         r = await api('POST', '/api/horarios?modulo=cambios&accion=resolver', { id: Number(b.dataset.id), aprobar: a === 'cambio-si', nota });
+    } else if (a === 'vacas-si' || a === 'vacas-no') {
+        const nota = a === 'vacas-no' ? prompt('¿Por qué? (lo verá la persona, opcional)') : '';
+        if (nota === null) { b.disabled = false; return; }
+        r = await api('POST', '/api/horarios?modulo=mis-vacaciones&accion=resolver', { id: Number(b.dataset.id), aprobar: a === 'vacas-si', nota });
+        if (r.ok && r.datos.avisos?.length) alert(r.datos.avisos.join('\n'));
     } else if (a === 'resuelta') {
         r = await api('PUT', '/api/turno-notas', { id: b.dataset.id, estado: 'resuelta', empleado: 'Gerencia' });
     } else if (a === 'visto') {

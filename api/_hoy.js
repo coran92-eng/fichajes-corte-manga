@@ -4,6 +4,7 @@
  *  - fichajes sin conexión por aprobar (de cualquier día),
  *  - correcciones de fichaje pendientes,
  *  - días en que lo fichado no cuadra con el horario (última semana; el mes entero, en Nóminas),
+ *  - vacaciones que el equipo ha pedido desde su móvil,
  *  - semanas de horario generadas sin validar,
  *  - turnos sin cerrar (más de 12 h desde la última marca, sin salida),
  *  - cajas en naranja o rojo de los últimos 7 días,
@@ -18,6 +19,7 @@
 import { turnosSinCerrar } from "./_turnos-sin-cerrar.js";
 import { prepararAvisos, GERENCIA } from './_avisos.js';
 import { cambiosPorAprobar } from './_cambios.js';
+import { vacacionesPorAprobar } from './_vacaciones-equipo.js';
 import { declaracionesPorRevisar } from './_festivos.js';
 import { propinasPorValidar } from './_propinas.js';
 import { fechaMadrid } from './_reloj.js';
@@ -137,6 +139,10 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
   if (gerencia) {
     try { horasRaras = await diasPorRevisar(db, { desde: fechaMadrid(ahora - 7 * DIA), hasta: hoy, ahora }); } catch (e) { console.error('Días que no cuadran:', e); }
   }
+  let vacaciones = [];
+  if (gerencia) {
+    try { vacaciones = await vacacionesPorAprobar(db, ahora); } catch (e) { console.error('Vacaciones por aprobar:', e); }
+  }
   let declaraciones = [];
   try { declaraciones = await declaracionesPorRevisar(db); } catch { /* sin tabla todavía */ }
   let propinas = [];
@@ -153,7 +159,7 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
     sinConexion: mio(sinConexion),
     correcciones: mio(correcciones), semanas: mio(semanas), horariosManuales: mio(horariosManuales), sinCerrar: mio(sinCerrar),
     cajas: mio(cajas), incidencias: mio(incidencias), tareas: mio(tareas), paraRevisar: mio(paraRevisar),
-    horasRaras: mio(horasRaras), cambios: mio(cambios), declaraciones: mio(declaraciones), propinas: mio(propinas),
+    horasRaras: mio(horasRaras), cambios: mio(cambios), vacaciones: mio(vacaciones), declaraciones: mio(declaraciones), propinas: mio(propinas),
   };
   const dentroVista = mios.size ? Object.fromEntries(Object.entries(dentro).filter(([c]) => mios.has(String(c).trim().toLowerCase()))) : dentro;
   const pendientes = Object.values(vista).reduce((n, l) => n + l.length, 0);

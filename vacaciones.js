@@ -53,6 +53,7 @@ async function cargar() {
 
 function pintar() {
     pintarConfirmar();
+    pintarPedidas();
     $('sub').textContent = `${datos.festivos.length} festivos de este local en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario)');
     $('coincideCard').classList.toggle('hidden', !datos.coincidencias.length);
     $('coincideTexto').innerHTML = datos.coincidencias.map((c) => `${esc(c.personas.join(' y '))}: ${c.desde === c.hasta ? `el ${corta(c.desde)}` : `del ${corta(c.desde)} al ${corta(c.hasta)}`}`).join('<br>');
@@ -79,6 +80,26 @@ function pintar() {
         ${delAnio.map((a) => `<tr><td>${esc(a.empleado)}</td><td>${TIPO[a.tipo] || esc(a.tipo)}</td><td>${corta(a.desde)}</td><td>${a.hasta ? corta(a.hasta) : 'sin fecha'}</td>
             <td><button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Nada apuntado este año.</div>';
 }
+
+/** Lo que ha pedido el equipo desde «Mis vacaciones» (api/_vacaciones-equipo.js), de cualquier año. También sale en «Hoy». */
+function pintarPedidas() {
+    const lista = esGerencia ? datos.pedidas || [] : [];
+    $('pedidasCard').classList.toggle('hidden', !lista.length);
+    $('pedidas').innerHTML = `<table><tbody>${lista.map((p) => `<tr><td><b>${esc(p.texto)}</b>${p.mensaje ? `<br>«${esc(p.mensaje)}»` : ''}${
+        [p.problema, ...p.avisos].filter(Boolean).map((a) => `<br><small class="menos">⚠ ${esc(a)}</small>`).join('')}</td>
+        <td>${p.problema ? '' : `<button class="azul" type="button" data-resolver="${p.id}" data-si="1">Aprobar</button> `}<button class="gris" type="button" data-resolver="${p.id}">Rechazar</button></td></tr>`).join('')}</tbody></table>`;
+}
+$('pedidas').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-resolver]');
+    if (!b) return;
+    const aprobar = b.dataset.si === '1';
+    const nota = aprobar ? '' : prompt('¿Por qué? (lo verá la persona, opcional)');
+    if (nota === null) return;
+    b.disabled = true;
+    const r = await api('POST', '/api/horarios?modulo=mis-vacaciones&accion=resolver', { id: Number(b.dataset.resolver), aprobar, nota });
+    toast(r.ok ? [aprobar ? 'Aprobado.' : 'Rechazado.', ...(r.datos.avisos || [])].join(' ') : (r.datos.error || 'No se ha podido.'));
+    cargar();
+});
 
 // Lo tecleado en otras filas no se pierde al confirmar una.
 const escrito = new Map();
