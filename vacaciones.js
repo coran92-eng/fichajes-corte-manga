@@ -54,20 +54,18 @@ async function cargar() {
 function pintar() {
     pintarConfirmar();
     pintarPedidas();
+    pintarBolsas();
     pintarFaltan();
     $('sub').textContent = `${datos.festivos.length} festivos de este local en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario)');
     $('coincideCard').classList.toggle('hidden', !datos.coincidencias.length);
     $('coincideTexto').innerHTML = datos.coincidencias.map((c) => `${esc(c.personas.join(' y '))}: ${c.desde === c.hasta ? `el ${corta(c.desde)}` : `del ${corta(c.desde)} al ${corta(c.hasta)}`}`).join('<br>');
 
     $('tabla').innerHTML = datos.personas.length ? `<table>
-        <thead><tr><th>Persona</th><th>Vacaciones quedan</th><th>Bolsa de festivos</th><th>Quedará</th><th>Tocan</th><th>Cogidas</th><th>Planificadas</th><th>Semanas · sueltos</th>
+        <thead><tr><th>Persona</th><th>Vacaciones quedan</th><th>Tocan</th><th>Cogidas</th><th>Planificadas</th><th>Semanas · sueltos</th>
             ${esGerencia ? '<th></th>' : ''}</tr></thead>
         <tbody>${datos.personas.map((p) => `<tr>
             <td><b>${esc(p.nombre)}</b></td>
             <td><b class="${p.vacaciones.quedan < 0 ? 'menos' : ''}">${n(p.vacaciones.quedan)}</b>${arrastreTexto(p)}</td>
-            ${(() => { const b = bolsas.get(p.nombre); return b
-                ? `<td><b>${n(b.saldo_h)} h</b> <button class="mini" type="button" data-bolsa="${esc(p.nombre)}">Ver</button>${b.avisos ? ' <span class="etiqueta e-ambar">revisar</span>' : ''}</td><td class="${b.saldo_tras_planificado_h < 0 ? 'menos' : ''}">${n(b.saldo_tras_planificado_h)} h</td>`
-                : '<td>—</td><td>—</td>'; })()}
             <td>${n(p.vacaciones.tocan)}${p.sin_fecha_alta ? '<br><small>sin fecha de alta</small>' : ''}</td><td>${p.vacaciones.cogidas}</td><td>${p.vacaciones.planificadas}</td>
             <td>${p.vacaciones.semanas_completas} · ${p.vacaciones.sueltos}</td>
             ${esGerencia ? `<td><button class="mini" type="button" data-editar="${esc(p.nombre)}">Editar</button></td>` : ''}
@@ -81,6 +79,50 @@ function pintar() {
         ${delAnio.map((a) => `<tr><td>${esc(a.empleado)}</td><td>${TIPO[a.tipo] || esc(a.tipo)}</td><td>${corta(a.desde)}</td><td>${a.hasta ? corta(a.hasta) : 'sin fecha'}</td>
             <td><button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Nada apuntado este año.</div>';
 }
+
+const horas = (x) => `${(Math.round(x * 100) / 100).toLocaleString('es-ES', { maximumFractionDigits: 2 })} h`;
+const larga = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(/\./g, '');
+
+/** Nombre y horas acumuladas de cada uno; la «i» dice en qué días las generó. */
+function pintarBolsas() {
+    const todas = [...bolsas.values()];
+    const con = todas.filter((b) => b.saldo_h || b.planificado_h || b.festivos_trabajados || b.por_revisar || b.avisos);
+    const sin = todas.filter((b) => !con.includes(b)).map((b) => b.nombre);
+    $('bolsas').innerHTML = (con.map((b) => `<div class="persona-bolsa"><div class="q"><b>${esc(b.nombre)}</b>${b.por_revisar || b.avisos ? ' <span class="etiqueta e-ambar">por revisar</span>' : ''}${
+        b.planificado_h ? `<small>Le quedarán ${horas(b.saldo_tras_planificado_h)} con lo que ya tiene cogido</small>` : ''}</div>
+        <span class="h ${b.saldo_h < 0 ? 'menos' : ''}">${horas(b.saldo_h)}</span>
+        <button class="btn-i" type="button" data-info="${esc(b.nombre)}" aria-label="En qué días generó sus horas ${esc(b.nombre)}">i</button></div>`).join('') || '<div class="vacio">Nadie tiene horas acumuladas.</div>')
+        + (con.length && sin.length ? `<p class="nota">Sin horas: ${esc(sin.join(', '))}.</p>` : '');
+}
+
+/** En qué días generó sus horas y cuándo las ha recuperado. Para corregir, la bolsa completa. */
+async function abrirInfo(nombre) {
+    $('infoTitulo').textContent = nombre;
+    $('info').innerHTML = '<div class="vacio">Cargando…</div>';
+    $('veloInfo').classList.remove('hidden');
+    const r = await api('GET', `/api/horarios?modulo=festivos&nombre=${encodeURIComponent(nombre)}`);
+    if (!r.ok) { $('info').innerHTML = `<div class="vacio">${esc(r.datos.error || 'No se pudo cargar.')}</div>`; return; }
+    const b = r.datos;
+    $('infoTitulo').textContent = `${b.nombre}: ${horas(b.saldo_h)}`;
+    const NOMBRE = { inicial: 'Lo que traía de antes', ajuste: 'Ajuste a mano' };
+    const fila = (f, que, h, clase = '') => `<div class="info-fila"><div>${esc(larga(f))}<small>${esc(que)}</small></div><span class="h ${clase}">${h}</span></div>`;
+    const generadas = b.festivos_generados || [];
+    // El detalle ya lleva el nombre del festivo y su horario de ese día.
+    const que = (g) => (NOMBRE[g.tipo] ? NOMBRE[g.tipo] + (g.detalle && !['Saldo de partida', 'Ajuste'].includes(g.detalle) ? `: ${g.detalle}` : '') : g.detalle || g.nombre);
+    const gastadas = b.movimientos.filter((m) => m.horas < 0);
+    const avisos = b.movimientos.filter((m) => m.tipo === 'aviso');
+    $('info').innerHTML = `<h3>Días en que las generó</h3>${generadas.map((g) => fila(g.fecha, que(g), `+${horas(g.horas)}`, 'mas')).join('') || '<div class="info-fila"><small>Todavía ninguno.</small></div>'}
+        ${gastadas.length ? `<h3>Días en que las recupera</h3>${gastadas.map((m) => fila(m.fecha, `${m.tipo === 'compensacion' ? 'Día libre' : m.detalle}${m.planificado ? ', aún por venir' : ''}`, horas(m.horas).replace('-', '−'), 'menos')).join('')}` : ''}
+        ${avisos.length ? `<h3>Por revisar</h3>${avisos.map((m) => `<div class="info-fila"><div>${esc(larga(m.fecha))}<small>${esc(m.detalle)}</small></div></div>`).join('')}` : ''}
+        ${esGerencia ? `<button class="gris" type="button" data-completa="${esc(b.nombre)}" style="width:100%;margin-top:14px">${b.declaraciones?.some((d) => d.estado === 'pendiente') ? 'Revisar lo que ha declarado' : 'Ver todo y corregir'}</button>` : ''}`;
+}
+$('bolsas').addEventListener('click', (e) => { const b = e.target.closest('[data-info]'); if (b) abrirInfo(b.dataset.info); });
+$('btnCerrarInfo').addEventListener('click', () => $('veloInfo').classList.add('hidden'));
+$('veloInfo').addEventListener('click', (e) => {
+    if (e.target === $('veloInfo')) return $('veloInfo').classList.add('hidden');
+    const b = e.target.closest('[data-completa]');
+    if (b) { $('veloInfo').classList.add('hidden'); abrirBolsa(b.dataset.completa); }
+});
 
 /** A quién le quedan vacaciones por elegir y cuántas veces se lo ha recordado la app (api/_vacaciones-avisos.js). */
 function pintarFaltan() {
@@ -246,7 +288,6 @@ $('confirmar').addEventListener('input', (e) => { escrito.set(e.target.dataset.d
 $('confirmar').addEventListener('click', (e) => { const b = e.target.closest('[data-confirmar]'); if (b) confirmarArrastre(b); });
 $('tabla').addEventListener('click', (e) => {
     const b = e.target.closest('[data-editar]'); if (b) abrirSaldo(b.dataset.editar);
-    const v = e.target.closest('[data-bolsa]'); if (v) abrirBolsa(v.dataset.bolsa);
 });
 $('aTipo').addEventListener('change', () => $('aHorasL').classList.toggle('hidden', $('aTipo').value !== 'compensacion'));
 $('btnCerrarBolsa').addEventListener('click', () => { $('veloBolsa').classList.add('hidden'); cargar(); });

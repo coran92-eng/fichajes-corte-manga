@@ -282,7 +282,7 @@ function calcularBolsa(datos, nombre, hoy) {
       movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(delHorario / 60), nombre: f.nombre, detalle: `${f.nombre}: ${cuando}` });
       continue;
     }
-    if (d.minutos && turnos.length) ojo('ese día no hay horario en la app, así que cuenta lo fichado. Si no son las horas que le tocaban, ajústalo a mano.');
+    if (d.minutos && turnos.length) ojo('ese día no hay horario en la app, así que cuenta lo fichado. Pon el que tenía en «Horario de turno», valídalo y se corrige solo.');
     if (d.minutos) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(d.minutos / 60), nombre: f.nombre, detalle: `${f.nombre}: ${d.tramos.map((t) => `${t.entrada}–${t.salida}`).join(', ')}` });
     if (d.minutos_por_aprobar) ojo('hay un turno sin conexión por aprobar que no suma. Apruébalo en «Hoy» y se sumará solo.');
     if (d.sin_cerrar) ojo('hay un turno sin cerrar que no suma. Arréglalo y se sumará solo.');

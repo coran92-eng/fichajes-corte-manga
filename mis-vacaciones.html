@@ -69,6 +69,12 @@
         .sem.libre { background: #d1fae5; color: #065f46; cursor: pointer; }
         .sem.libre small { font-weight: 700; }
         .sem.mia { background: #dbeafe; color: #1e40af; }
+        .libres { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
+        .libres .sem { margin-top: 0; justify-content: center; min-height: 46px; padding: 8px 6px; }
+        .vista { display: grid; grid-template-columns: 1fr 1fr; background: #f3f4f6; border-radius: 10px; padding: 3px; margin-top: 10px; }
+        .vista button { background: none; color: #4b5563; padding: 8px; border-radius: 8px; }
+        .vista button[aria-pressed="true"] { background: white; color: #111827; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+        #calCard { padding-bottom: 14px; }
         .cambiando { position: sticky; top: 0; z-index: 10; background: #1e3a8a; color: white; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px;
             display: flex; gap: 10px; align-items: center; justify-content: space-between; font-size: 14px; }
         .cambiando button { background: rgba(255,255,255,.18); color: white; padding: 8px 12px; font-size: 13px; flex: none; }
@@ -90,9 +96,10 @@
         <div class="card"><h2>Las que tienes</h2><div id="mias"><div class="vacio">Cargando…</div></div></div>
         <div class="cambiando hidden" id="cambiando"><span id="cambiandoTexto"></span><button type="button" id="btnDejar">Dejarlo</button></div>
         <div class="card" id="calCard">
-            <h2>Coge una semana</h2>
-            <p class="sub">Toca una semana en verde. Van de lunes a domingo y nunca coinciden dos personas. <span id="desdeCuando"></span></p>
-            <div class="leyenda"><span class="chip c-verde">Libre</span><span class="chip c-azul">Tuya</span><span class="chip c-gris">Cogida</span></div>
+            <h2 id="calTitulo">Semanas libres</h2>
+            <p class="sub">Toca la que quieras. Van de lunes a domingo y se la queda quien la pide primero. <span id="desdeCuando"></span></p>
+            <div class="vista" role="group" aria-label="Qué semanas ver"><button type="button" id="verLibres" aria-pressed="true">Solo las libres</button><button type="button" id="verTodas" aria-pressed="false">Todas</button></div>
+            <div class="leyenda hidden" id="leyenda"><span class="chip c-verde">Libre</span><span class="chip c-azul">Tuya</span><span class="chip c-gris">Cogida</span></div>
             <div id="semanas"></div>
         </div>
         <div class="dos">
