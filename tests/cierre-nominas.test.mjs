@@ -18,6 +18,7 @@ const { horasDelMes, aCsv, lineasSemana, revisarNominas } = await import('../api
 const { misHoras } = await import('../api/_mis-horas.js');
 const { prepararBolsa, bolsaDe, cargarFestivosOficiales, festivosDelCentro, avisarFestivosSinCargar, VERSION_FESTIVOS } = await import('../api/_festivos.js');
 const { saldoDe, saldosDelAnio, guardarSaldo } = await import('../api/_vacaciones.js');
+const { equipoDe } = await import('../api/_equipo.js');
 const { atenderModulo } = await import('../api/_horarios-modulos.js');
 const { cerrarReparto, verReparto } = await import('../api/_propinas.js');
 const mant = await import('../api/mantenimiento.js');
@@ -159,7 +160,6 @@ test('3: de lunes a domingo se cobran como mucho 5 días, en la bolsa y en nómi
   assert.deepEqual([b.consumido_h, b.saldo_h], [40, 0]);
   const f = await fila(db, 'Jecko');
   assert.deepEqual([f.esperado_h, f.ausencias_dias], [137.1, 7]);
-  assert.equal((await saldoDe(db, { nombre: 'Jecko', anio: 2026, ahora: ENERO })).festivos.compensados, 5);
 });
 
 test('3: con turnos puestos la semana no pasa del contrato; las horas a mano se respetan', async () => {
@@ -266,7 +266,7 @@ const NOCHEVIEJA = msDeMadrid('2026-12-31', '12:00');
 const UNO = msDeMadrid('2027-01-01', '12:00');
 async function conSaldo() {
   const db = await nueva([['Paola'], ['Nuevo']]);
-  await guardarSaldo(db, { empleado: 'Paola', anio: 2026, vacaciones_dias: 30, festivos_previos: 6 });
+  await guardarSaldo(db, { empleado: 'Paola', anio: 2026, vacaciones_dias: 30 });
   await A(db, 'Paola', '2026-08-01', '2026-08-27', 'vacaciones'); // 27 días: quedan 3
   return db;
 }
@@ -274,13 +274,12 @@ const de = (db, anio, ahora = UNO, nombre = 'Paola') => saldoDe(db, { nombre, an
 
 const confirmar = (db, datos) => guardarSaldo(db, { empleado: 'Paola', anio: 2027, ...datos });
 
-test('8: las vacaciones de 2026 se proponen y no cuentan hasta confirmarlas; los festivos a favor pasan solos', async () => {
+test('8: las vacaciones de 2026 se proponen y no cuentan hasta confirmarlas', async () => {
   const db = await conSaldo();
   for (const ahora of [NOCHEVIEJA, UNO]) {
     const s = await de(db, 2027, ahora);
     assert.deepEqual([s.vacaciones.arrastre, s.vacaciones.quedan, s.vacaciones.arrastre_propuesto, s.vacaciones.arrastre_sin_confirmar, s.vacaciones.dias_registrados_2026],
       [0, 30, 3, true, 27]);
-    assert.deepEqual([s.festivos.arrastre, s.festivos.pendientes, s.festivos.origen, s.festivos.arrastre_sin_confirmar], [6, 6, 'automático', undefined]);
   }
   await confirmar(db, { arrastre_vacaciones: '3' });
   const s = await de(db, 2027);
@@ -300,19 +299,30 @@ test('8: confirmar 0 vale', async () => {
   assert.deepEqual([v.quedan, v.arrastre_sin_confirmar], [30, undefined]);
 });
 
-test('8: festivos en negativo sin saldo de partida en 2026 son un dato que falta, no una deuda', async () => {
+test('8: un cambio en 2026 actualiza lo que se propone pasar a 2027', async () => {
   const db = await conSaldo();
-  await A(db, 'Nuevo', '2026-12-07', '2026-12-08', 'compensacion');
-  let f = (await de(db, 2027, UNO, 'Nuevo')).festivos;
-  assert.deepEqual([f.arrastre, f.pendientes, f.arrastre_propuesto, f.arrastre_sin_confirmar], [0, 0, -2, true]);
-  await guardarSaldo(db, { empleado: 'Nuevo', anio: 2027, festivos_previos: -2 });
-  f = (await de(db, 2027, UNO, 'Nuevo')).festivos;
-  assert.deepEqual([f.pendientes, f.arrastre_sin_confirmar], [-2, undefined]);
-  // Con saldo de partida en 2026 la deuda es real y pasa sola; un cambio en 2026 actualiza 2027.
-  await A(db, 'Paola', '2026-12-07', '2026-12-11', 'compensacion'); await A(db, 'Paola', '2026-12-14', '2026-12-15', 'compensacion');
-  assert.equal((await de(db, 2027)).festivos.pendientes, -1);
   await A(db, 'Paola', '2026-12-01', '2026-12-05', 'vacaciones');
   assert.equal((await de(db, 2027)).vacaciones.arrastre_propuesto, -2);
+});
+
+test('8: los festivos pasan de año en horas y solos: uno de 9 h son 9 h, no un día, y no hay nada que confirmar', async () => {
+  const db = await conSaldo();
+  await cargarFestivosOficiales(db);
+  await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Paola', ?, '2026-12-08', '12:00', '21:00', 'x', 'validado', 1)", args: [CM] });
+  await F(db, 'Paola', 'entrada', '2026-12-08', '11:50'); await F(db, 'Paola', 'salida', '2026-12-08', '21:20');
+  for (const ahora of [NOCHEVIEJA, UNO, msDeMadrid('2028-02-01', '12:00')]) assert.equal((await bolsaDe(db, { nombre: 'Paola', ahora })).saldo_h, 9);
+  const p = (await saldosDelAnio(db, { anio: 2027, centro: CM, ahora: UNO })).por_confirmar.find((x) => x.nombre === 'Paola');
+  assert.deepEqual(Object.keys(p).sort(), ['dias_2026', 'nombre', 'vac']);
+  // En Equipo, también en horas.
+  assert.equal((await equipoDe(db, CM, UNO)).personas.find((x) => x.nombre === 'Paola').bolsa_h, 9);
+});
+
+test('8: guardar las vacaciones no toca la cuenta antigua de festivos por días', async () => {
+  const db = await conSaldo();
+  await db.execute("UPDATE horario_saldos SET festivos_previos = 3, festivos_pagados = 1 WHERE empleado = 'Paola'");
+  await guardarSaldo(db, { empleado: 'Paola', anio: 2026, vacaciones_dias: 31 });
+  const s = (await db.execute("SELECT * FROM horario_saldos WHERE empleado = 'Paola'")).rows[0];
+  assert.deepEqual([s.vacaciones_dias, s.festivos_previos, s.festivos_pagados].map(Number), [31, 3, 1]);
 });
 
 test('8: la lista por confirmar trae a la gente en activo y se vacía al confirmar; queda auditado', async () => {
@@ -320,7 +330,7 @@ test('8: la lista por confirmar trae a la gente en activo y se vacía al confirm
   const lista = async () => (await saldosDelAnio(db, { anio: 2026, centro: CM, ahora: NOCHEVIEJA })).por_confirmar;
   await db.execute("UPDATE horario_fichas SET alta = '2025-01-01' WHERE empleado = 'Paola'");
   assert.deepEqual((await lista()).find((p) => p.nombre === 'Paola'),
-    { nombre: 'Paola', dias_2026: 27, vac: { propuesta: 3, confirmado: null }, fest: null, vacaciones: 0, festivos: 6 });
+    { nombre: 'Paola', dias_2026: 27, vac: { propuesta: 3, confirmado: null } });
   assert.equal((await saldosDelAnio(db, { anio: 2026, centro: CM, ahora: msDeMadrid('2026-11-30', '12:00') })).por_confirmar.length, 0);
   await db.execute("UPDATE horario_fichas SET activo = 0 WHERE empleado = 'Nuevo'");
   const res = respuesta();
@@ -330,28 +340,14 @@ test('8: la lista por confirmar trae a la gente en activo y se vacía al confirm
   const a = (await db.execute("SELECT * FROM evento_auditoria WHERE tipo_evento = 'SALDO_ARRASTRE'")).rows;
   assert.equal(a.length, 1);
   assert.ok(a[0].ts_servidor > 0);
-  assert.deepEqual(JSON.parse(a[0].payload), { anio: 2027, por: 'gerencia', antes: { arrastre_vacaciones: null, festivos: null }, despues: { arrastre_vacaciones: 2, festivos: null } });
-});
-
-test('8: lo puesto a mano para 2027 sustituye al arrastre de festivos; al vaciarlo vuelve', async () => {
-  const db = await conSaldo();
-  await guardarSaldo(db, { empleado: 'Paola', anio: 2027, vacaciones_dias: 30, festivos_previos: 2 });
-  let f = (await de(db, 2027)).festivos;
-  assert.deepEqual([f.arrastre, f.pendientes, f.origen], [2, 2, 'a mano']);
-  await guardarSaldo(db, { empleado: 'Paola', anio: 2027, vacaciones_dias: 31 }); // cambiar solo vacaciones no lo borra
-  assert.equal((await de(db, 2027)).festivos.origen, 'a mano');
-  await guardarSaldo(db, { empleado: 'Paola', anio: 2027, vacaciones_dias: 30, festivos_previos: '' });
-  f = (await de(db, 2027)).festivos;
-  assert.deepEqual([f.arrastre, f.origen], [6, 'automático']);
-  await guardarSaldo(db, { empleado: 'Paola', anio: 2027, festivos_previos: 0 });
-  assert.equal((await de(db, 2027)).festivos.pendientes, 0, 'un 0 puesto a mano también manda');
+  assert.deepEqual(JSON.parse(a[0].payload), { anio: 2027, por: 'gerencia', antes: { arrastre_vacaciones: null }, despues: { arrastre_vacaciones: 2 } });
 });
 
 test('8: quien entra en 2027 no arrastra nada', async () => {
   const db = await conSaldo();
   await db.execute("UPDATE horario_fichas SET alta = '2027-02-01' WHERE empleado = 'Nuevo'");
   const s = await de(db, 2027, msDeMadrid('2027-03-01', '12:00'), 'Nuevo');
-  assert.deepEqual([s.vacaciones.arrastre, s.vacaciones.quedan, s.festivos.pendientes], [0, 27.5, 0]); // 30 en proporción desde febrero
+  assert.deepEqual([s.vacaciones.arrastre, s.vacaciones.quedan], [0, 27.5]); // 30 en proporción desde febrero
 });
 
 // ── Segunda revisión ───────────────────────────────────────────────────────
@@ -359,22 +355,16 @@ const MDR = 'La Sastreria MDR';
 const contrato = (db, nombre, alta = '2000-01-01', baja = '') => db.execute({ sql: 'UPDATE horario_fichas SET alta = ?, baja = ? WHERE empleado = ?', args: [alta, baja, nombre] });
 const turnoFichado = async (db, emp, fecha, centro = CM) => { await F(db, emp, 'entrada', fecha, '10:00', centro); await F(db, emp, 'salida', fecha, '18:00', centro); };
 
-test('R1: solo cuentan los festivos del local de cada uno (trabajados, previstos, arrastre y «Mis horas»)', async () => {
+test('R1: solo cuentan los festivos del local de cada uno', async () => {
   const db = await nueva([['Paola'], ['Marga', MDR]]);
   await cargarFestivosOficiales(db);
-  for (const n of ['Paola', 'Marga']) {
-    for (const f of ['2026-11-02', '2026-11-09', '2026-12-08']) await turnoFichado(db, n, f, n === 'Paola' ? CM : MDR); // 2 y 9 nov: solo Madrid
-    for (const f of ['2026-12-25', '2026-12-26']) /* el 26, solo Barcelona */ await db.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES (?, ?, ?, '10:00', '18:00', 'x', 'validado', 1)", args: [n, n === 'Paola' ? CM : MDR, f] });
-  }
+  for (const n of ['Paola', 'Marga']) for (const f of ['2026-11-02', '2026-11-09']) await turnoFichado(db, n, f, n === 'Paola' ? CM : MDR); // 2 y 9 nov: solo Madrid
   const ahora = msDeMadrid('2026-12-22', '12:00');
-  const de = async (nombre, anio, cuando = ahora) => (await saldoDe(db, { nombre, anio, ahora: cuando })).festivos;
-  assert.deepEqual([(await de('Paola', 2026)).trabajados, (await de('Paola', 2026)).previstos], [1, 2]);
-  assert.deepEqual([(await de('Marga', 2026)).trabajados, (await de('Marga', 2026)).previstos], [3, 1]);
-  assert.equal((await de('Paola', 2027, ENERO)).arrastre, 1);
+  assert.equal((await bolsaDe(db, { nombre: 'Paola', ahora })).saldo_h, 0);
+  assert.equal((await bolsaDe(db, { nombre: 'Marga', ahora })).saldo_h, 16);
   const r = await saldosDelAnio(db, { anio: 2026, centro: CM, ahora });
   assert.ok(!r.festivos.some((f) => f.fecha === '2026-11-02'));
   assert.ok(r.festivos.some((f) => f.fecha === '2026-12-26'));
-  assert.equal((await misHoras(db, { nombre: 'Paola', mes: '2026-12', ahora })).saldo.festivos.trabajados, 1);
 });
 
 test('R2: sin número de gerencia, las vacaciones van en proporción al tiempo de alta en el año', async () => {
@@ -383,7 +373,7 @@ test('R2: sin número de gerencia, las vacaciones van en proporción al tiempo d
   await contrato(db, 'Fin', '2020-03-01', '2027-06-30');
   await contrato(db, 'Puesta', '2026-12-15');
   await guardarSaldo(db, { empleado: 'Puesta', anio: 2026, vacaciones_dias: 30 });
-  await guardarSaldo(db, { empleado: 'Nueva', anio: 2026, festivos_pagados: 1 }); // guardar otra cosa no fija los 30
+  await guardarSaldo(db, { empleado: 'Nueva', anio: 2026 }); // guardar otra cosa no fija los 30
   const de = async (nombre, anio = 2026) => saldoDe(db, { nombre, anio, ahora: ENERO });
   assert.equal((await de('Nueva')).vacaciones.tocan, 1.5);
   assert.equal((await de('Fin', 2027)).vacaciones.tocan, 15);

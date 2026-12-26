@@ -1,4 +1,4 @@
-// Vacaciones y festivos con saldo: lo que toca, lo cogido, lo que queda y quién coincide.
+// Vacaciones con saldo: lo que toca, lo cogido, lo que queda y quién coincide.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { baseDePrueba, crearEmpleados, peticion, respuesta } from './ayuda.mjs';
@@ -45,7 +45,7 @@ before(async () => {
 });
 
 test('saldo de vacaciones: lo que toca, cogido, planificado, lo que queda, semanas y sueltos', async () => {
-  await llamar(ADMIN, { method: 'PUT', query: { accion: 'saldo' }, body: { empleado: 'Paola', anio: 2027, vacaciones_dias: 30, festivos_previos: 3, festivos_pagados: 1 } });
+  await llamar(ADMIN, { method: 'PUT', query: { accion: 'saldo' }, body: { empleado: 'Paola', anio: 2027, vacaciones_dias: 30 } });
   const r = await saldosDelAnio(db, { anio: 2027, centro: CM, ahora: HOY });
   const p = r.personas.find((x) => x.nombre === 'Paola');
   assert.deepEqual(p.vacaciones, { tocan: 30, cogidas: 7, planificadas: 9, quedan: 14, semanas_completas: 2, sueltos: 2, arrastre: 0 });
@@ -54,10 +54,9 @@ test('saldo de vacaciones: lo que toca, cogido, planificado, lo que queda, seman
   assert.equal(a.vacaciones.cogidas + a.vacaciones.planificadas, 0, 'sigue de baja: la baja no cuenta como vacaciones y le devuelve los días que pisa');
 });
 
-test('festivos: trabajados (fichados), previstos (en el horario), compensados, pagados y pendientes', async () => {
+test('los festivos trabajados no se cuentan por días: aquí solo salen los festivos del año', async () => {
   const r = await saldosDelAnio(db, { anio: 2027, centro: CM, ahora: HOY });
-  const p = r.personas.find((x) => x.nombre === 'Paola');
-  assert.deepEqual(p.festivos, { previos: 3, trabajados: 1, previstos: 1, compensados: 1, pagados: 1, pendientes: 2, arrastre: 3, origen: 'a mano' });
+  assert.ok(r.personas.every((p) => p.festivos === undefined));
   assert.deepEqual(r.festivos.map((f) => f.fecha), ['2027-01-01', '2027-01-06', '2027-04-02'], 'solo los de ese año');
 });
 
@@ -82,5 +81,4 @@ test('ver el saldo: encargado y gerencia; cambiarlo, solo gerencia; cada persona
   const mis = await llamar({ 'x-sesion-empleado': emitirSesionEmpleado('Paola', 'h1') }, { query: { mes: '2027-01' } }, 'mis-horas');
   assert.equal(mis.statusCode, 200, JSON.stringify(mis.body));
   assert.equal(mis.body.saldo.vacaciones.quedan, 14);
-  assert.equal(mis.body.saldo.festivos.pendientes, 2);
 });

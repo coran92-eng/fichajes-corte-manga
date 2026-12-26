@@ -1,4 +1,4 @@
-/* Vacaciones y festivos con saldo. Ver api/_vacaciones.js. */
+/* Vacaciones con saldo y bolsa de horas de festivos. Ver api/_vacaciones.js. */
 const $ = (id) => document.getElementById(id);
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const TIPO = { vacaciones: 'Vacaciones', compensacion: 'Compensación de festivo', baja: 'Baja' };
@@ -114,6 +114,7 @@ async function abrirInfo(nombre) {
     $('info').innerHTML = `<h3>Días en que las generó</h3>${generadas.map((g) => fila(g.fecha, que(g), `+${horas(g.horas)}`, 'mas')).join('') || '<div class="info-fila"><small>Todavía ninguno.</small></div>'}
         ${gastadas.length ? `<h3>Días en que las recupera</h3>${gastadas.map((m) => fila(m.fecha, `${m.tipo === 'compensacion' ? 'Día libre' : m.detalle}${m.planificado ? ', aún por venir' : ''}`, horas(m.horas).replace('-', '−'), 'menos')).join('')}` : ''}
         ${avisos.length ? `<h3>Por revisar</h3>${avisos.map((m) => `<div class="info-fila"><div>${esc(larga(m.fecha))}<small>${esc(m.detalle)}</small></div></div>`).join('')}` : ''}
+        ${b.saldo_h < 0 ? '<p class="nota">Está en negativo: ha recuperado más horas de las que constan. Si las traía de antes, ponlas en «Ver todo y corregir», en el saldo de partida.</p>' : ''}
         ${esGerencia ? `<button class="gris" type="button" data-completa="${esc(b.nombre)}" style="width:100%;margin-top:14px">${b.declaraciones?.some((d) => d.estado === 'pendiente') ? 'Revisar lo que ha declarado' : 'Ver todo y corregir'}</button>` : ''}`;
 }
 $('bolsas').addEventListener('click', (e) => { const b = e.target.closest('[data-info]'); if (b) abrirInfo(b.dataset.info); });
@@ -156,52 +157,42 @@ $('pedidas').addEventListener('click', async (e) => {
 // Lo tecleado en otras filas no se pierde al confirmar una.
 const escrito = new Map();
 
-/** Gerencia: lo que pasa de 2026 no cuenta hasta que lo confirma, persona a persona. */
+/** Gerencia: los días de vacaciones que pasan de 2026 no cuentan hasta que los confirma. La bolsa de horas pasa sola. */
 function pintarConfirmar() {
     const lista = esGerencia ? datos.por_confirmar || [] : [];
-    // Nunca relleno: lo que dice la app va escrito al lado y el número lo pone gerencia.
-    const campo = (p, cual, texto) => `<label>${texto} <input type="number" inputmode="decimal" min="-400" max="400" step="0.5" required data-de="${esc(p.nombre)}|${cual}" value="${esc(escrito.get(`${p.nombre}|${cual}`) ?? '')}"> días</label>`;
-    const cambiado = (x) => `<span>Ha cambiado desde que lo confirmaste: confirmaste ${n(x.confirmado)}, ahora saldrían ${n(x.propuesta)}</span>`;
     $('confirmarCard').classList.toggle('hidden', !lista.length);
-    $('confirmar').innerHTML = lista.map((p) => `<div class="conf">
-        <b>${esc(p.nombre)}</b>
-        ${!p.vac ? `<span>Vacaciones que pasan: ${n(p.vacaciones)}</span>`
-        : `${p.vac.confirmado !== null ? cambiado(p.vac) : `<span>${p.vac.propuesta === null ? 'No hay vacaciones apuntadas en 2026: pon el número real' : `Según la app: ${n(p.vac.propuesta)} (${n(p.dias_2026)} apuntadas)`}</span>`}
-        ${campo(p, 'vac', 'Pasan')}`}
-        ${!p.fest ? `<span>Festivos que pasan: ${n(p.festivos)}</span>`
-        : `${p.fest.confirmado !== null ? cambiado(p.fest) : `<span>Festivos según la app: ${n(p.fest.propuesta)}</span>`}
-        ${campo(p, 'fest', 'Festivos')}`}
-        <button class="azul" type="button" data-confirmar="${esc(p.nombre)}">Confirmar</button>
-    </div>`).join('');
+    // Nunca relleno: lo que dice la app va escrito al lado y el número lo pone gerencia.
+    $('confirmar').innerHTML = lista.map(({ nombre, vac, dias_2026: dias }) => {
+        const que = vac.confirmado !== null ? `Ha cambiado desde que lo confirmaste: confirmaste ${n(vac.confirmado)}, ahora saldrían ${n(vac.propuesta)}`
+            : vac.propuesta === null ? 'No hay vacaciones apuntadas en 2026: pon el número real' : `Según la app: ${n(vac.propuesta)} (${n(dias)} apuntadas)`;
+        const h = bolsas.get(nombre)?.saldo_h;
+        return `<div class="conf">
+        <b>${esc(nombre)}</b>
+        <span>${que}</span>
+        <label>Vacaciones que pasan <input type="number" inputmode="decimal" min="-400" max="400" step="0.5" required data-de="${esc(nombre)}" value="${esc(escrito.get(nombre) ?? '')}"> días</label>
+        ${h ? `<span>Bolsa de horas: <b class="${h < 0 ? 'menos' : ''}">${horas(h)}</b>, pasa sola</span>` : ''}
+        <button class="azul" type="button" data-confirmar="${esc(nombre)}">Confirmar</button>
+    </div>`;
+    }).join('');
 }
 
 async function confirmarArrastre(boton) {
     const nombre = boton.dataset.confirmar;
-    const inputs = [...boton.closest('.conf').querySelectorAll('input')];
-    if (inputs.some((i) => i.value === '')) return toast('Pon un número (puede ser 0).');
-    const cuerpo = { empleado: nombre, anio: 2027 };
-    const preguntas = [];
-    for (const i of inputs) {
-        const vac = i.dataset.de.endsWith('|vac');
-        cuerpo[vac ? 'arrastre_vacaciones' : 'festivos_previos'] = i.value;
-        preguntas.push(`¿Sumar ${n(Number(i.value))} días ${vac ? 'a las vacaciones' : 'a los festivos'} de 2027 de ${nombre}?`);
-    }
-    if (!confirm(preguntas.join('\n'))) return;
+    const dias = boton.closest('.conf').querySelector('input').value;
+    if (dias === '') return toast('Pon un número (puede ser 0).');
+    if (!confirm(`¿Sumar ${n(Number(dias))} días a las vacaciones de 2027 de ${nombre}?`)) return;
     boton.disabled = true;
-    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', cuerpo);
+    const r = await api('PUT', '/api/horarios?modulo=vacaciones&accion=saldo', { empleado: nombre, anio: 2027, arrastre_vacaciones: dias });
     if (!r.ok) { boton.disabled = false; return toast(r.datos.error || 'No se ha podido guardar.'); }
-    for (const i of inputs) escrito.delete(i.dataset.de);
+    escrito.delete(nombre);
     toast(`Confirmado: ${nombre}.`);
     cargar();
 }
 
-/** Lo que viene del año anterior, ya sumado en «Quedan» y en los festivos pendientes. */
-function arrastreTexto(p) {
-    const v = p.vacaciones.arrastre;
-    const f = p.festivos.arrastre;
+/** Los días de vacaciones que vienen del año anterior, ya sumados en «Quedan». */
+function arrastreTexto({ vacaciones: v }) {
     const de = datos.anio - 1;
-    return (p.vacaciones.arrastre_sin_confirmar ? `<br><small>de ${de}: por confirmar</small>` : v ? `<br><small>de ${de}: ${n(v)} días</small>` : '')
-        + (p.festivos.arrastre_sin_confirmar ? `<br><small>festivos de ${de}: por confirmar</small>` : f ? `<br><small>festivos ${p.festivos.origen === 'a mano' ? 'puestos a mano' : `de ${de}`}: ${n(f)} días</small>` : '');
+    return v.arrastre_sin_confirmar ? `<br><small>de ${de}: por confirmar</small>` : v.arrastre ? `<br><small>de ${de}: ${n(v.arrastre)} días</small>` : '';
 }
 
 function pintarCalendario() {
@@ -248,15 +239,11 @@ function abrirSaldo(nombre) {
     $('sArrastreL').classList.toggle('hidden', p.vacaciones.arrastre === undefined);
     $('sArrastre').value = p.vacaciones.arrastre_a_mano ? p.vacaciones.arrastre : '';
     $('sArrastre').placeholder = p.vacaciones.arrastre_sin_confirmar ? 'por confirmar' : `automático: ${p.vacaciones.arrastre}`;
-    // Solo desde 2027: vacío = se arrastra solo lo que quedara del año anterior.
-    $('sPreviosL').classList.toggle('hidden', !p.festivos.origen);
-    $('sPrevios').value = p.festivos.origen === 'a mano' ? p.festivos.arrastre : '';
-    $('sPrevios').placeholder = p.festivos.origen === 'automático' ? `automático: ${p.festivos.arrastre}` : 'automático';
     alAbrir = Object.fromEntries(CAMPOS.map(([id]) => [id, $(id).value]));
     $('velo').classList.remove('hidden');
 }
 
-const CAMPOS = [['sVac', 'vacaciones_dias'], ['sArrastre', 'arrastre_vacaciones'], ['sPrevios', 'festivos_previos']];
+const CAMPOS = [['sVac', 'vacaciones_dias'], ['sArrastre', 'arrastre_vacaciones']];
 let alAbrir = {};
 
 async function guardarSaldo(e) {
