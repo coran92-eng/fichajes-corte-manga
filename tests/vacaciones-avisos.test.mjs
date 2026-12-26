@@ -92,5 +92,5 @@ test('el reloj lo lanza, gerencia ve quién falta y el encargado no; cada uno ve
   await db.execute("INSERT INTO festivos_movimientos (empleado, fecha, horas, tipo, creado_en) VALUES ('Carla', '2026-12-08', 20, 'ajuste', 1)");
   await A('Carla', '2027-03-02', '2027-03-02', 'compensacion');
   const v = (await llamar({ 'x-sesion-empleado': emitirSesionEmpleado('Carla', 'h2') }, { modulo: 'mis-vacaciones' })).body;
-  assert.deepEqual(v.bolsa, { horas: 12, dias: 1 });
+  assert.deepEqual(v.bolsa, { horas: 12 });
 });

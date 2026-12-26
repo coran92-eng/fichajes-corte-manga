@@ -114,8 +114,8 @@
     </div>
 
     <div class="card aviso hidden" id="confirmarCard" style="display:block">
-        <h2 class="seccion">Confirma lo que pasa de 2026</h2>
-        <p class="nota" style="margin:0 0 4px">Si alguien cogió vacaciones en 2026 que no están en la app, pon aquí los días que de verdad le quedan.</p>
+        <h2 class="seccion">Confirma las vacaciones que pasan de 2026</h2>
+        <p class="nota" style="margin:0 0 4px">Si alguien cogió vacaciones en 2026 que no están en la app, pon aquí los días que de verdad le quedan. Las horas de los festivos no hay que confirmarlas: siguen en su bolsa al cambiar de año.</p>
         <div id="confirmar"></div>
     </div>
 
@@ -159,7 +159,6 @@
         <b id="hojaTitulo">Saldo</b>
         <label>Días de vacaciones que le tocan este año<input type="number" id="sVac" min="0" max="400" step="0.5"></label>
         <label id="sArrastreL" class="hidden">Días de vacaciones que pasan del año anterior<input type="number" id="sArrastre" min="-400" max="400" step="0.5"></label>
-        <label id="sPreviosL" class="hidden">Festivos pendientes del año anterior. Vacío: pasan solos. Si pones un número, sustituye a lo arrastrado (no se suma).<input type="number" id="sPrevios" min="-400" max="400" step="0.5"></label>
         <div style="display:flex;gap:8px"><button class="gris" type="button" id="btnCerrar" style="flex:1">Cancelar</button><button class="azul" type="submit" style="flex:1">Guardar</button></div>
     </form>
 </div>

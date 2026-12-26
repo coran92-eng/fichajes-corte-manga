@@ -338,14 +338,13 @@ export async function verMisVacaciones(db, nombre, ahora = Date.now()) {
     ...todas.filter((a) => a.hasta).map((a) => ({ quien: a.empleado, desde: a.desde, hasta: a.hasta, mio: soyYo(a) })),
     ...pendientes.filter((p) => p.desde).map((p) => ({ quien: p.empleado, desde: p.desde, hasta: p.hasta, mio: soyYo(p), pendiente: true })),
   ];
-  // Lo que tiene en la bolsa de festivos trabajados, para saber cuántos días puede recuperar.
+  // Las horas que tiene en la bolsa de festivos trabajados, menos lo que ya ha pedido. Siempre en horas, nunca en días.
   let bolsa = null;
   try {
     const b = await bolsaDe(db, { nombre: yo.nombre, ahora });
     const pedido = misPendientes.filter((p) => p.tipo === 'compensacion' && p.accion === 'coger')
       .reduce((n, p) => n + ausenciaPorDia([p], p.desde, p.hasta).size * b.horas_dia_contrato, 0);
-    const horas = Math.round((b.saldo_tras_planificado_h - pedido) * 100) / 100;
-    bolsa = { horas, dias: Math.max(0, Math.floor(horas / b.horas_dia_contrato + 1e-9)) };
+    bolsa = { horas: Math.round((b.saldo_tras_planificado_h - pedido) * 100) / 100 };
   } catch { /* sin bolsa todavía */ }
   const anios = [];
   for (let anio = Number(minimo.slice(0, 4)); anio <= Number(hoy.slice(0, 4)) + 1; anio++) {

@@ -34,7 +34,7 @@ async function cargar() {
         ].join('');
         const dif = p.contrato_semanal_h ? ` (${p.diferencia_h > 0 ? '+' : ''}${num(p.diferencia_h)})` : '';
         const vac = p.vacaciones_quedan == null ? '' : ` · vacaciones: quedan ${num(p.vacaciones_quedan)}`;
-        const fes = p.festivos_pendientes ? ` · festivos: ${num(p.festivos_pendientes)}` : '';
+        const fes = p.bolsa_h ? ` · bolsa: ${num(p.bolsa_h)} h` : '';
         return `<a class="persona" href="/persona.html?nombre=${encodeURIComponent(p.nombre)}">
             <div><b>${esc(p.nombre)}</b>${chips}<div class="datos">${p.contrato_semanal_h ? `${num(p.contrato_semanal_h)} h/semana` : 'sin contrato'}${esc(vac)}${esc(fes)}</div></div>
             <div class="der"><b>${num(p.trabajado_h)} h</b>este mes${esc(dif)}</div></a>`;

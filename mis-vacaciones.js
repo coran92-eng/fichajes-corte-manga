@@ -133,7 +133,7 @@ function textoBolsa() {
     const b = datos.bolsa;
     const que = 'Si trabajas un festivo, las horas de tu horario de ese día van a tu bolsa y las recuperas en días libres.';
     if (!b) return que;
-    return b.horas > 0 ? `${que} Tienes ${num(b.horas)} h${b.dias ? `: ${b.dias === 1 ? '1 día' : `unos ${b.dias} días`}` : ', menos de un día'}.` : `${que} Ahora no te queda ninguna.`;
+    return b.horas > 0 ? `${que} Tienes ${num(b.horas)} h.` : `${que} Ahora no te queda ninguna.`;
 }
 
 /** Abre la hoja para confirmar. Con `fechas` ya elegidas (una semana) no se enseñan los campos. */

@@ -7,6 +7,7 @@
 import { fechaMadrid } from './_reloj.js';
 import { horasDelMes } from './_nominas.js';
 import { saldoDe, saldosDelAnio } from './_vacaciones.js';
+import { bolsasDelCentro } from './_festivos.js';
 
 const DIA = 86400_000;
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -59,6 +60,10 @@ export async function equipoDe(db, centro, ahora = Date.now()) {
   try {
     saldos = new Map((await saldosDelAnio(db, { anio: Number(hoy.slice(0, 4)), centro, ahora })).personas.map((p) => [norm(p.nombre), p]));
   } catch { /* sin datos */ }
+  let bolsas = new Map();
+  try {
+    bolsas = new Map((await bolsasDelCentro(db, centro, ahora)).personas.map((b) => [norm(b.nombre), b.saldo_h]));
+  } catch { /* sin datos */ }
   return {
     centro, mes: hoy.slice(0, 7),
     personas: gente.map((e) => {
@@ -70,7 +75,7 @@ export async function equipoDe(db, centro, ahora = Date.now()) {
         nombre: e.nombre, rol: e.rol || '', tiene_pin: !!e.pin_hash, telegram: !!e.telegram_chat_id,
         ficha: !!(f && Number(f.activo)), contrato_semanal_h: f ? Number(f.horas_contrato) : 0,
         trabajado_h: h?.trabajado_h || 0, esperado_h: h?.esperado_h || 0, diferencia_h: h?.diferencia_h || 0, turnos_abiertos: h?.turnos_abiertos || 0,
-        vacaciones_quedan: s?.vacaciones.quedan ?? null, festivos_pendientes: s?.festivos.pendientes ?? null,
+        vacaciones_quedan: s?.vacaciones.quedan ?? null, bolsa_h: bolsas.get(k) ?? null,
       };
     }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
   };
