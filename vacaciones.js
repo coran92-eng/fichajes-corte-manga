@@ -88,7 +88,7 @@ function pintarBolsas() {
     const todas = [...bolsas.values()];
     const con = todas.filter((b) => b.saldo_h || b.planificado_h || b.festivos_trabajados || b.por_revisar || b.avisos);
     const sin = todas.filter((b) => !con.includes(b)).map((b) => b.nombre);
-    $('bolsas').innerHTML = (con.map((b) => `<div class="persona-bolsa"><div class="q"><b>${esc(b.nombre)}</b>${b.por_revisar || b.avisos ? ' <span class="etiqueta e-ambar">por revisar</span>' : ''}${
+    $('bolsas').innerHTML = (con.map((b) => `<div class="persona-bolsa"><div class="q"><b>${esc(b.nombre)}</b>${b.por_revisar ? ' <span class="etiqueta e-ambar">por aprobar</span>' : b.avisos ? ' <span class="etiqueta e-ambar">por revisar</span>' : ''}${
         b.planificado_h ? `<small>Le quedarán ${horas(b.saldo_tras_planificado_h)} con lo que ya tiene cogido</small>` : ''}</div>
         <span class="h ${b.saldo_h < 0 ? 'menos' : ''}">${horas(b.saldo_h)}</span>
         <button class="btn-i" type="button" data-info="${esc(b.nombre)}" aria-label="En qué días generó sus horas ${esc(b.nombre)}">i</button></div>`).join('') || '<div class="vacio">Nadie tiene horas acumuladas.</div>')
@@ -114,7 +114,7 @@ async function abrirInfo(nombre) {
     $('info').innerHTML = `<h3>Días en que las generó</h3>${generadas.map((g) => fila(g.fecha, que(g), `+${horas(g.horas)}`, 'mas')).join('') || '<div class="info-fila"><small>Todavía ninguno.</small></div>'}
         ${gastadas.length ? `<h3>Días en que las recupera</h3>${gastadas.map((m) => fila(m.fecha, `${m.tipo === 'compensacion' ? 'Día libre' : m.detalle}${m.planificado ? ', aún por venir' : ''}`, horas(m.horas).replace('-', '−'), 'menos')).join('')}` : ''}
         ${avisos.length ? `<h3>Por revisar</h3>${avisos.map((m) => `<div class="info-fila"><div>${esc(larga(m.fecha))}<small>${esc(m.detalle)}</small></div></div>`).join('')}` : ''}
-        ${b.saldo_h < 0 ? '<p class="nota">Está en negativo: ha recuperado más horas de las que constan. Si las traía de antes, ponlas en «Ver todo y corregir», en el saldo de partida.</p>' : ''}
+        ${b.saldo_h < 0 ? '<p class="nota">Está en negativo: ha recuperado más horas de las que constan. Seguramente le falta meter sus festivos de 2025 y 2026 en «Mis horas».</p>' : ''}
         ${esGerencia ? `<button class="gris" type="button" data-completa="${esc(b.nombre)}" style="width:100%;margin-top:14px">${b.declaraciones?.some((d) => d.estado === 'pendiente') ? 'Revisar lo que ha declarado' : 'Ver todo y corregir'}</button>` : ''}`;
 }
 $('bolsas').addEventListener('click', (e) => { const b = e.target.closest('[data-info]'); if (b) abrirInfo(b.dataset.info); });

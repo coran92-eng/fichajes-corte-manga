@@ -131,7 +131,7 @@ function tramoCorto(q, s) {
 /** Las horas de cada festivo trabajado se suman solas a la bolsa y se recuperan en días libres. */
 function textoBolsa() {
     const b = datos.bolsa;
-    const que = 'Si trabajas un festivo, las horas de tu horario de ese día van a tu bolsa y las recuperas en días libres.';
+    const que = 'Los festivos de 2025 y 2026 los metes tú en «Mis horas». Desde el 1 de enero de 2027, si trabajas uno, las horas de tu horario de ese día se suman solas. Se recuperan en días libres.';
     if (!b) return que;
     return b.horas > 0 ? `${que} Tienes ${num(b.horas)} h.` : `${que} Ahora no te queda ninguna.`;
 }
