@@ -5,9 +5,10 @@
  * que se trabajaron (el turno entero que empieza ese día, aunque acabe pasada la
  * medianoche). Se devuelve en descanso, no se paga. Las horas por encima del
  * contrato son otra cosa: se pagan y no entran aquí (Coran, 22 dic 2026).
- *  - Suma sola: festivos del local de cada uno en que trabajó, con las horas que ponía el
- *    horario ese día, no los minutos fichados (api/_horas-contadas.js; antes del 1 de diciembre
- *    de 2026, igual). Lo fichado solo cuenta para quien no tiene horario.
+ *  - Festivos de 2025 y 2026: los mete cada persona a mano (qué día y de qué hora a qué hora) y no
+ *    suman hasta que gerencia los aprueba. La app no da ninguno por hecho (Coran, 26 dic 2026).
+ *  - Desde el 1 de enero de 2027 (FESTIVOS_SOLOS_DESDE) suman solos: los del local de cada uno en que
+ *    tenía turno, con las horas del horario, no los minutos fichados (api/_horas-contadas.js).
  *  - Resta: días de «compensación de festivo» (las horas de su turno ese día; si
  *    no tiene turno, su contrato ÷ 5; o las que se pongan a mano) y compensaciones
  *    de unas horas sueltas (salir antes).
@@ -25,7 +26,7 @@ import { diasDeJornada } from './_registro.js';
 import { auditar } from './_tareas-lib.js';
 import { avisarGerencia, avisarPersona } from './_avisos.js';
 import { ausenciaPorDia, lunesDeFecha, DIAS_COMPENSACION_SEMANA } from './_horas-ausencia.js';
-import { diasContados, CUENTA_HORARIO_DESDE } from './_horas-contadas.js';
+import { diasContados } from './_horas-contadas.js';
 
 const DIA = 86400_000;
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -41,7 +42,9 @@ const HASTA_ABIERTA = '9999-12-31';
  * nada: la app avisa (avisoSinFestivos).
  */
 export const VERSION_FESTIVOS = '2026-12-22';
-/** Desde cuándo se pueden declarar horas de festivos de antes de la app. */
+/** Los festivos trabajados desde este día suman solos con el horario; los de antes los declara cada uno. */
+export const FESTIVOS_SOLOS_DESDE = '2027-01-01';
+/** Desde cuándo se pueden declarar. */
 export const DESDE_DECLARAR = '2025-01-01';
 const OFICIALES = {
   BCN: [
@@ -219,8 +222,8 @@ async function datosDeBolsas(db, nombres, ahora) {
     movimientos: porPersona(await filas('SELECT id, empleado, fecha, horas, tipo, nota FROM festivos_movimientos ORDER BY id')),
     declaraciones: porPersona(await filas('SELECT * FROM festivos_declaraciones ORDER BY fecha, id')),
     origenes: porPersona(await filas('SELECT empleado, fecha, origen FROM festivos_origen')),
-    contados: hoy < CUENTA_HORARIO_DESDE ? new Map()
-      : await diasContados(db, { desde: CUENTA_HORARIO_DESDE, hasta: hoy, ahora, ...(nombres.length === 1 ? { nombre: nombres[0] } : {}) }),
+    contados: hoy < FESTIVOS_SOLOS_DESDE ? new Map()
+      : await diasContados(db, { desde: FESTIVOS_SOLOS_DESDE, hasta: hoy, ahora, ...(nombres.length === 1 ? { nombre: nombres[0] } : {}) }),
     ausencias: porPersona(await filas('SELECT id, empleado, desde, hasta, tipo, horas_dia FROM horario_ausencias ORDER BY desde')),
     horarios: porPersona(await filas(`SELECT empleado, fecha, hora_entrada, hora_salida FROM horarios WHERE ${suyos} AND LOWER(TRIM(estado)) = 'validado' AND fecha >= ?`, [...nombres, desde])),
     fichajes: porPersona(await filas(`SELECT * FROM fichajes WHERE ${suyos} AND timestamp >= ? ORDER BY timestamp`, [...nombres, msDeMadrid(sumar(desde, -1), '00:00')]).catch(sinTabla)),
@@ -255,37 +258,16 @@ function calcularBolsa(datos, nombre, hoy) {
     return r2(min ? min / 60 : (contratoSemanal || 40) / 5);
   };
 
-  // Festivos trabajados: el turno entero que empieza ese día. Si gerencia ya aprobó lo que declaró, vale eso.
-  const festivos = delLocal(inicio);
-  const aprobados = new Set((datos.declaraciones.get(k) || []).filter((d) => d.tipo === 'trabajado' && d.estado === 'aprobada').map((d) => d.fecha));
-  const antes = festivos.filter((f) => f.fecha < CUENTA_HORARIO_DESDE);
-  const dias = antes.length ? diasDeJornada(fichajes, antes[0].fecha, antes.at(-1).fecha) : [];
+  // Festivos trabajados desde 2027: el turno entero que empieza ese día. Los de antes, solo si los declara (abajo).
   const contados = datos.contados.get(k)?.dias;
-  for (const f of festivos) {
-    if (aprobados.has(f.fecha)) continue;
+  for (const f of delLocal(inicio > FESTIVOS_SOLOS_DESDE ? inicio : FESTIVOS_SOLOS_DESDE)) {
+    const c = contados?.get(f.fecha);
+    if (!c) continue;
     const ojo = (texto) => movimientos.push({ fecha: f.fecha, tipo: 'aviso', horas: 0, detalle: `${f.nombre}: ${texto}` });
-    if (f.fecha >= CUENTA_HORARIO_DESDE) {
-      const c = contados?.get(f.fecha);
-      if (!c) continue;
-      const cuando = c.por === 'fichado' ? c.fichado : c.por === 'gerencia' ? 'horas puestas por gerencia' : c.horario;
-      if (c.min) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(c.min / 60), nombre: f.nombre, detalle: `${f.nombre}: ${cuando}` });
-      if (c.tipo === 'sin_turno' && !c.ajuste) ojo('fichó sin tener turno en el horario. No suma hasta que gerencia lo decida en «Hoy».');
-      if (!c.min && c.por === 'fichado' && c.fichado) ojo('hay un turno sin cerrar o por aprobar que no suma. Arréglalo y se sumará solo.');
-      continue;
-    }
-    const d = dias.find((x) => x.fecha === f.fecha);
-    if (!d) continue;
-    // También antes de diciembre valen las horas del horario, no los minutos fichados (Coran, 26 dic 2026).
-    const delHorario = minutosHorario(f.fecha);
-    if (delHorario) {
-      const cuando = turnos.filter((t) => t.fecha === f.fecha).map((t) => `${String(t.hora_entrada).slice(0, 5)}–${String(t.hora_salida).slice(0, 5)}`).sort().join(', ');
-      movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(delHorario / 60), nombre: f.nombre, detalle: `${f.nombre}: ${cuando}` });
-      continue;
-    }
-    if (d.minutos && turnos.length) ojo('ese día no hay horario en la app, así que cuenta lo fichado. Pon el que tenía en «Horario de turno», valídalo y se corrige solo.');
-    if (d.minutos) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(d.minutos / 60), nombre: f.nombre, detalle: `${f.nombre}: ${d.tramos.map((t) => `${t.entrada}–${t.salida}`).join(', ')}` });
-    if (d.minutos_por_aprobar) ojo('hay un turno sin conexión por aprobar que no suma. Apruébalo en «Hoy» y se sumará solo.');
-    if (d.sin_cerrar) ojo('hay un turno sin cerrar que no suma. Arréglalo y se sumará solo.');
+    const cuando = c.por === 'fichado' ? c.fichado : c.por === 'gerencia' ? 'horas puestas por gerencia' : c.horario;
+    if (c.min) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(c.min / 60), nombre: f.nombre, detalle: `${f.nombre}: ${cuando}` });
+    if (c.tipo === 'sin_turno' && !c.ajuste) ojo('fichó sin tener turno en el horario. No suma hasta que gerencia lo decida en «Hoy».');
+    if (!c.min && c.por === 'fichado' && c.fichado) ojo('hay un turno sin cerrar o por aprobar que no suma. Arréglalo y se sumará solo.');
   }
 
   // A mano: compensaciones de unas horas y ajustes.
@@ -293,7 +275,7 @@ function calcularBolsa(datos, nombre, hoy) {
     movimientos.push({ id: Number(m.id), fecha: m.fecha, tipo: m.tipo, horas: Number(m.horas), detalle: m.nota || (m.tipo === 'parcial' ? 'Compensación de unas horas' : 'Ajuste') });
   }
 
-  // Declarado por la persona (horas de antes de la app), ya revisado por gerencia.
+  // Declarado por la persona (los festivos de 2025 y 2026), ya revisado por gerencia.
   const declaraciones = (datos.declaraciones.get(k) || []).map((x) => ({
     id: Number(x.id), fecha: x.fecha, tipo: x.tipo, horas: Number(x.horas), nota: x.nota, estado: x.estado,
     horas_aprobadas: x.horas_aprobadas == null ? null : Number(x.horas_aprobadas), nota_gerencia: x.nota_gerencia,
@@ -348,11 +330,10 @@ function calcularBolsa(datos, nombre, hoy) {
   for (const g of festivos_generados) {
     g.por_revisar_h = r2(declaraciones.filter((d) => d.estado === 'pendiente' && d.tipo === 'devuelto' && d.origen === g.fecha).reduce((n, d) => n + d.horas, 0));
   }
-  // Festivos que aún puede declarar: de su local, sin contar ya por fichajes, sin declarar y no cubiertos por el saldo de partida.
-  const yaContados = new Set(movimientos.filter((m) => m.tipo === 'festivo').map((m) => m.fecha));
+  // Festivos que aún puede declarar: de su local, anteriores a 2027, sin declarar y no cubiertos por el saldo de partida.
   const yaDeclarados = new Set(declaraciones.filter((d) => d.tipo === 'trabajado' && d.estado !== 'rechazada').map((d) => d.fecha));
   const desdeDeclarar = ini && Number(ini.saldo_inicial_h) && inicio > DESDE_DECLARAR ? inicio : DESDE_DECLARAR;
-  const festivos_declarables = [...nombresFestivo].filter(([f]) => f >= desdeDeclarar && f < hoy && !yaContados.has(f) && !yaDeclarados.has(f))
+  const festivos_declarables = [...nombresFestivo].filter(([f]) => f >= desdeDeclarar && f < hoy && f < FESTIVOS_SOLOS_DESDE && !yaDeclarados.has(f))
     .map(([fecha, nombre]) => ({ fecha, nombre }));
   const hechos = movimientos.filter((m) => m.fecha <= hoy);
   const saldo = r2(hechos.reduce((n, m) => n + m.horas, 0));
@@ -409,7 +390,7 @@ export async function bolsasDelCentro(db, centro, ahora = Date.now()) {
     const { movimientos, ...resto } = b;
     delete resto.declaraciones; delete resto.festivos_declarables; delete resto.festivos_generados;
     resto.por_revisar = b.declaraciones.filter((d) => d.estado === 'pendiente').length;
-    personas.push({ ...resto, festivos_trabajados: movimientos.filter((m) => m.tipo === 'festivo').length, avisos: movimientos.filter((m) => m.tipo === 'aviso').length });
+    personas.push({ ...resto, festivos_trabajados: movimientos.filter((m) => m.tipo === 'festivo' || m.tipo === 'declarado').length, avisos: movimientos.filter((m) => m.tipo === 'aviso').length });
   }
   return { centro, personas: personas.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')) };
 }
@@ -470,7 +451,7 @@ const HORA_VALIDA = /^([01]\d|2[0-3]):[0-5]\d$/;
 const NOTA_MIN = 10;
 
 /**
- * Cada persona declara, con su PIN, las horas de festivos de antes de la app:
+ * Cada persona declara, con su PIN, las horas de los festivos de 2025 y 2026:
  *  - los festivos que trabajó: de qué hora a qué hora y explicando qué turno fue;
  *  - los días que ya se le devolvieron: cuántas horas y de qué festivo salen.
  * Se comprueba cada línea; las que valen quedan pendientes de que gerencia las revise.
@@ -481,7 +462,6 @@ export async function declararFestivos(db, nombre, lineas, deps = {}, ahora = Da
   const hoy = fechaMadrid(ahora);
   const b = await bolsaDe(db, { nombre, ahora });
   const festivos = new Map((b.centro ? await festivosDelCentro(db, b.centro, DESDE_DECLARAR, hoy) : []).map((f) => [f.fecha, f.nombre]));
-  const contados = new Set(b.movimientos.filter((m) => m.tipo === 'festivo').map((m) => m.fecha));
   const compensados = new Set(b.movimientos.filter((m) => m.tipo === 'compensacion').map((m) => m.fecha));
   const vivas = b.declaraciones.filter((d) => d.estado !== 'rechazada');
   const claveDe = (tipo, fecha, origen) => (tipo === 'trabajado' ? `trabajado|${fecha}` : `devuelto|${fecha}|${origen}`);
@@ -511,7 +491,7 @@ export async function declararFestivos(db, nombre, lineas, deps = {}, ahora = Da
     if (fecha >= hoy) { mal('Solo días que ya han pasado.'); continue; }
     if (conSaldo && fecha < b.inicio) { mal(`Ese día ya está en tu saldo de partida (hasta el ${corta(b.inicio)}): no se declara aparte.`); continue; }
     if (tipo === 'trabajado' && !festivos.has(fecha)) { mal(`El ${corta(fecha)} no es festivo en tu local.`); continue; }
-    if (tipo === 'trabajado' && contados.has(fecha)) { mal('Ese festivo ya lo cuenta la app.'); continue; }
+    if (tipo === 'trabajado' && fecha >= FESTIVOS_SOLOS_DESDE) { mal('Desde el 1 de enero de 2027 los festivos se suman solos con tu horario. Si te falta alguno, díselo a gerencia.'); continue; }
     if (ya.has(claveDe(tipo, fecha, origen))) { mal('Ese día ya lo has declarado.'); continue; }
     if (tipo === 'devuelto' && compensados.has(fecha)) { mal('Ese día ya está apuntado como compensación en la app.'); continue; }
     if (tipo === 'trabajado' && !(HORA_VALIDA.test(desde) && HORA_VALIDA.test(hasta) && desde !== hasta)) { mal('Pon de qué hora a qué hora trabajaste.'); continue; }
@@ -596,10 +576,7 @@ export async function revisarDeclaracion(db, { id, aprobar, horas, nota = '' }, 
   if (aprobar) {
     const b = await bolsaDe(db, { nombre: d.empleado, ahora });
     const enHoras = (x) => `${String(r2(x)).replace('.', ',')} h`;
-    if (d.tipo === 'trabajado') {
-      const suma = b.movimientos.find((m) => m.fecha === d.fecha && m.tipo === 'festivo');
-      if (suma) return [409, { error: `La app ya cuenta ${enHoras(suma.horas)} de ese festivo por su horario o sus fichajes. Rechaza esta línea para no contarlo dos veces.` }];
-    } else {
+    if (d.tipo === 'devuelto') {
       if (b.movimientos.some((m) => m.fecha === d.fecha && m.tipo === 'compensacion')) return [409, { error: 'Ese día ya está apuntado como compensación en la app. Rechaza esta línea para no gastarlo dos veces.' }];
       if (d.origen) {
         // Un día recuperado no puede gastar más de lo que generó su festivo, ni salir de uno sin aprobar.

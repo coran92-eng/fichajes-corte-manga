@@ -59,12 +59,15 @@
         const pend = decl.filter((d) => d.estado === 'pendiente');
         const evidencia = (d) => d.fichado_h || d.horario_h
             ? `La app tiene ese día: ${d.fichado_h ? `${n(d.fichado_h)} fichadas` : 'sin fichajes'}${d.horario_h ? ` · ${n(d.horario_h)} en el horario` : ''}`
-            : 'La app no tiene fichajes ni horario de ese día (antes de la app).';
+            : 'La app no tiene fichajes ni horario de ese día.';
+        /** Pide otras horas que las que ponía el horario de ese día: que se vea antes de aprobar. */
+        const noCuadra = (d) => (d.tipo !== 'devuelto' && d.horario_h && Math.abs(d.horario_h - d.horas) >= 0.25
+            ? `<small style="color:#b91c1c;font-weight:600">No coincide: pide ${esc(n(d.horas))} y su horario era de ${esc(n(d.horario_h))}.</small>` : '');
         const bloqueRevisar = gerencia && pend.length ? `
             <div style="border:2px solid #f59e0b;border-radius:12px;padding:10px;margin-bottom:12px">
                 <b style="font-size:14px">Declarado por ${esc(b.nombre)}, para revisar (${pend.length})</b>
                 ${pend.map((d) => `<div class="bolsa-mov" style="flex-wrap:wrap">
-                    <div class="q" style="flex-basis:100%"><b>${esc(lineaDecl(d))}</b>${d.nota ? `<small style="color:#1f2937">«${esc(d.nota)}»</small>` : ''}<small>${esc([deDonde(d), evidencia(d)].filter(Boolean).join(' '))}</small>
+                    <div class="q" style="flex-basis:100%"><b>${esc(lineaDecl(d))}</b>${d.nota ? `<small style="color:#1f2937">«${esc(d.nota)}»</small>` : ''}<small>${esc([deDonde(d), evidencia(d)].filter(Boolean).join(' '))}</small>${noCuadra(d)}
                     ${d.cubierto_por_saldo ? '<small style="color:#b91c1c">Ojo: es anterior a su saldo de partida; si lo apruebas, contaría dos veces.</small>' : ''}</div>
                     <div style="display:flex;gap:6px;align-items:center">
                         <input type="number" step="0.25" min="0.5" max="16" value="${d.horas}" data-horas="${d.id}" style="width:70px;font:inherit;padding:6px;border:1px solid #d1d5db;border-radius:8px" aria-label="Horas">
@@ -76,7 +79,8 @@
             <div style="margin:12px 0">
                 ${decl.length ? `<b style="font-size:14px">Lo que has declarado</b>${decl.map((d) => `<div class="bolsa-mov" style="flex-wrap:wrap;justify-content:flex-start"><div class="q" style="flex-basis:100%"><b>${esc(lineaDecl(d))}</b>
                     <small>${esc([d.estado === 'aprobada' && d.horas_aprobadas !== d.horas ? `Aprobadas ${n(d.horas_aprobadas)}.` : '', deDonde(d), d.nota_gerencia || d.nota || ''].filter(Boolean).join(' '))}</small></div>${chip(d.estado)}${d.estado === 'pendiente' ? `<button class="bolsa-quitar" type="button" data-retirar="${d.id}">Quitar</button>` : ''}</div>`).join('')}` : ''}
-                <button class="bolsa-btn" type="button" data-abrir-declarar style="width:100%;margin-top:8px;padding:11px">Meter mis festivos de antes de la app</button>
+                <p style="font-size:13px;color:#4b5563;margin:8px 0 0">Los festivos de 2025 y 2026 los metes tú: qué día y de qué hora a qué hora trabajaste. Suman cuando gerencia los aprueba. Desde el 1 de enero de 2027 se suman solos con tu horario.</p>
+                <button class="bolsa-btn" type="button" data-abrir-declarar style="width:100%;margin-top:8px;padding:11px">Meter mis festivos de 2025 y 2026</button>
                 <form class="bolsa-form" data-form="declarar" style="display:none">
                     <b>Pon cada festivo que trabajaste y cada día que ya recuperaste. Gerencia lo comprueba antes de sumarlo.</b>
                     <div data-lineas style="grid-column:1/-1;display:grid;gap:8px"></div>
@@ -109,7 +113,7 @@
             ${bloqueRevisar}${bloqueMio}
             ${sinOrigen}${bloqueFestivos}
             <details class="bolsa-det" ${gerencia ? 'open' : ''}><summary>Todos los movimientos</summary>
-            <p style="font-size:12px;color:#6b7280;margin-bottom:6px">Solo generan bolsa los festivos trabajados. Lo que pasa del contrato se paga aparte. Cuenta desde el ${esc(dia(b.inicio))}. Un día de compensación gasta las horas de su turno de ese día (si no tiene, ${esc(n(b.horas_dia_contrato))}).</p>
+            <p style="font-size:12px;color:#6b7280;margin-bottom:6px">Solo generan bolsa los festivos trabajados: los de 2025 y 2026, los que declara cada uno y aprueba gerencia; desde el 1 de enero de 2027, solos con el horario. Lo que pasa del contrato se paga aparte. Cuenta desde el ${esc(dia(b.inicio))}. Un día de compensación gasta las horas de su turno de ese día (si no tiene, ${esc(n(b.horas_dia_contrato))}).</p>
             <div>${movs.length ? movs.map((m) => `<div class="bolsa-mov ${m.planificado ? 'plan' : ''} ${m.tipo === 'aviso' ? 'aviso' : ''}">
                 <div class="q"><b>${esc(TIPO[m.tipo] || m.tipo)}</b>${m.planificado ? ' · planificado' : ''}<small>${esc(dia(m.fecha))} · ${esc(m.detalle || '')}</small>${gerencia && m.horas < 0 && m.tipo !== 'declarado_devuelto' && fest.length ? opcionesOrigen(m) : ''}</div>
                 ${m.tipo === 'aviso' ? '' : `<span class="h ${m.horas >= 0 ? 'bolsa-mas' : 'bolsa-menos'}">${h(m.horas)}</span>`}

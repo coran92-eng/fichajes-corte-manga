@@ -132,7 +132,7 @@ test('nóminas, Mis horas, el bot y la bolsa dicen lo mismo; el registro legal, 
   assert.equal(m.dias.reduce((n, d) => n + d.minutos, 0), 48 * 60, 'los días suman lo mismo que el total');
   assert.equal(await minutosTrabajadosDe(db, { nombre: 'Niko', desde: msDeMadrid('2026-12-01', '00:00'), hasta: AHORA + 1, ahora: AHORA }), 48 * 60);
   const b = await bolsaDe(db, { nombre: 'Niko', ahora: AHORA });
-  assert.deepEqual(b.movimientos.filter((x) => x.tipo === 'festivo').map((x) => [x.fecha, x.horas]), [['2026-12-08', 8]], 'la Inmaculada, por su turno');
+  assert.deepEqual(b.movimientos.filter((x) => x.tipo === 'festivo'), [], 'la Inmaculada de 2026 cuenta para el mes, pero a la bolsa solo va si él la declara');
   const reg = await registroDeJornada(db, { empleado: 'Niko', desde: '2026-12-01', hasta: '2026-12-03' });
   assert.deepEqual(reg.dias.map((d) => [d.fecha, d.minutos]), [['2026-12-01', 497], ['2026-12-03', 600]], 'el registro de jornada no cambia: es lo fichado de verdad');
 });
@@ -195,7 +195,9 @@ test('sin conexión y por aprobar: con turno cuenta el turno; sin turno, sigue a
 });
 
 test('gerencia elige de qué festivo sale una compensación; si no, del más antiguo', async () => {
-  for (const [f, de, a] of [['2026-10-12', '10:00', '18:00'], ['2026-09-24', '10:00', '14:00']]) await F('Niko', f, de, a);
+  for (const [f, h] of [['2026-09-24', 4], ['2026-10-12', 8], ['2026-12-08', 8]]) {
+    await db.execute({ sql: "INSERT INTO festivos_declaraciones (empleado, fecha, tipo, horas, horas_aprobadas, estado, creado_en) VALUES ('Niko', ?, 'trabajado', ?, ?, 'aprobada', 1)", args: [f, h, h] });
+  }
   await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Niko', '2026-12-14', '2026-12-14', 'compensacion')");
   const ver = async () => (await bolsaDe(db, { nombre: 'Niko', ahora: AHORA })).festivos_generados.map((g) => [g.fecha, g.horas, g.queda_h]);
   assert.deepEqual(await ver(), [['2026-09-24', 4, 0], ['2026-10-12', 8, 4], ['2026-12-08', 8, 8]], '8 h: las 4 de la Mercè y 4 del 12 de octubre');

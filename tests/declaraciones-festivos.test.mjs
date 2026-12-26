@@ -1,4 +1,4 @@
-// Declarar horas de festivos de antes de la app: cada uno las justifica día a día y gerencia las revisa.
+// Declarar las horas de los festivos de 2025 y 2026: cada uno las justifica día a día y gerencia las revisa.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { baseDePrueba, crearEmpleados, peticion, respuesta } from './ayuda.mjs';
@@ -12,7 +12,7 @@ const { initSchema, emitirSesionResponsable, emitirSesionEmpleado } = await impo
 const { prepararEsquemaHorarios } = await import('../api/_horarios-esquema.js');
 const { msDeMadrid } = await import('../api/_reloj.js');
 const { atenderModulo } = await import('../api/_horarios-modulos.js');
-const { cargarFestivosOficiales, bolsaDe, prepararBolsa } = await import('../api/_festivos.js');
+const { cargarFestivosOficiales, bolsaDe, prepararBolsa, declararFestivos } = await import('../api/_festivos.js');
 const { verHoy } = await import('../api/_hoy.js');
 
 const db = baseDePrueba();
@@ -43,15 +43,15 @@ before(async () => {
   await prepararBolsa(db);
   await cargarFestivosOficiales(db);
   const F = (tipo, fecha, hora) => db.execute({ sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES ('Jecko', ?, ?, ?, ?, ?)", args: [tipo, fecha, hora, msDeMadrid(fecha, hora), CM] });
-  await F('entrada', '2026-12-08', '18:00'); await F('salida', '2026-12-09', '02:00'); // ya lo cuenta la app
+  await F('entrada', '2026-12-08', '18:00'); await F('salida', '2026-12-09', '02:00'); // fichado, pero sin declarar
 });
 
-test('cada línea se comprueba: festivo de su local, no contado ya, fechas y horas con sentido', async () => {
+test('cada línea se comprueba: festivo de su local, fechas y horas con sentido', async () => {
   const r = await declarar(JECKO, [
     { tipo: 'devuelto', fecha: '2026-01-12', horas: 8, origen: '2025-12-25' },   // sale de un festivo de este mismo envío
     T('2025-12-25', '12:00', '20:00'),
     T('2025-12-24', '12:00', '20:00'),
-    T('2026-12-08', '12:00', '20:00'),
+    T('2026-12-10', '12:00', '20:00'),
     T('2024-12-25', '12:00', '20:00'),
     T('2025-12-26', '06:00', '23:00'),
     T('2026-01-01', '12:00', '20:00', 'vine'),
@@ -61,7 +61,7 @@ test('cada línea se comprueba: festivo de su local, no contado ya, fechas y hor
   assert.equal(r.body.aceptadas, 2);
   const err = Object.fromEntries(r.body.errores.map((e) => [e.fecha, e.motivo]));
   assert.match(err['2025-12-24'], /no es festivo/);
-  assert.match(err['2026-12-08'], /ya lo cuenta la app/);
+  assert.match(err['2026-12-10'], /ya han pasado/);
   assert.match(err['2024-12-25'], /desde el 1 de enero de 2025/);
   assert.match(err['2025-12-26'], /horas/);
   assert.match(err['2026-01-01'], /Explica qué turno/, 'sin justificar no entra');
@@ -76,7 +76,7 @@ test('cada línea se comprueba: festivo de su local, no contado ya, fechas y hor
 
 test('lo declarado no cuenta hasta que gerencia lo revisa; «Hoy» lo enseña', async () => {
   const b = await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA });
-  assert.equal(b.saldo_h, 8, 'solo el festivo fichado');
+  assert.equal(b.saldo_h, 0, 'ni siquiera el festivo de 2026 que fichó: lo tiene que meter él');
   assert.equal(b.declaraciones.filter((d) => d.estado === 'pendiente').length, 2);
   assert.ok(b.declaraciones.every((d) => 'fichado_h' in d && 'horario_h' in d), 'con lo que dicen los fichajes y el horario de ese día, para comprobarlo');
   const hoy = await verHoy(db, AHORA);
@@ -99,7 +99,7 @@ test('gerencia aprueba (pudiendo cambiar las horas) o rechaza; entra en la bolsa
   const despues = await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA });
   assert.deepEqual(despues.movimientos.filter((m) => m.tipo.startsWith('declarado')).map((m) => [m.fecha, m.tipo, m.horas]),
     [['2025-12-25', 'declarado', 7], ['2026-01-12', 'declarado_devuelto', -6]]);
-  assert.equal(despues.saldo_h, 9);
+  assert.equal(despues.saldo_h, 1);
   const g = despues.festivos_generados.find((x) => x.fecha === '2025-12-25');
   assert.equal(g.queda_h, 1);
   assert.deepEqual(g.usos.map((u) => [u.fecha, u.horas]), [['2026-01-12', 6]], 'cada hora recuperada, con el festivo que la generó');
@@ -116,7 +116,7 @@ test('si gerencia ya metió un saldo de partida, no se puede declarar lo que ese
 test('cada uno declara solo lo suyo y ve qué festivos puede declarar', async () => {
   const r = await llamar(JECKO, { query: { nombre: 'Jecko' } });
   assert.ok(r.body.festivos_declarables.some((f) => f.fecha === '2025-06-09'), 'la Segunda Pascua de 2025 en Barcelona');
-  assert.ok(!r.body.festivos_declarables.some((f) => f.fecha === '2026-12-08'), 'no el que ya cuenta la app');
+  assert.ok(r.body.festivos_declarables.some((f) => f.fecha === '2026-12-08'), 'también el que fichó: la app no lo da por hecho');
   assert.ok(!r.body.festivos_declarables.some((f) => f.fecha === '2025-12-25'), 'ni el ya declarado');
   const ajeno = await llamar(ADMIN, { method: 'POST', query: { accion: 'declarar' }, body: { lineas: [{ tipo: 'trabajado', fecha: '2025-12-26', horas: 8 }] } });
   assert.equal(ajeno.statusCode, 403, 'se declara con el PIN de cada uno');
@@ -164,7 +164,7 @@ test('dos aprobaciones a la vez no gastan más de lo que generó el festivo, ni 
   assert.equal((await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA })).festivos_generados.find((x) => x.fecha === '2026-05-01').queda_h, 0);
 });
 
-test('un día que ya está como compensación, o un festivo que ya cuenta la app, no se aprueba encima', async () => {
+test('un día que ya está como compensación no se aprueba encima; un festivo de 2026 que además fichó se aprueba y cuenta una vez', async () => {
   await declarar(JECKO, [T('2026-04-06', '10:00', '18:00'), D('2026-07-01', 8, '2026-04-06')]);
   await revisar((await linea('2026-04-06', 'trabajado'))[0].id);
   await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Jecko', '2026-07-01', '2026-07-01', 'compensacion')");
@@ -174,8 +174,9 @@ test('un día que ya está como compensación, o un festivo que ya cuenta la app
   await declarar(JECKO, [T('2026-06-24', '10:00', '12:00')]);
   for (const [t, h] of [['entrada', '10:00'], ['salida', '18:00']]) await db.execute({ sql: "INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES ('Jecko', ?, '2026-06-24', ?, ?, ?)", args: [t, h, msDeMadrid('2026-06-24', h), CM] });
   const f = await revisar((await linea('2026-06-24', 'trabajado'))[0].id);
-  assert.equal(f.statusCode, 409);
-  assert.match(f.body.error, /ya cuenta 8 h/);
+  assert.equal(f.statusCode, 200);
+  const b = await bolsaDe(db, { nombre: 'Jecko', ahora: AHORA });
+  assert.deepEqual(b.movimientos.filter((m) => m.fecha === '2026-06-24').map((m) => [m.tipo, m.horas]), [['declarado', 2]], 'las horas que declaró, no las fichadas');
 });
 
 test('no se recupera antes de generarlo, ni más de 16 h en un día', async () => {
@@ -184,4 +185,13 @@ test('no se recupera antes de generarlo, ni más de 16 h en un día', async () =
   const r = await declarar(JECKO, [T('2026-08-15', '06:00', '18:00'), T('2026-09-11', '06:00', '18:00'), D('2026-10-20', 12, '2026-08-15'), D('2026-10-20', 12, '2026-09-11')]);
   assert.equal(r.body.aceptadas, 3);
   assert.match(r.body.errores[0].motivo, /pasa de 16 h/);
+});
+
+test('los festivos de 2027 no se declaran: suman solos con el horario', async () => {
+  const ahora = msDeMadrid('2027-01-20', '12:00');
+  const r = (await declararFestivos(db, 'Jecko', [T('2027-01-06', '10:00', '18:00')], deps, ahora))[1];
+  assert.equal(r.aceptadas, 0);
+  assert.match(r.errores[0].motivo, /se suman solos con tu horario/);
+  const b = await bolsaDe(db, { nombre: 'Jecko', ahora });
+  assert.ok(b.festivos_declarables.length && b.festivos_declarables.every((f) => f.fecha < '2027-01-01'));
 });

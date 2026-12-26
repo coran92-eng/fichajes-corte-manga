@@ -214,7 +214,7 @@ function pintar(h) {
     }
 
     bloques.push(tarjeta('Horas de festivos declaradas', (h.declaraciones || []).map((x) => item(
-        `${esc(x.empleado)} ha declarado ${x.lineas} ${x.lineas === 1 ? 'día' : 'días'}`, 'Festivos de antes de la app: compruébalos y apruébalos para que entren en su bolsa.',
+        `${esc(x.empleado)} ha declarado ${x.lineas} ${x.lineas === 1 ? 'día' : 'días'}`, 'Festivos de 2025 y 2026: compruébalos y apruébalos para que entren en su bolsa.',
         `<a class="boton azul" href="/persona.html?nombre=${encodeURIComponent(x.empleado)}">Revisar</a>`))));
 
     bloques.push(tarjeta('Horarios hechos a mano por validar', (h.horariosManuales || []).map((s) => item(
