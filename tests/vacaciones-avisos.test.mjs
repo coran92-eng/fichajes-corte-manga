@@ -1,4 +1,4 @@
-// A quien no ha elegido sus vacaciones se le avisa los lunes, y queda apuntado (Coran, 26 dic 2026).
+// Quién no ha elegido sus vacaciones y cuántas veces se le ha avisado (los avisos: tests/personal.test.mjs).
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { baseDePrueba, crearEmpleados, peticion, respuesta } from './ayuda.mjs';
@@ -12,7 +12,8 @@ const { initSchema, emitirSesionResponsable, emitirSesionEmpleado } = await impo
 const { prepararEsquemaHorarios } = await import('../api/_horarios-esquema.js');
 const { msDeMadrid } = await import('../api/_reloj.js');
 const { atenderModulo } = await import('../api/_horarios-modulos.js');
-const { avisarSinElegir, sinElegirVacaciones, anioPorElegir, tocaAvisar } = await import('../api/_vacaciones-avisos.js');
+const { sinElegirVacaciones, anioPorElegir } = await import('../api/_vacaciones-avisos.js');
+const { avisarEquipo } = await import('../api/_personal-avisos.js');
 const { prepararPedidas } = await import('../api/_vacaciones-equipo.js');
 
 const db = baseDePrueba();
@@ -37,39 +38,26 @@ before(async () => {
 });
 beforeEach(async () => {
   push.length = 0;
-  for (const t of ['horario_ausencias', 'horario_vacaciones_pedidas', 'avisos_hechos', 'evento_auditoria', "horario_config WHERE clave = 'vacaciones_avisado'"]) {
+  for (const t of ['horario_ausencias', 'horario_vacaciones_pedidas', 'avisos_hechos', 'evento_auditoria', "horario_config WHERE clave LIKE 'personal_%'"]) {
     try { await db.execute(`DELETE FROM ${t}`); } catch { /* aún no existe */ }
   }
   await A('Ana', '2027-05-03', '2027-06-01');          // 30 días: no le falta nada
   await A('Eva', '2026-12-01', '', 'baja');            // de baja: no se le mete prisa
 });
 
-test('qué año y qué lunes', () => {
+test('qué año toca elegir', () => {
   assert.equal(anioPorElegir('2026-12-28'), 2027);
   assert.equal(anioPorElegir('2026-10-05'), null, 'de 2026 no se dice nada: no está todo apuntado');
   assert.equal(anioPorElegir('2027-10-04'), 2027);
   assert.equal(anioPorElegir('2027-11-01'), 2028);
-  assert.deepEqual(['2026-12-28', '2026-12-29', '2027-01-04', '2027-01-11', '2027-11-08'].map(tocaAvisar), [true, false, true, false, true]);
 });
 
-test('se avisa solo a quien le faltan días, una vez, y queda apuntado si le llegó', async () => {
-  assert.equal((await avisarSinElegir(db, LUNES, deps)).avisados, 2);
-  assert.deepEqual(push.map((p) => p.a), ['Bruno', 'Carla']);
-  assert.equal(push[0].titulo, 'Te quedan 30 días de vacaciones de 2027 por elegir');
-  assert.equal((await avisarSinElegir(db, LUNES + 300_000, deps)).avisados, 0);
-  assert.equal(push.length, 2);
+test('gerencia ve cuántas veces se le ha avisado y si le llegó', async () => {
+  assert.equal((await avisarEquipo(db, LUNES, deps)).avisados, 3, 'Ana, por los festivos');
   const s = await sinElegirVacaciones(db, CM, LUNES);
   assert.deepEqual(s, { anio: 2027, personas: [
     { nombre: 'Bruno', quedan: 30, veces: 1, ultimo: '2026-12-28', llego: false },
     { nombre: 'Carla', quedan: 30, veces: 1, ultimo: '2026-12-28', llego: true }] });
-});
-
-test('ni otro día ni a deshora; el lunes siguiente se repite y suma', async () => {
-  assert.equal((await avisarSinElegir(db, msDeMadrid('2026-12-27', '13:00'), deps)).avisados, 0);
-  assert.equal((await avisarSinElegir(db, msDeMadrid('2026-12-28', '09:00'), deps)).avisados, 0);
-  await avisarSinElegir(db, LUNES, deps);
-  await avisarSinElegir(db, msDeMadrid('2027-01-04', '19:30'), deps);
-  assert.equal((await sinElegirVacaciones(db, CM, LUNES)).personas.find((p) => p.nombre === 'Carla').veces, 2);
 });
 
 test('lo pedido que espera respuesta cuenta como elegido', async () => {
@@ -77,15 +65,13 @@ test('lo pedido que espera respuesta cuenta como elegido', async () => {
   assert.equal((await sinElegirVacaciones(db, CM, LUNES)).personas.find((p) => p.nombre === 'Bruno').quedan, 2);
 });
 
-test('el reloj lo lanza, gerencia ve quién falta y el encargado no; cada uno ve su bolsa', async () => {
+test('gerencia ve quién falta y el encargado no; cada uno ve su bolsa', async () => {
   const llamar = async (headers, query, method = 'GET') => {
     const res = respuesta();
     await atenderModulo(db, peticion({ method, query, headers }), res, { ...deps, ahora: () => LUNES, fetch: async () => ({ ok: true, status: 204 }) });
     return res;
   };
   const ADMIN = { 'x-auth-token': emitirSesionResponsable('ADMIN', 'adm') };
-  assert.equal((await llamar(ADMIN, { modulo: 'reloj' }, 'POST')).statusCode, 200);
-  assert.deepEqual(push.filter((p) => /vacaciones/.test(p.titulo)).map((p) => p.a), ['Bruno', 'Carla']);
   const q = { modulo: 'vacaciones', centro: CM, anio: '2027' };
   assert.equal((await llamar(ADMIN, q)).body.sin_elegir.personas.length, 2);
   assert.equal((await llamar({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') }, q)).body.sin_elegir, undefined);

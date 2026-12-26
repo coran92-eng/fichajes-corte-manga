@@ -45,7 +45,7 @@
         .chip { background: #fef3c7; color: #92400e; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; }
         .avisos { border: 2px solid #f59e0b; }
         .hidden { display: none !important; }
-        .rojo-t, .item .que b .rojo-t { color: #b91c1c; font-weight: 700; font-size: inherit; display: inline; }
+        .rojo-t, .item .que b .rojo-t, .item .que span .rojo-t { color: #b91c1c; font-weight: 700; font-size: inherit; display: inline; }
         #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: white;
             padding: 10px 16px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
         #toast.visible { opacity: 1; }
@@ -68,6 +68,11 @@
             <button class="azul" id="btnAvisos" type="button">Activar avisos</button>
             <button class="gris hidden" id="btnProbar" type="button">Enviarme un aviso de prueba</button>
         </div>
+    </div>
+
+    <div class="card hidden" id="personalCard">
+        <h2>Con el equipo toca <a href="/personal.html" class="boton gris" style="margin-left:auto">Ver todo</a></h2>
+        <div id="personalLista"></div>
     </div>
 
     <div id="pendientes"></div>

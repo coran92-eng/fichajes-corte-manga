@@ -49,6 +49,8 @@ async function cargar() {
     datos = r.datos;
     bolsas = new Map((rb.datos.personas || []).map((b) => [b.nombre, b]));
     pintar();
+    // Desde «Personal» se llega aquí con la tarjeta que toca.
+    if (globalThis.location?.hash === '#confirmarCard') { $('confirmarCard').scrollIntoView(); history.replaceState(null, '', location.pathname); }
 }
 
 function pintar() {
@@ -125,7 +127,7 @@ $('veloInfo').addEventListener('click', (e) => {
     if (b) { $('veloInfo').classList.add('hidden'); abrirBolsa(b.dataset.completa); }
 });
 
-/** A quién le quedan vacaciones por elegir y cuántas veces se lo ha recordado la app (api/_vacaciones-avisos.js). */
+/** A quién le quedan vacaciones por elegir y cuántas veces se lo ha recordado la app (api/_personal-avisos.js). */
 function pintarFaltan() {
     const { anio: del, personas = [] } = (esGerencia && datos.sin_elegir) || {};
     $('faltanCard').classList.toggle('hidden', !personas.length);

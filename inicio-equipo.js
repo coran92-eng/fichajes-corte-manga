@@ -104,5 +104,23 @@
         const texto = [...boton.childNodes].reverse().find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
         if (texto) texto.textContent = ' Mi semana ';
     }
+    /** Lo que le falta por hacer (elegir vacaciones, meter festivos…), con su plazo. Los avisos no llegan a todos los móviles; esto sí. */
+    async function pintarPendiente() {
+        const r = await fetch('/api/horarios?modulo=personal', { cache: 'no-store' });
+        const d = r.ok ? await r.json() : null;
+        if (!d?.pendiente?.length) return;
+        const fecha = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+        const sec = document.createElement('section');
+        sec.className = 'mi-dia';
+        sec.id = 'miPendiente';
+        sec.style.cssText = 'border:2px solid #f59e0b';
+        sec.innerHTML = `<div class="mi-dia-cab"><span>Te falta</span></div>${d.pendiente.map((p) => `<a href="${esc(p.url)}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0 3px;color:#111827;text-decoration:none">
+            <span><b style="font-size:16px;line-height:1.3">${esc(p.texto)}</b><span style="display:block;font-size:14px;color:${p.vencido ? '#b91c1c' : '#92400e'}">${p.vencido ? 'Se ha pasado el plazo' : `Hasta el ${esc(fecha(p.limite))}`}</span></span><b style="font-size:20px;color:#92400e">›</b></a>`).join('')}`;
+        // Debajo de los botones de fichar: que nunca los empuje fuera de la pantalla.
+        const accesos = document.querySelector('.accesos');
+        if (accesos) { sec.style.marginTop = '14px'; accesos.before(sec); } else caja.after(sec);
+    }
+
     pintar();
+    pintarPendiente().catch(() => { /* sin conexión: ya saldrá */ });
 })();

@@ -6,6 +6,8 @@
 (function () {
     const SECCIONES = [
         ['Hoy', '/hoy.html'],
+        // Lo que toca hacer con el equipo, con su plazo: solo gerencia.
+        ...(sessionStorage.getItem('adminToken') ? [['Personal', '/personal.html']] : []),
         ['Horarios', '/horarios-gestion.html'],
         // La ficha de cada persona lleva contrato y horas: gerencia. El encargado, la gestión de siempre.
         ['Equipo', sessionStorage.getItem('adminToken') ? '/equipo.html' : '/admin.html?seccion=empleados'],
@@ -22,8 +24,9 @@
     const activa = (url) => {
         if (url.includes('?')) return aqui.endsWith(url);
         if (url === '/admin.html') return location.pathname.endsWith('/admin.html') && !location.search.includes('seccion=');
+        if (url === '/vacaciones.html') return /\/(vacaciones|calendario-anual)\.html/.test(location.pathname);
         if (url === '/horarios-gestion.html') return /horarios-gestion|horario-encargado/.test(location.pathname);
-        if (url === '/equipo.html') return /equipo|persona/.test(location.pathname) || location.search.includes('seccion=empleados');
+        if (url === '/equipo.html') return /equipo|persona\.html/.test(location.pathname) || location.search.includes('seccion=empleados');
         if (url === '/nominas.html' || url === '/horas-mes.html') return /nominas|horas-mes/.test(location.pathname);
         return location.pathname.endsWith(url);
     };

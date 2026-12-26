@@ -39,6 +39,19 @@ async function prepararAjustesAvisos() {
     });
 }
 
+// Lo que toca con el equipo y su plazo (api/_personal.js), solo gerencia.
+async function pintarPersonal() {
+    if (!sessionStorage.getItem('adminToken')) return;
+    const { ok, datos } = await api('GET', '/api/horarios?modulo=personal');
+    // Lo que vence en dos semanas o ya venció; lo demás está en «Personal».
+    const toca = ok ? datos.ahora.filter((p) => p.quedan <= 14) : [];
+    document.getElementById('personalCard').classList.toggle('hidden', !toca.length);
+    const cuando = (p) => (p.quedan < 0 ? '<span class="rojo-t">Se ha pasado el plazo</span>' : p.quedan === 0 ? '<span class="rojo-t">Vence hoy</span>' : p.quedan === 1 ? '<span class="rojo-t">Vence mañana</span>' : `Hasta el ${ddmm(p.limite)}`);
+    const faltan = (p) => (p.faltan?.length ? ` · ${p.faltan.length === 1 ? 'falta' : 'faltan'} ${p.faltan.length}` : '');
+    document.getElementById('personalLista').innerHTML = toca.slice(0, 3).map((p) => `<div class="item"><div class="que"><b>${esc(p.titulo)}</b><span>${cuando(p)}${faltan(p)}</span></div></div>`).join('')
+        + (toca.length > 3 ? `<p class="sub">Y ${toca.length - 3} más.</p>` : '');
+}
+
 // Cuentas de gerencia propias (Dani): solo con la sesión de gerencia principal, no con otra cuenta.
 async function prepararCuentas() {
     const testigo = sessionStorage.getItem('adminToken') || '';
@@ -447,6 +460,7 @@ cargar();
 prepararAvisos().catch(() => {});
 prepararAjustesAvisos().catch(() => {});
 prepararCuentas().catch(() => {});
+pintarPersonal().catch(() => {});
 latir();
 setInterval(latir, 5 * 60 * 1000);
 setInterval(cargar, 2 * 60 * 1000);

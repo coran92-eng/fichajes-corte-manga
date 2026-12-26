@@ -81,6 +81,9 @@
                     <small>${esc([d.estado === 'aprobada' && d.horas_aprobadas !== d.horas ? `Aprobadas ${n(d.horas_aprobadas)}.` : '', deDonde(d), d.nota_gerencia || d.nota || ''].filter(Boolean).join(' '))}</small></div>${chip(d.estado)}${d.estado === 'pendiente' ? `<button class="bolsa-quitar" type="button" data-retirar="${d.id}">Quitar</button>` : ''}</div>`).join('')}` : ''}
                 <p style="font-size:13px;color:#4b5563;margin:8px 0 0">Los festivos de 2025 y 2026 los metes tú: qué día y de qué hora a qué hora trabajaste. Suman cuando gerencia los aprueba. Desde el 1 de enero de 2027 se suman solos con tu horario.</p>
                 <button class="bolsa-btn" type="button" data-abrir-declarar style="width:100%;margin-top:8px;padding:11px">Meter mis festivos de 2025 y 2026</button>
+                ${decl.some((d) => d.tipo === 'trabajado' && d.estado !== 'rechazada') ? '' : b.sin_festivos_por_meter
+        ? '<p style="font-size:13px;color:#065f46;font-weight:600;margin:10px 0 0;text-align:center">Has dicho que no te queda ninguno. <button type="button" data-ninguno="quitar" style="background:none;border:none;color:#2563eb;font:inherit;text-decoration:underline;cursor:pointer;padding:4px">Deshacer</button></p>'
+        : '<button type="button" data-ninguno="poner" style="width:100%;margin-top:8px;padding:11px;background:#e5e7eb;color:#1f2937;border:none;border-radius:8px;font:inherit;font-size:13px;font-weight:600;cursor:pointer">No me queda ninguno por meter</button>'}
                 <form class="bolsa-form" data-form="declarar" style="display:none">
                     <b>Pon solo los festivos que trabajaste y aún no has recuperado. Gerencia lo comprueba antes de sumarlo.</b>
                     <div data-lineas style="grid-column:1/-1;display:grid;gap:8px"></div>
@@ -137,6 +140,14 @@
             </form>` : ''}`;
 
         if (empleado) prepararDeclarar(cont, b, alCambiar, aviso);
+        cont.querySelector('[data-ninguno]')?.addEventListener('click', async (e) => {
+            const quitar = e.target.dataset.ninguno === 'quitar';
+            if (!quitar && !confirm('¿Seguro que no te queda ningún festivo de 2025 o 2026 por recuperar?')) return;
+            const r = await api('POST', '/api/horarios?modulo=personal&accion=sin-festivos', { quitar });
+            if (!r.ok) return aviso(r.datos.error || 'No se ha podido guardar.');
+            aviso(quitar ? 'Deshecho.' : 'Apuntado: no te queda ninguno.');
+            alCambiar();
+        });
         cont.querySelectorAll('[data-retirar]').forEach((bt) => bt.addEventListener('click', async () => {
             if (!confirm('¿Quitar esta línea? Gerencia aún no la ha revisado.')) return;
             const r = await api('DELETE', `/api/horarios?modulo=festivos&accion=declaracion&id=${bt.dataset.retirar}`);

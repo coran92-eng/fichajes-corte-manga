@@ -38,7 +38,9 @@ import { diasPorRevisar, decidirDia, quitarDecision } from './_horas-contadas.js
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { verMisVacaciones, pedirVacaciones, anularPedida, resolverPedida, vacacionesPorAprobar, pedidasQuePisan } from './_vacaciones-equipo.js';
-import { avisarSinElegir, sinElegirVacaciones } from './_vacaciones-avisos.js';
+import { sinElegirVacaciones } from './_vacaciones-avisos.js';
+import { cambiarProceso, guardarContrato, loMioPendiente, sinFestivosPendientes, verPersonal } from './_personal.js';
+import { avisarEquipo, avisarGerenciaPersonal } from './_personal-avisos.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, borrarAusencia, MAX_DIAS_REGISTRO } from './_registro.js';
 
@@ -536,7 +538,8 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
         ['manana', 'tarde', 'solo_manana', 'solo_tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now(),
         deMas, deMas],
     });
-    return [200, { ok: true }];
+    // Tipo de contrato y fechas (api/_personal.js). Sin el campo (app sin actualizar), se quedan como estaban.
+    return b.contrato === undefined ? [200, { ok: true }] : guardarContrato(db, b.empleado, b.contrato || {});
   }
   if (q.que === 'ficha' && req.method === 'DELETE') {
     await db.execute({ sql: 'UPDATE horario_fichas SET activo = 0 WHERE empleado = ?', args: [q.empleado || ''] });
@@ -1212,6 +1215,22 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder([200, saldos]);
   }
 
+  if (q.modulo === 'personal') {
+    // Lo que toca hacer con el equipo: gerencia lo ve entero; cada uno, lo que le falta a él.
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    if (quien.rol === 'empleado') {
+      if (req.method === 'GET') return responder([200, await loMioPendiente(db, quien.nombre, d.ahora())]);
+      if (req.method === 'POST' && q.accion === 'sin-festivos') return responder(await sinFestivosPendientes(db, quien.nombre, 'persona', { quitar: !!req.body?.quitar }, d.ahora()));
+      return responder([403, { error: 'Solo gerencia.' }]);
+    }
+    if (quien.nivel !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    if (req.method === 'GET') return responder([200, await verPersonal(db, d.ahora(), { locales: cuentaDesdeReq(req)?.locales || [] })]);
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    if (q.accion === 'sin-festivos') return responder(await sinFestivosPendientes(db, req.body?.empleado, 'gerencia', { quitar: !!req.body?.quitar }, d.ahora()));
+    return responder(await cambiarProceso(db, { ...req.body, accion: q.accion }, req, d.ahora()));
+  }
+
   if (q.modulo === 'mis-vacaciones') {
     // Cada uno coge, cambia o quita las suyas con su PIN; gerencia las aprueba (Coran, 26 dic 2026).
     const quien = await quienPide(db, req);
@@ -1334,7 +1353,8 @@ export async function atenderModulo(db, req, res, deps = {}) {
         await db.execute({ sql: "INSERT INTO horario_config (clave, valor) VALUES ('festivos_oficiales', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", args: [VERSION_FESTIVOS] });
       }
     } catch (e) { console.error('Festivos oficiales:', e); }
-    try { await avisarSinElegir(db, ahora, d); } catch (e) { console.error('Aviso de vacaciones sin elegir:', e); }
+    try { await avisarEquipo(db, ahora, d); } catch (e) { console.error('Avisos de Personal al equipo:', e); }
+    try { await avisarGerenciaPersonal(db, ahora, d); } catch (e) { console.error('Avisos de Personal a gerencia:', e); }
     let nominas = { avisado: false };
     try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
     // GitHub no garantiza la hora de sus pasadas: si un plazo o un horario se ha quedado atrás, se despierta al motor.

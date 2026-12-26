@@ -60,6 +60,9 @@ function pintar() {
     $('fBaja').value = f.baja || ''; $('fFijo').value = f.turno_fijo || ''; $('fPref').value = f.preferencia || '';
     $('fSala').checked = String(f.areas).includes('sala'); $('fCocina').checked = String(f.areas).includes('cocina');
     $('fProd').checked = !!f.produccion; $('fAbre').checked = f.puede_abrir !== false; $('fCierra').checked = f.puede_cerrar !== false;
+    const c = p.contrato || {};
+    $('fTipo').value = c.tipo || ''; $('fHasta').value = c.contrato_hasta || ''; $('fPrueba').value = c.prueba_hasta || '';
+    $('fHastaL').classList.toggle('hidden', $('fTipo').value !== 'temporal');
     $('btnFicha').textContent = p.ficha ? 'Guardar contrato' : 'Crear ficha';
 
     const v = p.saldo?.vacaciones;
@@ -87,6 +90,7 @@ async function guardarFicha() {
     const areas = [$('fSala').checked && 'sala', $('fCocina').checked && 'cocina'].filter(Boolean).join(',');
     if (!areas) return toast('Marca sala, cocina o las dos.');
     if ($('fHoras').value === '') return toast('Pon las horas de contrato.');
+    if ($('fTipo').value === 'temporal' && !$('fHasta').value) return toast('Contrato temporal: pon hasta qué día.');
     const fijo = turnoFijo($('fFijo').value);
     if (fijo === null) return toast('Turno fijo no válido: pon algo como 10:00-18:00.');
     const r = await api('PUT', '/api/horarios?modulo=gestion&que=ficha', {
@@ -94,6 +98,7 @@ async function guardarFicha() {
         horas_max: $('fMax').value === '' ? null : Number($('fMax').value), produccion: $('fProd').checked,
         puede_abrir: $('fAbre').checked, puede_cerrar: $('fCierra').checked, turno_fijo: fijo,
         preferencia: $('fPref').value, alta: $('fAlta').value, baja: $('fBaja').value,
+        contrato: { tipo: $('fTipo').value, contrato_hasta: $('fTipo').value === 'temporal' ? $('fHasta').value : '', prueba_hasta: $('fPrueba').value },
     });
     toast(r.ok ? 'Contrato guardado.' : (r.datos.error || 'No se ha podido guardar.'));
     if (r.ok) cargar();
@@ -144,6 +149,7 @@ async function editarSaldo() {
 }
 
 $('btnFicha').addEventListener('click', guardarFicha);
+$('fTipo').addEventListener('change', () => $('fHastaL').classList.toggle('hidden', $('fTipo').value !== 'temporal'));
 $('btnPin').addEventListener('click', generarPin);
 $('btnRegistro').addEventListener('click', bajarRegistro);
 $('btnAusencia').addEventListener('click', apuntar);
