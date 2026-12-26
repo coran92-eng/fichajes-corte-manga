@@ -176,6 +176,33 @@ test('la compensación de festivos también se cambia, y no gasta vacaciones', a
   assert.deepEqual(await suyas('Carla'), ['c 2027-06-25 2027-06-25', 'v 2027-07-31 2027-08-15']);
 });
 
+test('un día de compensación nunca cae encima de las vacaciones de otro, ni al pedirlo, ni al moverlo, ni al aprobarlo', async () => {
+  const comp = (quien, desde, hasta = desde, mas = {}) => pedir(quien, { accion: 'coger', tipo: 'compensacion', desde, hasta, ...mas });
+  // Primer día, uno de en medio, el último, y un tramo que solo pisa una punta.
+  for (const [d, h] of [['2027-07-05'], ['2027-07-08'], ['2027-07-11'], ['2027-07-11', '2027-07-12'], ['2027-07-03', '2027-07-05']]) {
+    const r = await comp('Bruno', d, h);
+    assert.equal(r.statusCode, 409, `${d}-${h}`);
+    assert.match(r.body.error, /Ana libra/);
+  }
+  // Pegado, pero sin pisar: sí. Y encima de la compensación de otro, no.
+  assert.equal((await comp('Bruno', '2027-07-12')).statusCode, 201);
+  assert.match((await comp('Bruno', '2027-07-30')).body.error, /Carla libra/);
+  // Mover la suya encima de las vacaciones de otro, tampoco.
+  assert.match((await pedir('Carla', { accion: 'cambiar', tipo: 'compensacion', antes_desde: '2027-07-30', antes_hasta: '2027-07-30', desde: '2027-07-06', hasta: '2027-07-06' })).body.error, /Ana libra/);
+  // Ni encima de unas vacaciones que otro ha pedido antes y están esperando respuesta.
+  assert.equal((await pedir('Dana', { accion: 'coger', desde: '2027-12-27', hasta: '2028-01-02' })).statusCode, 409);
+  assert.equal((await pedir('Dana', { accion: 'coger', desde: '2027-12-20', hasta: '2027-12-26' })).statusCode, 201);
+  assert.match((await comp('Bruno', '2027-12-24')).body.error, /Dana ha pedido antes/);
+  // Se pidió libre, pero mientras esperaba gerencia le puso vacaciones a otro: ya no se puede aprobar.
+  const p = await comp('Bruno', '2027-12-31');
+  assert.equal(p.statusCode, 201);
+  await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Ana', '2027-12-30', '2027-12-31', 'vacaciones')");
+  const r = await resolver({ id: p.body.id, aprobar: true });
+  assert.equal(r.statusCode, 409);
+  assert.match(r.body.error, /Ana libra/);
+  assert.deepEqual(await suyas('Bruno'), []);
+});
+
 test('quién puede: cada uno lo suyo, solo gerencia aprueba, y solo en los locales con horario automático', async () => {
   const r = await pedir('Bruno', { accion: 'coger', desde: '2027-04-12', hasta: '2027-04-18' });
   assert.equal((await resolver({ id: r.body.id, aprobar: true }, ENC)).statusCode, 403);
