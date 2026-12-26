@@ -186,7 +186,7 @@ test('cada uno ve lo suyo en su inicio; quien está de baja o ya lo ha hecho, na
   assert.deepEqual(await mio('Ana'), ['Meter tus festivos de 2025 y 2026']);
   assert.deepEqual(await mio('Eva'), []);
   const b = (await llamar(DE('Bruno'))).body;
-  assert.deepEqual(Object.keys(b).sort(), ['hoy', 'pendiente'], 'nada de los demás');
+  assert.deepEqual(Object.keys(b).sort(), ['hoy', 'pendiente', 'preguntas'], 'nada de los demás');
   assert.equal((await llamar(ENC)).statusCode, 403);
   assert.equal((await llamar({})).statusCode, 401);
 });

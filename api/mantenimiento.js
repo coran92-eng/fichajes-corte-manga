@@ -55,6 +55,7 @@ export const COLUMNAS_CON_NOMBRE = [
   ['festivos_declaraciones', 'empleado'],
   ['festivos_movimientos', 'empleado'],
   ['festivos_origen', 'empleado', ['fecha']],
+  ['bolsa_preguntas', 'empleado', ['centro', 'lunes']],
   ['horas_ajustes', 'empleado', ['fecha']],
   ['personal_contratos', 'empleado', []],
   ['personal_sin_festivos', 'empleado', []],

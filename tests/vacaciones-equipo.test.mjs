@@ -154,7 +154,10 @@ test('quitar una semana, y rechazar deja todo igual con su motivo', async () => 
 
 test('si mientras tanto gerencia ha apuntado a otro, no se puede aprobar', async () => {
   const r = await pedir('Bruno', { accion: 'coger', desde: '2027-05-10', hasta: '2027-05-16' });
-  const manual = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Dana', tipo: 'vacaciones', desde: '2027-05-10', hasta: '2027-05-16' } }, 'gestion');
+  const apunta = (mas) => llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Dana', tipo: 'vacaciones', desde: '2027-05-10', hasta: '2027-05-16', ...mas } }, 'gestion');
+  assert.equal((await apunta()).statusCode, 409, 'encima de lo que ha pedido otro, hay que confirmarlo');
+  const manual = await apunta({ confirmar: true });
+  assert.equal(manual.statusCode, 200);
   assert.ok(manual.body.avisos.some((a) => /Bruno ha pedido/.test(a)), JSON.stringify(manual.body));
   const ok = await resolver({ id: r.body.id, aprobar: true });
   assert.equal(ok.statusCode, 409);
@@ -194,13 +197,39 @@ test('un día de compensación nunca cae encima de las vacaciones de otro, ni al
   assert.equal((await pedir('Dana', { accion: 'coger', desde: '2027-12-20', hasta: '2027-12-26' })).statusCode, 201);
   assert.match((await comp('Bruno', '2027-12-24')).body.error, /Dana ha pedido antes/);
   // Se pidió libre, pero mientras esperaba gerencia le puso vacaciones a otro: ya no se puede aprobar.
-  const p = await comp('Bruno', '2027-12-31');
+  const p = await comp('Bruno', '2027-12-30');
   assert.equal(p.statusCode, 201);
   await db.execute("INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES ('Ana', '2027-12-30', '2027-12-31', 'vacaciones')");
   const r = await resolver({ id: p.body.id, aprobar: true });
   assert.equal(r.statusCode, 409);
   assert.match(r.body.error, /Ana libra/);
   assert.deepEqual(await suyas('Bruno'), []);
+});
+
+test('la compensación no se pide en festivos fuertes ni en sus vísperas; las vacaciones sí', async () => {
+  const { cargarFestivosOficiales, prepararBolsa } = await import('../api/_festivos.js');
+  await prepararBolsa(db);
+  await cargarFestivosOficiales(db);
+  const pide = (desde, hasta = desde, tipo = 'compensacion') => pedir('Bruno', { accion: 'coger', tipo, desde, hasta });
+  // Nochevieja: 2028 aún no tiene festivos cargados, pero el 1 de enero lo es siempre.
+  assert.match((await pide('2027-12-31')).body.error, /31 dic 2027 es víspera de festivo.*plantilla/);
+  assert.match((await pide('2027-12-24')).body.error, /24 dic 2027 es víspera/);
+  assert.match((await pide('2027-10-12')).body.error, /12 oct 2027 es festivo/);
+  assert.match((await pide('2027-09-10', '2027-09-11')).body.error, /10 sept? 2027 es víspera de festivo y el 11 sept? 2027 es festivo/);
+  assert.equal((await pide('2027-10-13')).statusCode, 201, 'el día después, sí');
+  assert.match((await pedir('Carla', { accion: 'cambiar', tipo: 'compensacion', antes_desde: '2027-07-30', antes_hasta: '2027-07-30', desde: '2027-12-31', hasta: '2027-12-31' })).body.error, /víspera/);
+  // Un festivo que gerencia ha puesto «como un día normal» no cuenta; y el de otra ciudad, tampoco.
+  await db.execute("UPDATE horario_festivos SET modo = 'normal' WHERE fecha = '2027-11-01'");
+  assert.equal((await pide('2027-11-01')).statusCode, 201);
+  assert.equal((await pide('2027-11-09')).statusCode, 201, 'La Almudena es de Madrid');
+  await db.execute("UPDATE horario_festivos SET modo = 'fuerte' WHERE fecha = '2027-11-01'");
+  // La semana de Navidad entera, de vacaciones, se puede coger como siempre.
+  assert.equal((await pide('2027-12-20', '2027-12-26', 'vacaciones')).statusCode, 201);
+  // Una que se pidió antes de esta regla: gerencia decide, avisada.
+  await db.execute({ sql: "INSERT INTO horario_vacaciones_pedidas (centro, empleado, accion, tipo, desde, hasta, creado_en) VALUES (?, 'Dana', 'coger', 'compensacion', '2027-12-31', '2027-12-31', 1)", args: [CM] });
+  const suya = (await verHoy(db, ahora, { gerencia: true })).vacaciones.find((v) => v.empleado === 'Dana');
+  assert.ok(!suya.problema, suya.problema);
+  assert.match(suya.avisos.join(' '), /31 dic 2027 es víspera de festivo: la norma/);
 });
 
 test('quién puede: cada uno lo suyo, solo gerencia aprueba, y solo en los locales con horario automático', async () => {

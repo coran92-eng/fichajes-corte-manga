@@ -13,7 +13,7 @@ import { fechaMadrid } from './_reloj.js';
 import { avisarGerencia, avisarPersona } from './_avisos.js';
 import { auditar } from './_tareas-lib.js';
 import { ausenciaPorDia, horasDeCompensacion, lunesDeFecha } from './_horas-ausencia.js';
-import { bolsaDe } from './_festivos.js';
+import { bolsaDe, diasFuertes } from './_festivos.js';
 import { saldoDe } from './_vacaciones.js';
 
 const DIA = 86400_000;
@@ -39,6 +39,7 @@ function tramo(desde, hasta) {
   const ini = corta(desde).split(' ');
   return `del ${ini.slice(0, ini.length - quita).join(' ')} al ${corta(hasta)}`;
 }
+const lista = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`);
 const nDias = (n) => `${String(n).replace('.', ',')} ${n === 1 ? 'día' : 'días'}`;
 
 /** El primer día que se puede coger o cambiar: el mismo día del mes que viene (o el último, si no lo hay). */
@@ -162,6 +163,16 @@ async function comprobar(db, p, ahora, { alAprobar = false } = {}) {
       AND fecha >= ? AND fecha <= ? AND LOWER(TRIM(estado)) <> 'rechazado' ORDER BY fecha`, [empleado, desde, hasta]);
     if (!alAprobar && turnos.some((t) => t.estado === 'validado')) return no('Ya tienes el horario publicado en esos días: habla con gerencia.');
     if (turnos.length) avisos.push(`Ya tiene turnos puestos esos días (${turnos.map((t) => corta(t.fecha)).join(', ')}): quítaselos o vuelve a generar esa semana.`);
+
+    // Festivos fuertes y vísperas: los cubre la plantilla, así que no se piden de compensación (Coran, 26 dic 2026).
+    if (tipo === 'compensacion') {
+      const fuertes = await diasFuertes(db, centro, desde, hasta);
+      if (fuertes.length) {
+        const cuales = lista(fuertes.map((x) => `el ${corta(x.fecha)} es ${x.vispera ? 'víspera de festivo' : 'festivo'}`));
+        if (!alAprobar) return no(`No se puede: ${cuales}. Esos días los cubre la plantilla y no se cogen de compensación.`);
+        avisos.push(`${cuales.replace(/^./, (c) => c.toUpperCase())}: la norma es que esos días los cubre la plantilla.`);
+      }
+    }
 
     // La compensación sale de su bolsa de festivos. Si no llega, se avisa: puede que le falten festivos por apuntar.
     if (tipo === 'compensacion' && accion === 'coger') {

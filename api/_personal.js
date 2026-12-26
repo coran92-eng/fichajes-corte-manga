@@ -20,6 +20,7 @@ import { saldosDelAnio } from './_vacaciones.js';
 import { vacacionesPorAprobar } from './_vacaciones-equipo.js';
 import { equipoDelLocal, sinElegirVacaciones } from './_vacaciones-avisos.js';
 import { diasPorRevisar } from './_horas-contadas.js';
+import { misPreguntas } from './_restricciones-bolsa.js';
 
 const DIA = 86400_000;
 /** Desde cuándo existe este apartado: nada de antes se reclama. */
@@ -173,10 +174,11 @@ export async function pendienteDelEquipo(db, centro, ahora = Date.now(), solo = 
 export async function loMioPendiente(db, nombre, ahora = Date.now()) {
   const hoy = fechaMadrid(ahora);
   const yo = (await filas(db, 'SELECT nombre, centro FROM empleados WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(?))', [nombre]))[0];
-  if (!yo?.centro || !(await centrosConHorario(db)).some((c) => norm(c) === norm(yo.centro))) return { hoy, pendiente: [] };
+  const preguntas = yo ? await seguro('preguntas', () => misPreguntas(db, yo.nombre, ahora), []) : [];
+  if (!yo?.centro || !(await centrosConHorario(db)).some((c) => norm(c) === norm(yo.centro))) return { hoy, pendiente: [], preguntas };
   const lo = await pendienteDelEquipo(db, yo.centro, ahora, yo.nombre);
   return {
-    hoy,
+    hoy, preguntas,
     pendiente: lo.filter((x) => x.desde <= hoy).flatMap((x) => x.faltan.filter((p) => norm(p.nombre) === norm(yo.nombre))
       .map((p) => ({ tipo: x.tipo, texto: x.corto(p).replace(/^./, (c) => c.toUpperCase()), limite: x.limite, vencido: x.limite < hoy, url: x.url }))),
   };

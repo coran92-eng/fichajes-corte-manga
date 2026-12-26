@@ -131,7 +131,11 @@ async function bajarRegistro() {
 async function apuntar() {
     const cuerpo = { empleado: p.nombre, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value, horas_dia: $('aHoras').value };
     if (!cuerpo.desde) return toast('Pon el día de inicio.');
-    const r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
+    let r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
+    if (r.datos.requiere_confirmacion) {
+        if (!confirm(`${r.datos.avisos.join('\n')}\n\nLa norma es que no libren dos a la vez. ¿Lo apunto igualmente?`)) return toast('No se ha apuntado.');
+        r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', { ...cuerpo, confirmar: true });
+    }
     if (!r.ok) return toast(r.datos.error || 'No se ha podido apuntar.');
     toast(r.datos.avisos?.length ? `Apuntado. Ojo: ${r.datos.avisos.join(' ')}` : 'Apuntado.');
     $('aDesde').value = ''; $('aHasta').value = '';

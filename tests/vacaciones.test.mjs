@@ -65,9 +65,20 @@ test('avisa de los días en que coinciden dos compañeros de vacaciones', async 
   assert.deepEqual(r.coincidencias, [{ desde: '2027-01-11', hasta: '2027-01-12', personas: ['Albert', 'Paola'] }]);
 });
 
-test('al apuntar unas vacaciones que coinciden con otro, se dice con quién', async () => {
-  const r = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Albert', desde: '2027-02-01', hasta: '2027-02-07', tipo: 'vacaciones' } }, 'gestion');
+test('al apuntar unas vacaciones que coinciden con otro, se dice con quién y hay que confirmarlo', async () => {
+  const apunta = (mas) => llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Albert', desde: '2027-02-01', hasta: '2027-02-07', tipo: 'vacaciones', ...mas } }, 'gestion');
+  const suyas = async () => Number((await db.execute("SELECT COUNT(*) AS n FROM horario_ausencias WHERE empleado = 'Albert' AND desde = '2027-02-01'")).rows[0].n);
+  const antes = await apunta();
+  assert.equal(antes.statusCode, 409);
+  assert.equal(antes.body.requiere_confirmacion, true);
+  assert.match(antes.body.avisos.join(' '), /Paola.*1 feb/);
+  assert.equal(await suyas(), 0, 'sin confirmar no se apunta nada');
+  const baja = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Paola', desde: '2027-01-11', hasta: '2027-01-12', tipo: 'baja' } }, 'gestion');
+  assert.equal(baja.statusCode, 200, 'una baja no se elige: no hay que confirmarla');
+  await db.execute("DELETE FROM horario_ausencias WHERE empleado = 'Paola' AND tipo = 'baja'");
+  const r = await apunta({ confirmar: true });
   assert.equal(r.statusCode, 200);
+  assert.equal(await suyas(), 1);
   assert.ok(r.body.avisos.some((x) => /Paola/.test(x) && /1 feb/.test(x)), JSON.stringify(r.body));
   const mal = await llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Albert', desde: '2027-03-10', hasta: '2027-03-01', tipo: 'vacaciones' } }, 'gestion');
   assert.equal(mal.statusCode, 400, '«hasta» antes que «desde»');

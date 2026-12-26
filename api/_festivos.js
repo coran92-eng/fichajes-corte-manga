@@ -77,6 +77,26 @@ const OFICIALES = {
     ['2027-12-08', 'Inmaculada'], ['2027-12-25', 'Navidad'],
   ],
 };
+/**
+ * Festivos «fuertes» del local y sus vísperas entre dos fechas: los días que cubre la plantilla (Coran, 10 dic
+ * 2026), como en el generador (motor/src/horarios/calendario.py, dias_fuertes). [{ fecha, vispera }]. El 1 de
+ * enero cuenta aunque aún no estén cargados los festivos de ese año: si no, el 31 de diciembre se escapaba.
+ */
+export async function diasFuertes(db, centro, desde, hasta) {
+  const fin = sumar(hasta, 1);
+  const rs = (await db.execute({ sql: 'SELECT * FROM horario_festivos WHERE fecha >= ? AND fecha <= ?', args: [desde, fin] })).rows;
+  const delLocal = (f) => { const l = String(f.centros || '').split(',').map(norm).filter(Boolean); return !l.length || l.includes(norm(centro)); };
+  const festivos = new Set(rs.filter((f) => delLocal(f) && norm(f.modo || 'fuerte') !== 'normal').map((f) => String(f.fecha)));
+  const res = [];
+  for (let f = desde; f <= fin; f = sumar(f, 1)) if (f.endsWith('-01-01') && !rs.some((x) => x.fecha === f)) festivos.add(f);
+  for (let f = desde; f <= hasta; f = sumar(f, 1)) {
+    const dia = new Date(utc(f)).getUTCDay();
+    if (festivos.has(f)) res.push({ fecha: f, vispera: false });
+    else if (dia >= 1 && dia <= 5 && festivos.has(sumar(f, 1))) res.push({ fecha: f, vispera: true });
+  }
+  return res;
+}
+
 const ciudadDe = (centro) => (/madrid|mdr/i.test(centro) ? 'MAD' : 'BCN');
 
 export async function prepararBolsa(db) {

@@ -218,7 +218,7 @@ $('contenido').addEventListener('click', async (e) => {
     }
     if (b.id === 'btnComp') {
         origen = null; pintar();
-        return abrir({ titulo: 'Recuperar festivos trabajados', sub: textoBolsa(), tipo: 'compensacion', elegir: true });
+        return abrir({ titulo: 'Recuperar festivos trabajados', sub: `${textoBolsa()} No se cogen en festivos ni en sus vísperas.`, tipo: 'compensacion', elegir: true });
     }
 });
 $('inDesde').addEventListener('change', () => { if (!$('inHasta').value || $('inHasta').value < $('inDesde').value) $('inHasta').value = $('inDesde').value; });

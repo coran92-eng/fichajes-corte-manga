@@ -171,8 +171,8 @@ function textoHoras(resumen) {
     const partes = [];
     const sobran = Object.entries(resumen?.horas_sobrantes || {}).filter(([, h]) => h > 0);
     const faltan = Object.entries(resumen?.horas_que_faltan || {}).filter(([, h]) => h > 0);
-    if (sobran.length) partes.push(`Sobran: ${sobran.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}`);
-    if (faltan.length) partes.push(`Faltan: ${faltan.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}`);
+    if (sobran.length) partes.push(`Por debajo de su contrato: ${sobran.map(([n, h]) => `${esc(n)} ${String(h).replace('.', ',')} h`).join(', ')}`);
+    if (faltan.length) partes.push(`Para extras: ${faltan.map(([n, h]) => `${esc(n)} ${String(h).replace('.', ',')} h`).join(', ')}`);
     return partes.join(' · ') || 'Horas cuadradas con los contratos.';
 }
 
@@ -212,6 +212,11 @@ function pintar(h) {
         esc(v.texto),
         [v.mensaje ? `«${esc(v.mensaje)}»` : '', [v.problema, ...(v.avisos || [])].filter(Boolean).map((a) => `<span class="rojo-t">⚠ ${esc(a)}</span>`).join(' · ') || 'Cumple las reglas.'].filter(Boolean).join(' · '),
         `${v.problema ? '' : `<button class="verde" data-accion="vacas-si" data-id="${v.id}">Aprobar</button>`}<button class="rojo" data-accion="vacas-no" data-id="${v.id}">Rechazar</button>`))));
+
+    const POR_QUE = { no: 'Ha dicho que no: su bolsa no se toca. Háblalo en persona.', sin_horas: 'No le llega la bolsa: no se le ha preguntado ni se le resta nada.', pendiente: 'Lleva tres días sin contestar. Mientras, no se le resta nada.' };
+    bloques.push(tarjeta('Horas de contrato por hablar', (h.bolsa || []).map((p) => item(
+        `${esc(p.empleado)} · le faltan ${String(p.horas).replace('.', ',')} h la semana del ${ddmm(p.lunes)}`, `${esc(p.nota)} ${POR_QUE[p.estado] || ''}`,
+        `<button class="gris" data-accion="visto" data-tipo="bolsa" data-ref="${p.id}-${esc(p.estado)}">Visto</button>`))));
 
     bloques.push(tarjeta('Horarios por validar', h.semanas.map((s) => item(
         `Semana del ${ddmm(s.lunes)}${s.centro ? ` · ${esc(s.centro)}` : ''}`, textoHoras(s.resumen),
