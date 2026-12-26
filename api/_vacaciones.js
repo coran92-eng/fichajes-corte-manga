@@ -342,6 +342,12 @@ export async function saldoDe(db, { nombre, anio, ahora = Date.now(), cambio = n
   return (await saldosConArrastre(db, anio, [nombre], fechaMadrid(ahora), cambio)).saldos.get(nombre);
 }
 
+/** El saldo de vacaciones de varias personas en `anio`: Map nombre → saldo. `cambio`, como en saldoDe. */
+export async function vacacionesDe(db, { nombres, anio, ahora = Date.now(), cambio = null }) {
+  const { saldos } = await saldosConArrastre(db, anio, nombres, fechaMadrid(ahora), cambio);
+  return new Map(nombres.map((n) => [n, saldos.get(n).vacaciones]));
+}
+
 /** Al apuntar una ausencia: con quién del mismo local coincide libre esos días. */
 export async function coincidenciasCon(db, { empleado, desde, hasta, tipo }) {
   if (!LIBRA.includes(tipo)) return [];

@@ -4,6 +4,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fecha = (f, o) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', o).replace(/\./g, '');
 const corta = (f) => fecha(f, { day: 'numeric', month: 'short' });
 const tramo = (a, b) => (a === b ? fecha(a, { weekday: 'long', day: 'numeric', month: 'short' }) : `${corta(a)} – ${corta(b)}`);
+/** «19 – 25 jul», «28 jun – 4 jul». */
+const semanaCorta = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))} – ${corta(b)}` : `${corta(a)} – ${corta(b)}`);
 const delAl = (a, b) => (a === b ? `el ${corta(a)}` : `del ${corta(a)} al ${corta(b)}`);
 const num = (n) => String(n).replace('.', ',');
 const CLASE = { semana: 'Semana completa', sueltos: 'Días sueltos', compensacion: 'Compensación de festivos' };
@@ -13,6 +15,8 @@ let datos = null;
 let anio = 0;
 /** Lo que está cambiando de sitio (uno de sus trozos), o null si coge algo nuevo. */
 let origen = null;
+/** De entrada solo se ven las semanas que se pueden coger; «Todas» enseña también quién tiene las demás. */
+let soloLibres = true;
 /** Lo que se va a pedir desde la hoja. */
 let pedido = null;
 
@@ -81,24 +85,33 @@ function pintar() {
         : `<div class="vacio">Aún no tienes nada cogido en ${anio}.</div>`;
 
     $('desdeCuando').textContent = `Con un mes de antelación: desde el ${corta(datos.minimo)}.`;
-    const hoy = datos.hoy;
-    let mes = '';
-    $('semanas').innerHTML = semanas.filter((s) => s.hasta >= hoy && s.estado !== 'pronto').map((s) => {
-        const m = fecha(s.desde, { month: 'long' });
-        const cab = m === mes ? '' : `<h3 class="nombre-mes">${m}</h3>`;
-        mes = m;
-        // Quien no ocupa la semana entera sale con sus días: se ve por qué no se puede.
-        const nombres = juntos(s.quien.filter((q) => !q.mio)).map((q) => q.quien + (q.desde > s.desde || q.hasta < s.hasta ? ` (${tramoCorto(q, s)})` : '') + (q.pendiente ? ', pedida' : ''));
-        const texto = s.estado === 'libre' ? (origen ? 'Cambiar aquí' : 'Coger') : s.estado === 'mia' ? (s.quien.some((q) => q.pendiente) ? 'Pedida' : 'Tuya') : nombres.join(' · ');
-        const dentro = `<span>${esc(corta(s.desde))} – ${esc(corta(s.hasta))}</span><small>${esc(texto)}</small>`;
-        return cab + (s.estado === 'libre' ? `<button class="sem libre" type="button" data-semana="${s.desde}|${s.hasta}">${dentro}</button>` : `<div class="sem ${s.estado}">${dentro}</div>`);
-    }).join('') || '<div class="vacio">No quedan semanas por coger este año.</div>';
+    const libres = semanas.filter((x) => x.estado === 'libre');
+    $('calTitulo').textContent = origen ? 'Elige la semana nueva' : `Semanas libres: ${libres.length}`;
+    $('verLibres').setAttribute('aria-pressed', String(soloLibres));
+    $('verTodas').setAttribute('aria-pressed', String(!soloLibres));
+    $('leyenda').classList.toggle('hidden', soloLibres);
+    const meses = new Map();
+    for (const x of soloLibres ? libres : semanas.filter((x) => x.hasta >= datos.hoy && x.estado !== 'pronto')) {
+        const m = fecha(x.desde, { month: 'long' });
+        meses.set(m, [...(meses.get(m) || []), x]);
+    }
+    $('semanas').innerHTML = [...meses].map(([m, xs]) => `<h3 class="nombre-mes">${m}</h3>${soloLibres
+        ? `<div class="libres">${xs.map((x) => `<button class="sem libre" type="button" data-semana="${x.desde}|${x.hasta}">${esc(semanaCorta(x.desde, x.hasta))}</button>`).join('')}</div>`
+        : xs.map(filaSemana).join('')}`).join('') || '<div class="vacio">No quedan semanas libres este año.</div>';
 
     $('cambiando').classList.toggle('hidden', !origen);
     if (origen) $('cambiandoTexto').textContent = `Cambias la semana ${delAl(origen.desde, origen.hasta)}. Toca la nueva.`;
 }
 const max = (a, b) => (a > b ? a : b);
 const min = (a, b) => (a < b ? a : b);
+/** Una semana en «Todas»: libre para tocar, tuya, o cogida y por quién. */
+function filaSemana(s) {
+    // Quien no ocupa la semana entera sale con sus días: se ve por qué no se puede.
+    const nombres = juntos(s.quien.filter((q) => !q.mio)).map((q) => q.quien + (q.desde > s.desde || q.hasta < s.hasta ? ` (${tramoCorto(q, s)})` : '') + (q.pendiente ? ', pedida' : ''));
+    const texto = s.estado === 'libre' ? (origen ? 'Cambiar aquí' : 'Coger') : s.estado === 'mia' ? (s.quien.some((q) => q.pendiente) ? 'Pedida' : 'Tuya') : nombres.join(' · ');
+    const dentro = `<span>${esc(semanaCorta(s.desde, s.hasta))}</span><small>${esc(texto)}</small>`;
+    return s.estado === 'libre' ? `<button class="sem libre" type="button" data-semana="${s.desde}|${s.hasta}">${dentro}</button>` : `<div class="sem ${s.estado}">${dentro}</div>`;
+}
 /** Dos tramos seguidos de la misma persona (un día de compensación pegado a sus vacaciones) se enseñan como uno. */
 function juntos(lista) {
     const res = [];
@@ -113,6 +126,14 @@ function tramoCorto(q, s) {
     const a = max(q.desde, s.desde);
     const b = min(q.hasta, s.hasta);
     return a === b ? corta(a) : `${corta(a)} – ${corta(b)}`;
+}
+
+/** Las horas de cada festivo trabajado se suman solas a la bolsa y se recuperan en días libres. */
+function textoBolsa() {
+    const b = datos.bolsa;
+    const que = 'Si trabajas un festivo, las horas de tu horario de ese día van a tu bolsa y las recuperas en días libres.';
+    if (!b) return que;
+    return b.horas > 0 ? `${que} Tienes ${num(b.horas)} h${b.dias ? `: ${b.dias === 1 ? '1 día' : `unos ${b.dias} días`}` : ', menos de un día'}.` : `${que} Ahora no te queda ninguna.`;
 }
 
 /** Abre la hoja para confirmar. Con `fechas` ya elegidas (una semana) no se enseñan los campos. */
@@ -187,6 +208,7 @@ $('contenido').addEventListener('click', async (e) => {
         toast(r.ok ? 'Anulado.' : (r.datos.error || 'No se pudo.'));
         return cargar();
     }
+    if (b.id === 'verLibres' || b.id === 'verTodas') { soloLibres = b.id === 'verLibres'; return pintar(); }
     if (b.id === 'btnDejar') return dejar();
     if (b.id === 'anioAntes' || b.id === 'anioDespues') { anio += b.id === 'anioAntes' ? -1 : 1; return pintar(); }
     if (b.id === 'btnSueltos') {
@@ -196,7 +218,7 @@ $('contenido').addEventListener('click', async (e) => {
     }
     if (b.id === 'btnComp') {
         origen = null; pintar();
-        return abrir({ titulo: 'Compensar un festivo', sub: 'Días libres a cambio de festivos que has trabajado. Salen de tu bolsa de festivos.', tipo: 'compensacion', elegir: true });
+        return abrir({ titulo: 'Recuperar festivos trabajados', sub: textoBolsa(), tipo: 'compensacion', elegir: true });
     }
 });
 $('inDesde').addEventListener('change', () => { if (!$('inHasta').value || $('inHasta').value < $('inDesde').value) $('inHasta').value = $('inDesde').value; });

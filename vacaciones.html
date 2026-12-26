@@ -50,6 +50,14 @@
         .e-gris { background: #f3f4f6; color: #4b5563; }
         .mini { background: #eef2ff; color: #3730a3; font-size: 11px; padding: 2px 8px; border-radius: 999px; margin-left: 4px; }
         .nota { color: #6b7280; font-size: 12px; line-height: 1.5; margin-top: 10px; }
+        .persona-bolsa { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid #f3f4f6; font-size: 15px; }
+        .persona-bolsa:first-child { border-top: none; }
+        .persona-bolsa .q { flex: 1; min-width: 0; } .persona-bolsa .q small { display: block; color: #6b7280; font-size: 12px; }
+        .persona-bolsa .h { font-weight: 700; font-size: 17px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .btn-i { width: 36px; height: 36px; border-radius: 50%; padding: 0; background: #dbeafe; color: #1e40af; font: 700 17px Georgia, serif; font-style: italic; flex: none; }
+        .info-fila { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid #f3f4f6; font-size: 15px; }
+        .info-fila small { display: block; color: #6b7280; font-size: 13px; } .info-fila .h { font-weight: 700; white-space: nowrap; }
+        #info h3 { font-size: 14px; margin: 16px 0 4px; }
         .vacio { text-align: center; padding: 28px 16px; color: #6b7280; }
         .hidden { display: none !important; }
         #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: white;
@@ -99,10 +107,22 @@
         <div class="tabla" id="pedidas"></div>
     </div>
 
+    <div class="card" id="bolsasCard">
+        <h2 class="seccion">Bolsa de horas</h2>
+        <div id="bolsas"><div class="vacio">Cargando…</div></div>
+        <p class="nota">Las horas del horario de cada festivo trabajado, menos las que ya ha recuperado. Toca la <b>i</b> para ver en qué días las generó.</p>
+    </div>
+
     <div class="card aviso hidden" id="confirmarCard" style="display:block">
         <h2 class="seccion">Confirma lo que pasa de 2026</h2>
         <p class="nota" style="margin:0 0 4px">Si alguien cogió vacaciones en 2026 que no están en la app, pon aquí los días que de verdad le quedan.</p>
         <div id="confirmar"></div>
+    </div>
+
+    <div class="card hidden" id="faltanCard">
+        <h2 class="seccion" id="faltanTitulo">Sin elegir</h2>
+        <div class="tabla" id="faltan"></div>
+        <p class="nota">Les avisa la app: los lunes de noviembre y diciembre, y el primer lunes de cada mes el resto del año.</p>
     </div>
 
     <div class="card aviso hidden" id="coincideCard"><div><b>Coinciden de vacaciones</b><br><span class="sub" id="coincideTexto"></span></div></div>
@@ -110,8 +130,7 @@
     <div class="card">
         <h2 class="seccion">Saldo por persona</h2>
         <div class="tabla" id="tabla"><div class="vacio">Cargando…</div></div>
-        <p class="nota"><b>Quedan</b>: días de vacaciones que tocan menos los ya cogidos y los planificados. <b>Semanas · sueltos</b>: cuántas son semanas completas de lunes a domingo y cuántos días sueltos.
-            <b>Bolsa de festivos</b>: horas generadas trabajando festivos (el turno entero) menos las compensadas. <b>Quedará</b>: descontando las compensaciones ya apuntadas que aún no han llegado. Toca «Ver» para los movimientos.</p>
+        <p class="nota"><b>Quedan</b>: días de vacaciones que tocan menos los ya cogidos y los planificados. <b>Semanas · sueltos</b>: cuántas son semanas completas de lunes a domingo y cuántos días sueltos.</p>
     </div>
 
     <div class="card">
@@ -148,6 +167,12 @@
     <div class="hoja" style="max-width:560px;max-height:88dvh;overflow-y:auto">
         <div style="display:flex;justify-content:space-between;align-items:center"><b id="bolsaTitulo">Bolsa de festivos</b><button class="gris" type="button" id="btnCerrarBolsa">Cerrar</button></div>
         <div id="bolsa"></div>
+    </div>
+</div>
+<div class="velo hidden" id="veloInfo">
+    <div class="hoja" style="max-width:480px;max-height:88dvh;overflow-y:auto" role="dialog" aria-labelledby="infoTitulo">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b id="infoTitulo" style="font-size:18px"></b><button class="gris" type="button" id="btnCerrarInfo">Cerrar</button></div>
+        <div id="info"></div>
     </div>
 </div>
 <div id="toast"></div>
