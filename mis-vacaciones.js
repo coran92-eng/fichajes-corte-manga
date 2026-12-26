@@ -118,7 +118,7 @@ function tramoCorto(q, s) {
 /** Las horas de cada festivo trabajado se suman solas a la bolsa y se recuperan en días libres. */
 function textoBolsa() {
     const b = datos.bolsa;
-    const que = 'Las horas que trabajas en festivo van a tu bolsa y las recuperas en días libres.';
+    const que = 'Si trabajas un festivo, las horas de tu horario de ese día van a tu bolsa y las recuperas en días libres.';
     if (!b) return que;
     return b.horas > 0 ? `${que} Tienes ${num(b.horas)} h${b.dias ? `: ${b.dias === 1 ? '1 día' : `unos ${b.dias} días`}` : ', menos de un día'}.` : `${que} Ahora no te queda ninguna.`;
 }

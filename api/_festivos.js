@@ -5,8 +5,9 @@
  * que se trabajaron (el turno entero que empieza ese día, aunque acabe pasada la
  * medianoche). Se devuelve en descanso, no se paga. Las horas por encima del
  * contrato son otra cosa: se pagan y no entran aquí (Coran, 22 dic 2026).
- *  - Suma sola: festivos del local de cada uno en que trabajó (las horas que
- *    cuentan según api/_horas-contadas.js).
+ *  - Suma sola: festivos del local de cada uno en que trabajó, con las horas que ponía el
+ *    horario ese día, no los minutos fichados (api/_horas-contadas.js; antes del 1 de diciembre
+ *    de 2026, igual). Lo fichado solo cuenta para quien no tiene horario.
  *  - Resta: días de «compensación de festivo» (las horas de su turno ese día; si
  *    no tiene turno, su contrato ÷ 5; o las que se pongan a mano) y compensaciones
  *    de unas horas sueltas (salir antes).
@@ -274,6 +275,14 @@ function calcularBolsa(datos, nombre, hoy) {
     }
     const d = dias.find((x) => x.fecha === f.fecha);
     if (!d) continue;
+    // También antes de diciembre valen las horas del horario, no los minutos fichados (Coran, 26 dic 2026).
+    const delHorario = minutosHorario(f.fecha);
+    if (delHorario) {
+      const cuando = turnos.filter((t) => t.fecha === f.fecha).map((t) => `${String(t.hora_entrada).slice(0, 5)}–${String(t.hora_salida).slice(0, 5)}`).sort().join(', ');
+      movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(delHorario / 60), nombre: f.nombre, detalle: `${f.nombre}: ${cuando}` });
+      continue;
+    }
+    if (d.minutos && turnos.length) ojo('ese día no hay horario en la app, así que cuenta lo fichado. Si no son las horas que le tocaban, ajústalo a mano.');
     if (d.minutos) movimientos.push({ fecha: f.fecha, tipo: 'festivo', horas: r2(d.minutos / 60), nombre: f.nombre, detalle: `${f.nombre}: ${d.tramos.map((t) => `${t.entrada}–${t.salida}`).join(', ')}` });
     if (d.minutos_por_aprobar) ojo('hay un turno sin conexión por aprobar que no suma. Apruébalo en «Hoy» y se sumará solo.');
     if (d.sin_cerrar) ojo('hay un turno sin cerrar que no suma. Arréglalo y se sumará solo.');

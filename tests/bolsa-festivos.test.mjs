@@ -151,3 +151,23 @@ test('las bolsas de un local se leen de una vez: mismo resultado que persona a p
   assert.deepEqual(lote.personas.map((x) => [x.nombre, x.saldo_h, x.saldo_tras_planificado_h, x.generado_h, x.consumido_h]), sueltas);
   assert.ok(consultas < 40, `${consultas} consultas`);
 });
+
+test('un festivo de antes de diciembre suma las horas del horario, no los minutos fichados', async () => {
+  const b = baseDePrueba();
+  await crearEmpleados(b, [['Ana', 'h']]);
+  await initSchema(b);
+  await prepararEsquemaHorarios(b, { forzar: true });
+  await b.execute(`CREATE TABLE IF NOT EXISTS fichajes (id INTEGER PRIMARY KEY AUTOINCREMENT, empleado TEXT NOT NULL, tipo TEXT NOT NULL,
+    fecha TEXT NOT NULL, hora TEXT NOT NULL, timestamp INTEGER NOT NULL, centro TEXT NOT NULL DEFAULT '', corregido INTEGER NOT NULL DEFAULT 0)`);
+  await prepararBolsa(b);
+  await cargarFestivosOficiales(b);
+  const ficha = async (f, e, f2, s) => { for (const [t, d, h] of [['entrada', f, e], ['salida', f2, s]]) await b.execute({ sql: 'INSERT INTO fichajes (empleado, tipo, fecha, hora, timestamp, centro) VALUES (?, ?, ?, ?, ?, ?)', args: ['Ana', t, d, h, msDeMadrid(d, h), CM] }); };
+  const turno = (f, e, s) => b.execute({ sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en) VALUES ('Ana', ?, ?, ?, ?, 'x', 'validado', 1)", args: [CM, f, e, s] });
+  await turno('2026-09-11', '16:00', '00:00'); await ficha('2026-09-11', '15:52', '2026-09-12', '00:19');   // 8 h de horario, 8 h 27 fichadas
+  await turno('2026-09-24', '10:00', '15:00');                                                                 // con turno pero no fue
+  await ficha('2026-10-12', '10:00', '2026-10-12', '14:15');                                                   // sin horario en la app ese día
+  const x = await bolsaDe(b, { nombre: 'Ana', ahora: AHORA });
+  assert.deepEqual(x.movimientos.filter((m) => m.tipo === 'festivo').map((m) => [m.fecha, m.horas, m.detalle]), [
+    ['2026-09-11', 8, 'Diada: 16:00–00:00'], ['2026-10-12', 4.25, 'Fiesta Nacional: 10:00–14:15']]);
+  assert.match(x.movimientos.find((m) => m.tipo === 'aviso').detalle, /no hay horario en la app/);
+});
