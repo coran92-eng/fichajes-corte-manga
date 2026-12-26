@@ -95,6 +95,8 @@ async function cargarSemanas() {
                     ${s.estado === 'programada' ? `<button class="azul" data-abrir="${s.lunes}" type="button">Abrir plazo ya</button>` : ''}
                     ${sessionStorage.getItem('adminToken') && ['generada', 'cerrada'].includes(s.estado) && (Number(s.cierra_en) > Date.now() || s.lunes > hoyIso())
                         ? `<button class="azul" data-reabrir="${s.lunes}" data-cierra="${s.cierra_en}" type="button">Reabrir plazo</button>` : ''}
+                    ${sessionStorage.getItem('adminToken') && s.estado === 'publicada' && s.lunes > hoyIso()
+                        ? `<button class="azul" data-borrador="${s.lunes}" type="button">Reabrir</button>` : ''}
                     ${s.estado !== 'publicada' ? `<button class="verde" data-generar="${s.lunes}" type="button">${s.estado === 'generada' ? 'Volver a generar' : 'Generar ahora'}</button>` : ''}`}
                 </div>${error}</div>`;
         }).join('');
@@ -110,6 +112,7 @@ async function cargarSemanas() {
     cont.querySelectorAll('[data-ver]').forEach((b) => b.addEventListener('click', () => verSemana(b.dataset.ver)));
     cont.querySelectorAll('[data-abrir]').forEach((b) => b.addEventListener('click', () => lanzar('abrir', b.dataset.abrir, b)));
     cont.querySelectorAll('[data-reabrir]').forEach((b) => b.addEventListener('click', () => reabrir(b.dataset.reabrir, Number(b.dataset.cierra), b)));
+    cont.querySelectorAll('[data-borrador]').forEach((b) => b.addEventListener('click', () => volverABorrador(b.dataset.borrador, b)));
     cont.querySelectorAll('[data-generar]').forEach((b) => b.addEventListener('click', () => lanzar('generar', b.dataset.generar, b)));
     const otra = () => {
         const v = document.getElementById('otraSemana').value;
@@ -128,7 +131,8 @@ async function cargarSemanas() {
 const hoyIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
 const masDias = (f, n) => new Date(Date.parse(`${f}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 async function reabrir(lunes, cierra, boton) {
-    if (cierra <= Date.now()) { elegirHasta(lunes, boton); return; }
+    // Con menos de dos días por delante también se elige: el motor siempre da dos días como poco.
+    if (cierra <= Date.now() + 2 * 86400000) { elegirHasta(lunes, boton); return; }
     if (!confirm(`¿Reabrir el plazo de peticiones de la semana del ${ddmm(lunes)} hasta el ${cuando(cierra)}?\n\nSe descarta la propuesta generada (lo puesto a mano y lo validado se quedan), al equipo le llega el aviso para pedir sus días y, al cerrarse el plazo, se genera de nuevo con todas las peticiones.`)) return;
     await enviarReapertura(lunes, null, boton);
 }
@@ -151,6 +155,19 @@ function elegirHasta(lunes, boton) {
         if (!hasta || hasta < minimo || hasta > maximo) { toast(`Elige un día entre el ${ddmm(minimo)} y el ${ddmm(maximo)}`); return; }
         await enviarReapertura(lunes, hasta, e.target);
     });
+}
+
+// Reabrir una semana ya publicada (solo gerencia, antes de que empiece): vuelve a borrador con sus
+// turnos, y aparecen los botones de siempre (Coran, 26 dic 2026: semana del 18/01).
+async function volverABorrador(lunes, boton) {
+    if (!confirm(`¿Reabrir la semana del ${ddmm(lunes)}, que ya está publicada?\n\nVuelve a ser un borrador: no se borra ningún turno, pero el equipo deja de verla y le llega el aviso de que se está rehaciendo.\n\nDespués puedes retocarla, volver a generarla o reabrir el plazo para que pidan días. Acuérdate de publicarla otra vez.`)) return;
+    boton.disabled = true;
+    const r = await api('POST', { accion: 'borrador', lunes }, null, { salirSiNoAutorizado: false });
+    toast(r.datos.mensaje || r.datos.error || (r.ok ? 'Hecho' : 'No se ha podido'));
+    boton.disabled = false;
+    if (!r.ok) return;
+    await cargarSemanas();
+    await verSemana(lunes);
 }
 
 async function enviarReapertura(lunes, hasta, boton) {

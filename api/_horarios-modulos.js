@@ -458,7 +458,7 @@ async function guardarRestriccion(db, req, d) {
   if (['cerrada', 'generada'].includes(String(semana?.estado))) {
     avisos.push(`La semana del ${ddmm} ya está generada: esto cuenta cuando se vuelva a generar. Para que cuente ya, cambia su turno a mano o reabre el plazo.`);
   } else if (String(semana?.estado) === 'publicada') {
-    avisos.push(`La semana del ${ddmm} ya está publicada: el motor no la vuelve a hacer. Si hace falta, cambia su turno a mano.`);
+    avisos.push(`La semana del ${ddmm} ya está publicada: el motor no la vuelve a hacer. Si hace falta, cambia su turno a mano o reabre la semana.`);
   }
   const turnos = (await db.execute({
     sql: `SELECT hora_entrada, hora_salida, estado FROM horarios WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
@@ -789,6 +789,63 @@ async function reabrirPlazo(db, q, d) {
   return [200, { ok: true, mensaje: `Plazo reabierto hasta el ${fechaHora(cierra)}. Al equipo le llega el aviso para pedir sus días; al cerrarse, se genera de nuevo con todas las peticiones.` }];
 }
 
+/**
+ * Reabrir una semana YA publicada (Coran, 26 dic 2026: publicó la del 18/01 y necesitaba rehacerla).
+ * Vuelve a borrador: no se borra ningún turno, pero deja de estar publicada y el equipo deja de verla.
+ * Desde ahí se retoca, se vuelve a generar o se reabre el plazo, como con cualquier semana generada.
+ * Solo antes de que empiece: con la semana en marcha, los fichajes ya se miran contra ese horario.
+ */
+async function volverABorrador(db, req, d) {
+  const q = req.query || {};
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
+  const centro = q.centro || 'Corte de Manga';
+  const donde = 'LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?';
+  const s = (await db.execute({ sql: `SELECT estado FROM horario_semanas WHERE ${donde}`, args: [centro, q.lunes] })).rows[0];
+  if (!s) return [404, { error: 'Esa semana no está programada.' }];
+  if (String(s.estado) !== 'publicada') return [409, { error: 'Esa semana no está publicada: ya puedes retocarla o volver a generarla.' }];
+  if (q.lunes <= fechaMadrid(d.ahora())) return [409, { error: 'Esa semana ya ha empezado: los cambios se hacen a mano, turno a turno.' }];
+  const domingo = sumarDiasIso(q.lunes, 6);
+  const turnos = (await db.execute({
+    sql: `SELECT id, TRIM(empleado) AS empleado FROM horarios WHERE LOWER(TRIM(COALESCE(centro, ''))) = LOWER(TRIM(?))
+          AND fecha BETWEEN ? AND ? AND LOWER(TRIM(estado)) = 'validado'`,
+    args: [centro, q.lunes, domingo],
+  })).rows;
+  // Las dos cosas a la vez: a medias, el equipo vería un horario que gerencia ya no da por bueno (o al revés).
+  await db.batch([
+    { sql: `UPDATE horarios SET estado = 'pendiente' WHERE LOWER(TRIM(COALESCE(centro, ''))) = LOWER(TRIM(?))
+            AND fecha BETWEEN ? AND ? AND LOWER(TRIM(estado)) = 'validado'`, args: [centro, q.lunes, domingo] },
+    { sql: `UPDATE horario_semanas SET estado = 'generada', actualizado_en = ? WHERE ${donde}`, args: [d.ahora(), centro, q.lunes] },
+  ], 'write');
+  // Los cambios de turno que estaban a medias se hacían sobre un horario que ya no vale.
+  const ids = turnos.map((t) => Number(t.id));
+  if (ids.length) {
+    const marcas = ids.map(() => '?').join(',');
+    try {
+      await db.execute({
+        sql: `UPDATE horario_cambios SET estado = 'cancelado', resuelto_en = ? WHERE estado IN ('espera_companero', 'espera_gerencia')
+              AND (horario_id IN (${marcas}) OR horario_id_companero IN (${marcas}))`, args: [d.ahora(), ...ids, ...ids],
+      });
+    } catch (e) { if (!/no such table/i.test(String(e?.message))) console.error('Cambios de turno al reabrir:', e); }
+  }
+  // Lo que se hubiera descontado de la bolsa por esa semana se quita: se vuelve a calcular al publicarla.
+  try { await bolsaPorRestricciones(db, { centro, lunes: q.lunes }, d); } catch (e) { console.error('Bolsa por restricciones:', e); }
+  const nombres = [...new Map(turnos.map((t) => [String(t.empleado).toLowerCase(), t.empleado])).values()];
+  if (nombres.length) {
+    try {
+      await d.enviarPush(db, nombres, {
+        titulo: 'Se está rehaciendo tu horario',
+        cuerpo: `Semana del ${ddmm(q.lunes)}: el que viste ya no vale. Te avisamos cuando esté el nuevo.`,
+        url: `/mi-semana.html?lunes=${q.lunes}`,
+      });
+    } catch (e) { console.error('Aviso de semana reabierta:', e); }
+  }
+  try {
+    await auditar(db, req, { tipo_evento: 'SEMANA_REABIERTA', entidad: 'horarios', entidad_id: q.lunes, centro, payload: { lunes: q.lunes, turnos: turnos.length } });
+  } catch { /* sin tabla de auditoría (pruebas) */ }
+  return [200, { ok: true, turnos: turnos.length, avisados: nombres.length,
+    mensaje: `La semana del ${ddmm(q.lunes)} vuelve a ser un borrador con sus ${turnos.length} turnos. Al equipo le llega el aviso de que se está rehaciendo.` }];
+}
+
 async function lanzarMotor(db, q, d) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(q.lunes || '')) return [400, { error: 'Falta el lunes de la semana.' }];
   const centro = q.centro || 'Corte de Manga';
@@ -798,7 +855,7 @@ async function lanzarMotor(db, q, d) {
     sql: 'SELECT estado FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?', args: [centro, q.lunes],
   })).rows[0];
   if (String(sem?.estado) === 'publicada') {
-    return [409, { error: 'Esa semana ya está publicada: no se vuelve a generar. Los cambios se hacen a mano en el horario.' }];
+    return [409, { error: 'Esa semana ya está publicada: no se vuelve a generar. Cambia los turnos a mano o reábrela antes en Horarios.' }];
   }
   if (sumarDiasIso(q.lunes, 6) < fechaMadrid(d.ahora())) return [409, { error: 'Esa semana ya ha pasado.' }];
   await db.execute({
@@ -1354,6 +1411,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
       if (q.accion === 'reabrir') {
         if (!esAdmin) return responder([403, { error: 'Solo gerencia reabre el plazo.' }]);
         return responder(await reabrirPlazo(db, q, d));
+      }
+      if (q.accion === 'borrador') {
+        if (!esAdmin) return responder([403, { error: 'Solo gerencia reabre una semana publicada.' }]);
+        return responder(await volverABorrador(db, req, d));
       }
       if (!['generar', 'abrir'].includes(q.accion)) return responder([400, { error: 'Acción desconocida' }]);
       return responder(await lanzarMotor(db, q, d));
