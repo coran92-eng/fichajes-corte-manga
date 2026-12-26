@@ -82,7 +82,7 @@
                 <p style="font-size:13px;color:#4b5563;margin:8px 0 0">Los festivos de 2025 y 2026 los metes tú: qué día y de qué hora a qué hora trabajaste. Suman cuando gerencia los aprueba. Desde el 1 de enero de 2027 se suman solos con tu horario.</p>
                 <button class="bolsa-btn" type="button" data-abrir-declarar style="width:100%;margin-top:8px;padding:11px">Meter mis festivos de 2025 y 2026</button>
                 <form class="bolsa-form" data-form="declarar" style="display:none">
-                    <b>Pon cada festivo que trabajaste y cada día que ya recuperaste. Gerencia lo comprueba antes de sumarlo.</b>
+                    <b>Pon solo los festivos que trabajaste y aún no has recuperado. Gerencia lo comprueba antes de sumarlo.</b>
                     <div data-lineas style="grid-column:1/-1;display:grid;gap:8px"></div>
                     <button type="button" data-mas="trabajado" style="background:#e5e7eb;color:#1f2937">+ Festivo que trabajé</button>
                     <button type="button" data-mas="devuelto" style="background:#e5e7eb;color:#1f2937">+ Día que ya recuperé</button>
