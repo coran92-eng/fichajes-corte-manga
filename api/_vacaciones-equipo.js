@@ -85,7 +85,7 @@ const libranEn = (db, centro) => filas(db, `SELECT a.id, a.empleado, a.desde, a.
   JOIN empleados e ON LOWER(TRIM(e.nombre)) = LOWER(TRIM(a.empleado))
   WHERE LOWER(TRIM(COALESCE(e.centro, ''))) = LOWER(TRIM(?)) AND a.tipo IN ('vacaciones', 'compensacion') ORDER BY a.desde`, [centro]);
 
-const pendientesEn = (db, centro) => filas(db, `SELECT * FROM horario_vacaciones_pedidas
+export const pendientesEn = (db, centro) => filas(db, `SELECT * FROM horario_vacaciones_pedidas
   WHERE estado = 'pendiente' AND LOWER(TRIM(centro)) = LOWER(TRIM(?)) ORDER BY creado_en, id`, [centro]);
 
 /** Las ausencias sin los días [desde, hasta] de esa persona y tipo: lo que asoma por delante y por detrás se queda. */
@@ -100,7 +100,7 @@ export function sinTramo(ausencias, { empleado, tipo, desde, hasta }) {
 }
 
 /** Cómo quedan las ausencias con esos cambios hechos. */
-const conCambios = (cambios) => (ausencias) => cambios.reduce((lista, c) => {
+export const conCambios = (cambios) => (ausencias) => cambios.reduce((lista, c) => {
   const sin = c.antes_desde ? sinTramo(lista, { empleado: c.empleado, tipo: c.tipo, desde: c.antes_desde, hasta: c.antes_hasta }) : lista;
   return c.desde ? [...sin, { empleado: c.empleado, desde: c.desde, hasta: c.hasta, tipo: c.tipo }] : sin;
 }, ausencias);
@@ -338,6 +338,15 @@ export async function verMisVacaciones(db, nombre, ahora = Date.now()) {
     ...todas.filter((a) => a.hasta).map((a) => ({ quien: a.empleado, desde: a.desde, hasta: a.hasta, mio: soyYo(a) })),
     ...pendientes.filter((p) => p.desde).map((p) => ({ quien: p.empleado, desde: p.desde, hasta: p.hasta, mio: soyYo(p), pendiente: true })),
   ];
+  // Lo que tiene en la bolsa de festivos trabajados, para saber cuántos días puede recuperar.
+  let bolsa = null;
+  try {
+    const b = await bolsaDe(db, { nombre: yo.nombre, ahora });
+    const pedido = misPendientes.filter((p) => p.tipo === 'compensacion' && p.accion === 'coger')
+      .reduce((n, p) => n + ausenciaPorDia([p], p.desde, p.hasta).size * b.horas_dia_contrato, 0);
+    const horas = Math.round((b.saldo_tras_planificado_h - pedido) * 100) / 100;
+    bolsa = { horas, dias: Math.max(0, Math.floor(horas / b.horas_dia_contrato + 1e-9)) };
+  } catch { /* sin bolsa todavía */ }
   const anios = [];
   for (let anio = Number(minimo.slice(0, 4)); anio <= Number(hoy.slice(0, 4)) + 1; anio++) {
     const v = (await saldoDe(db, { nombre: yo.nombre, anio, ahora, cambio: conCambios(misPendientes) })).vacaciones;
@@ -359,7 +368,7 @@ export async function verMisVacaciones(db, nombre, ahora = Date.now()) {
   const recientes = await filas(db, `SELECT * FROM horario_vacaciones_pedidas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?)) AND estado <> 'pendiente'
     AND COALESCE(resuelto_en, creado_en) >= ? ORDER BY id DESC LIMIT 10`, [yo.nombre, ahora - RECIENTES_MS]);
   return {
-    ...base, disponible: true, hoy, minimo, anios,
+    ...base, disponible: true, hoy, minimo, anios, bolsa,
     mias: enTrozos(mias).filter((t) => t.hasta >= hoy).map((t) => ({
       ...t, se_puede: t.desde >= minimo, pendiente: misPendientes.some((p) => p.antes_desde && p.tipo === t.tipo && sePisan({ desde: p.antes_desde, hasta: p.antes_hasta }, t)),
     })),

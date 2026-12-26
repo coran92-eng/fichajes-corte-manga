@@ -38,6 +38,7 @@ import { diasPorRevisar, decidirDia, quitarDecision } from './_horas-contadas.js
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { verMisVacaciones, pedirVacaciones, anularPedida, resolverPedida, vacacionesPorAprobar, pedidasQuePisan } from './_vacaciones-equipo.js';
+import { avisarSinElegir, sinElegirVacaciones } from './_vacaciones-avisos.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, borrarAusencia, MAX_DIAS_REGISTRO } from './_registro.js';
 
@@ -1204,7 +1205,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
     const anio = Number(q.anio) || Number(new Date(d.ahora()).getUTCFullYear());
     const saldos = await saldosDelAnio(db, { anio, centro: q.centro, ahora: d.ahora() });
     // Lo que ha pedido el equipo lo decide gerencia: al encargado no se le enseña.
-    if (nivelDesdeReq(req) === 'ADMIN') saldos.pedidas = await vacacionesPorAprobar(db, d.ahora(), q.centro);
+    if (nivelDesdeReq(req) === 'ADMIN') {
+      saldos.pedidas = await vacacionesPorAprobar(db, d.ahora(), q.centro);
+      saldos.sin_elegir = await sinElegirVacaciones(db, q.centro, d.ahora());
+    }
     return responder([200, saldos]);
   }
 
@@ -1330,6 +1334,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
         await db.execute({ sql: "INSERT INTO horario_config (clave, valor) VALUES ('festivos_oficiales', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", args: [VERSION_FESTIVOS] });
       }
     } catch (e) { console.error('Festivos oficiales:', e); }
+    try { await avisarSinElegir(db, ahora, d); } catch (e) { console.error('Aviso de vacaciones sin elegir:', e); }
     let nominas = { avisado: false };
     try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
     // GitHub no garantiza la hora de sus pasadas: si un plazo o un horario se ha quedado atrás, se despierta al motor.

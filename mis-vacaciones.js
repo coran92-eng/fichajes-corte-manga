@@ -115,6 +115,14 @@ function tramoCorto(q, s) {
     return a === b ? corta(a) : `${corta(a)} – ${corta(b)}`;
 }
 
+/** Las horas de cada festivo trabajado se suman solas a la bolsa y se recuperan en días libres. */
+function textoBolsa() {
+    const b = datos.bolsa;
+    const que = 'Las horas que trabajas en festivo van a tu bolsa y las recuperas en días libres.';
+    if (!b) return que;
+    return b.horas > 0 ? `${que} Tienes ${num(b.horas)} h${b.dias ? `: ${b.dias === 1 ? '1 día' : `unos ${b.dias} días`}` : ', menos de un día'}.` : `${que} Ahora no te queda ninguna.`;
+}
+
 /** Abre la hoja para confirmar. Con `fechas` ya elegidas (una semana) no se enseñan los campos. */
 function abrir({ titulo, sub, tipo, desde = '', hasta = '', elegir = false }) {
     pedido = { tipo, desde, hasta, elegir };
@@ -196,7 +204,7 @@ $('contenido').addEventListener('click', async (e) => {
     }
     if (b.id === 'btnComp') {
         origen = null; pintar();
-        return abrir({ titulo: 'Compensar un festivo', sub: 'Días libres a cambio de festivos que has trabajado. Salen de tu bolsa de festivos.', tipo: 'compensacion', elegir: true });
+        return abrir({ titulo: 'Recuperar festivos trabajados', sub: textoBolsa(), tipo: 'compensacion', elegir: true });
     }
 });
 $('inDesde').addEventListener('change', () => { if (!$('inHasta').value || $('inHasta').value < $('inDesde').value) $('inHasta').value = $('inDesde').value; });

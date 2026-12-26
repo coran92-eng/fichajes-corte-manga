@@ -54,6 +54,7 @@ async function cargar() {
 function pintar() {
     pintarConfirmar();
     pintarPedidas();
+    pintarFaltan();
     $('sub').textContent = `${datos.festivos.length} festivos de este local en ${anio}` + (datos.festivos.length ? '' : ' (apúntalos en Horarios → Calendario)');
     $('coincideCard').classList.toggle('hidden', !datos.coincidencias.length);
     $('coincideTexto').innerHTML = datos.coincidencias.map((c) => `${esc(c.personas.join(' y '))}: ${c.desde === c.hasta ? `el ${corta(c.desde)}` : `del ${corta(c.desde)} al ${corta(c.hasta)}`}`).join('<br>');
@@ -79,6 +80,15 @@ function pintar() {
     $('lista').innerHTML = delAnio.length ? `<table><thead><tr><th>Persona</th><th>Tipo</th><th>Desde</th><th>Hasta</th><th></th></tr></thead><tbody>
         ${delAnio.map((a) => `<tr><td>${esc(a.empleado)}</td><td>${TIPO[a.tipo] || esc(a.tipo)}</td><td>${corta(a.desde)}</td><td>${a.hasta ? corta(a.hasta) : 'sin fecha'}</td>
             <td><button class="mini rojo" type="button" data-quitar="${a.id}">Quitar</button></td></tr>`).join('')}</tbody></table>` : '<div class="vacio">Nada apuntado este año.</div>';
+}
+
+/** A quién le quedan vacaciones por elegir y cuántas veces se lo ha recordado la app (api/_vacaciones-avisos.js). */
+function pintarFaltan() {
+    const { anio: del, personas = [] } = (esGerencia && datos.sin_elegir) || {};
+    $('faltanCard').classList.toggle('hidden', !personas.length);
+    $('faltanTitulo').textContent = `Les faltan vacaciones de ${del} por elegir`;
+    $('faltan').innerHTML = `<table><tbody>${personas.map((p) => `<tr><td><b>${esc(p.nombre)}</b></td><td>${n(p.quedan)} ${p.quedan === 1 ? 'día' : 'días'}</td><td>${p.veces
+        ? `Avisado ${p.veces} ${p.veces === 1 ? 'vez' : 'veces'}, la última el ${corta(p.ultimo)}${p.llego ? '' : '<br><small class="menos">No le llegó: no tiene los avisos activados en el móvil</small>'}` : 'Sin avisar todavía'}</td></tr>`).join('')}</tbody></table>`;
 }
 
 /** Lo que ha pedido el equipo desde «Mis vacaciones» (api/_vacaciones-equipo.js), de cualquier año. También sale en «Hoy». */
