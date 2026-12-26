@@ -262,3 +262,67 @@ test('una semana que ya ha pasado entera no se genera; la que está en marcha, s
   assert.match(pasada.body.error, /ya ha pasado/);
   assert.equal((await generar('2026-12-21')).statusCode, 202);
 });
+
+// Coran, 26 dic 2026: publicó la semana del 18/01 con el plazo aún abierto y no había forma de reabrirla.
+test('reabrir una semana publicada: vuelve a borrador sin perder turnos, el equipo deja de verla y se le avisa', async () => {
+  const L = '2027-01-18';
+  const { prepararBolsa } = await import('../api/_festivos.js');
+  const { prepararCambios } = await import('../api/_cambios.js');
+  await prepararBolsa(db);
+  if (prepararCambios) await prepararCambios(db);
+  await crearEmpleados(db, [['Niko', 'h2'], ['Otra', 'h3']]);
+  ahora = Date.UTC(2026, 11, 26, 22, 10);
+  await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen) VALUES (?, ?, 0, ?, 'publicada', '{\"horas\":{\"Paola\":8}}')",
+    args: [CM, L, Date.UTC(2026, 11, 27, 22, 59)] });
+  const turno = async (empleado, fecha, notas, estado = 'validado', centro = CM) => Number((await db.execute({
+    sql: "INSERT INTO horarios (empleado, centro, fecha, hora_entrada, hora_salida, semana, estado, creado_en, notas) VALUES (?, ?, ?, '10:00', '18:00', '2027-W03', ?, 1, ?)",
+    args: [empleado, centro, fecha, estado, notas],
+  })).lastInsertRowid);
+  const suyo = await turno('Paola', '2027-01-18', 'auto');
+  await turno('Niko', '2027-01-24', '');                              // puesto a mano
+  await turno('Niko', '2027-01-20', 'auto', 'rechazado');
+  await turno('Paola', '2027-01-25', 'auto');                         // la semana siguiente no se toca
+  await turno('Otra', '2027-01-19', 'auto', 'validado', 'La Sastrería');  // ni otro local
+  await db.execute({ sql: "INSERT INTO horario_huecos (centro, lunes, fecha, area, inicio, fin, quien) VALUES (?, ?, '2027-01-18', 'sala', '20:00', '23:00', 'Un extra')", args: [CM, L] });
+  await db.execute("INSERT INTO festivos_movimientos (empleado, fecha, horas, tipo, nota, creado_en, creado_por) VALUES ('Paola', '2027-01-19', -4, 'restriccion', 'x', 1, 'app')");
+  await db.execute("INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato) VALUES ('Paola', 'Corte de Manga', 'sala', 40)");
+  await db.execute({ sql: "INSERT INTO horario_cambios (centro, solicitante, companero, horario_id, mensaje, avisos, creado_en, estado) VALUES (?, 'Paola', 'Niko', ?, '', '[]', 1, 'espera_gerencia')", args: [CM, suyo] });
+
+  const push = [];
+  const pedir = async (headers, accion = 'borrador', mas = {}) => {
+    const res = respuesta();
+    await atenderModulo(db, peticion({ method: 'POST', query: { modulo: 'gestion', accion, lunes: L, centro: CM, ...mas }, headers }), res,
+      { ...deps(), enviarPush: async (_db, a, c) => { push.push([a, c]); return {}; } });
+    return res;
+  };
+  assert.equal((await pedir({ 'x-auth-token': emitirSesionResponsable('ENCARGADO', 'enc') })).statusCode, 403, 'solo gerencia');
+  assert.equal((await pedir(adm(), 'reabrir')).statusCode, 409, 'el plazo no se reabre sin pasar por borrador');
+  const r = await pedir(adm());
+  assert.equal(r.statusCode, 200, JSON.stringify(r.body));
+  assert.match(r.body.mensaje, /18\/01 vuelve a ser un borrador con sus 2 turnos/);
+  const estados = async () => (await db.execute('SELECT empleado, fecha, estado FROM horarios ORDER BY fecha, empleado')).rows.map((f) => `${f.empleado} ${f.fecha.slice(5)} ${f.estado}`);
+  assert.deepEqual(await estados(), ['Paola 01-18 pendiente', 'Otra 01-19 validado', 'Niko 01-20 rechazado', 'Niko 01-24 pendiente', 'Paola 01-25 validado']);
+  const s = (await db.execute({ sql: 'SELECT estado, resumen, cierra_en FROM horario_semanas WHERE lunes = ?', args: [L] })).rows[0];
+  assert.equal(s.estado, 'generada');
+  assert.match(s.resumen, /Paola/, 'el informe de horas se queda');
+  assert.equal((await db.execute('SELECT quien FROM horario_huecos')).rows[0].quien, 'Un extra', 'y los extras que ya tenía apuntados');
+  assert.equal((await db.execute("SELECT COUNT(*) AS n FROM festivos_movimientos WHERE tipo = 'restriccion'")).rows[0].n, 0, 'nada descontado de una semana sin publicar');
+  assert.equal((await db.execute('SELECT estado FROM horario_cambios')).rows[0].estado, 'cancelado');
+  assert.equal(push.length, 1);
+  assert.deepEqual(push[0][0].sort(), ['Niko', 'Paola']);
+  assert.match(push[0][1].cuerpo, /18\/01: el que viste ya no vale/);
+
+  // Dos veces no; y a partir de ahí, los botones de siempre.
+  assert.equal((await pedir(adm())).statusCode, 409);
+  assert.equal((await pedir(adm(), 'generar')).statusCode, 202);
+  await db.execute('DELETE FROM horario_solicitudes');
+  assert.equal((await pedir(adm(), 'reabrir', { hasta: '2026-12-27' })).statusCode, 409, 'al menos dos días');
+  const p = await pedir(adm(), 'reabrir', { hasta: '2026-12-30' });
+  assert.equal(p.statusCode, 200, JSON.stringify(p.body));
+  assert.deepEqual(await estados(), ['Otra 01-19 validado', 'Niko 01-20 rechazado', 'Niko 01-24 pendiente', 'Paola 01-25 validado']);
+
+  // Con la semana en marcha ya no se reabre.
+  await db.execute({ sql: "UPDATE horario_semanas SET estado = 'publicada' WHERE lunes = ?", args: [L] });
+  ahora = Date.UTC(2027, 0, 18, 8);
+  assert.equal((await pedir(adm())).statusCode, 409);
+});
