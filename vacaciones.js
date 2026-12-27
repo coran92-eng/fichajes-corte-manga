@@ -49,6 +49,8 @@ async function cargar() {
     datos = r.datos;
     bolsas = new Map((rb.datos.personas || []).map((b) => [b.nombre, b]));
     pintar();
+    // Desde «Personal» se llega aquí con la tarjeta que toca.
+    if (globalThis.location?.hash === '#confirmarCard') { $('confirmarCard').scrollIntoView(); history.replaceState(null, '', location.pathname); }
 }
 
 function pintar() {
@@ -125,7 +127,7 @@ $('veloInfo').addEventListener('click', (e) => {
     if (b) { $('veloInfo').classList.add('hidden'); abrirBolsa(b.dataset.completa); }
 });
 
-/** A quién le quedan vacaciones por elegir y cuántas veces se lo ha recordado la app (api/_vacaciones-avisos.js). */
+/** A quién le quedan vacaciones por elegir y cuántas veces se lo ha recordado la app (api/_personal-avisos.js). */
 function pintarFaltan() {
     const { anio: del, personas = [] } = (esGerencia && datos.sin_elegir) || {};
     $('faltanCard').classList.toggle('hidden', !personas.length);
@@ -223,7 +225,11 @@ async function apuntar() {
     const cuerpo = { empleado: $('aEmpleado').value, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value, horas_dia: $('aHoras').value };
     if (!cuerpo.empleado || !cuerpo.desde) return toast('Elige la persona y el día de inicio.');
     $('btnApuntar').disabled = true;
-    const r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
+    let r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
+    if (r.datos.requiere_confirmacion) {
+        if (confirm(`${r.datos.avisos.join('\n')}\n\nLa norma es que no libren dos a la vez. ¿Lo apunto igualmente?`)) r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', { ...cuerpo, confirmar: true });
+        else { $('btnApuntar').disabled = false; return toast('No se ha apuntado.'); }
+    }
     $('btnApuntar').disabled = false;
     if (!r.ok) return toast(r.datos.error || 'No se ha podido apuntar.');
     toast(r.datos.avisos?.length ? `Apuntado. Ojo: ${r.datos.avisos.join(' ')}` : 'Apuntado.');

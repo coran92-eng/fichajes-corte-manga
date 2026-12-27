@@ -18,6 +18,9 @@ def informe_jornadas(c: Cuadrante, datos: DatosSemana) -> dict:
         minimo = horas_objetivo(w, datos)[0]
         if horas.get(w.id, 0.0) < minimo:
             sobrantes[w.id] = minimo - horas.get(w.id, 0.0)
+    # Con vacaciones, baja o compensación no le tocan las de su contrato: 30 h con tres días de vacaciones, 17.
+    le_tocan = {w.id: horas_objetivo(w, datos)[0] for w in datos.activos()
+                if horas_objetivo(w, datos)[0] < w.horas_contrato and horas.get(w.id)}
     faltan: dict[str, float] = {}
     for h in c.huecos:
         faltan[h.area] = faltan.get(h.area, 0.0) + (h.fin - h.inicio) / 2
@@ -44,5 +47,5 @@ def informe_jornadas(c: Cuadrante, datos: DatosSemana) -> dict:
         llevan = datos.horas_mas_anio.get(w.id, 0.0) + excesos[w.id]
         if llevan > 0:
             anio[w.id] = {"horas": llevan, "tope": MAX_HORAS_MAS_ANIO}
-    return {"horas": horas, "horas_sobrantes": sobrantes, "horas_que_faltan": faltan, "podrian_hacerlas": podrian,
+    return {"horas": horas, "horas_le_tocan": le_tocan, "horas_sobrantes": sobrantes, "horas_que_faltan": faltan, "podrian_hacerlas": podrian,
             "horas_de_mas": de_mas, "extraordinarias_anio": anio}

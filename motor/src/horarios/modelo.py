@@ -129,6 +129,8 @@ class Restriccion:
     fecha: date
     tipo: Literal["dia", "desde", "antes"]
     hora: time | None = None
+    # «La pidió él» en la pantalla de Restricciones: solo sirve para decir por qué le faltan horas (motivos.py).
+    de_su_parte: bool = False
 
     def prohibe(self, s: int) -> bool:
         """¿La franja s choca con la restricción? Una hora que no cae en media hora se redondea a

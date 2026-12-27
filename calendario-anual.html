@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/icono.svg" type="image/svg+xml">
+    <script src="/api-cliente.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Calendario de vacaciones y festivos</title>
+    <script src="auth-cliente.js"></script>
+    <script>exigirSesion('login.html');</script>
+    <script src="/nav-gerencia.js" defer></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f3f4f6; padding: 16px; color: #1f2937; }
+        .controles { max-width: 800px; margin: 0 auto 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        button, select { font: inherit; font-weight: 600; padding: 9px 13px; border-radius: 8px; border: none; background: #e5e7eb; color: #1f2937; }
+        .azul { background: #2563eb; color: #fff; }
+        #aviso { max-width: 800px; margin: 0 auto 12px; background: #fef3c7; color: #92400e; border-radius: 10px; padding: 10px 14px; font-size: 14px; line-height: 1.4; }
+        .hoja { background: #fff; max-width: 800px; margin: 0 auto; border-radius: 12px; padding: 26px 24px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        h1 { font-size: 24px; line-height: 1.2; } .sub { color: #6b7280; margin: 3px 0 16px; } h2 { font-size: 16px; margin: 20px 0 6px; }
+        table { width: 100%; border-collapse: collapse; } td { padding: 9px 6px; border-top: 1px solid #e5e7eb; font-size: 15px; vertical-align: top; line-height: 1.45; }
+        td:first-child { font-weight: 700; width: 26%; } tr:last-child td { border-bottom: 1px solid #e5e7eb; }
+        .fest { columns: 2; column-gap: 26px; list-style: none; } .fest li { font-size: 14px; padding: 4px 0; break-inside: avoid; }
+        .hidden { display: none; }
+        @media (max-width: 480px) { .hoja { padding: 18px 16px; } .fest { columns: 1; } }
+        @page { size: A4; margin: 14mm; }
+        @media print { body { background: #fff; padding: 0; } .controles, .nav-gerencia, #aviso { display: none !important; } .hoja { box-shadow: none; padding: 0; max-width: none; } .fest { columns: 2; } }
+    </style>
+</head>
+<body>
+<div class="controles"><button type="button" id="volver">‹ Personal</button><select id="centro" aria-label="Local"></select><button class="azul" type="button" id="imprimir">Imprimir o guardar PDF</button></div>
+<div id="aviso" class="hidden"></div>
+<article class="hoja"><h1 id="titulo">Cargando…</h1><p class="sub" id="sub"></p><table id="gente"></table><h2>Festivos</h2><ul class="fest" id="festivos"></ul></article>
+<script>
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const q = new URLSearchParams(location.search);
+    const anio = Number(q.get('anio')) || new Date().getFullYear();
+    const dia = (f, con = 'short') => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: con }).replace('.', '');
+    const tramo = (a) => (a.hasta === a.desde ? dia(a.desde) : `${dia(a.desde)} – ${dia(a.hasta)}`);
+    /** Dos ausencias del mismo tipo con los días pegados son un solo tramo. */
+    const juntar = (xs) => xs.sort((a, b) => a.desde.localeCompare(b.desde)).reduce((r, a) => {
+        const u = r[r.length - 1];
+        const sig = u && new Date(new Date(`${u.hasta}T12:00:00`).getTime() + 864e5).toLocaleDateString('sv');
+        if (u && a.desde <= sig) u.hasta = a.hasta > u.hasta ? a.hasta : u.hasta; else r.push({ desde: a.desde, hasta: a.hasta });
+        return r;
+    }, []);
+    async function cargar() {
+        const centro = $('centro').value;
+        const r = await fetch(`/api/horarios?modulo=vacaciones&anio=${anio}&centro=${encodeURIComponent(centro)}`);
+        if (typeof siNoAutorizado === 'function' && siNoAutorizado(r, 'login.html')) return;
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) { $('titulo').textContent = d.error || 'No se ha podido cargar.'; return; }
+        $('titulo').textContent = `Vacaciones y festivos ${anio}`;
+        $('sub').textContent = `${centro} · a ${new Date().toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })}`;
+        const de = (n, t) => juntar(d.ausencias.filter((a) => a.empleado === n && a.tipo === t && a.hasta));
+        const filas = d.personas.map((p) => ({ n: p.nombre, v: de(p.nombre, 'vacaciones'), c: de(p.nombre, 'compensacion') })).filter((x) => x.v.length || x.c.length);
+        $('gente').innerHTML = filas.map((x) => `<tr><td>${esc(x.n)}</td><td>${[x.v.map(tramo).join(' · '), x.c.length ? `Festivos recuperados: ${x.c.map(tramo).join(' · ')}` : ''].filter(Boolean).join('<br>')}</td></tr>`).join('') || '<tr><td colspan="2">Nadie ha cogido días todavía.</td></tr>';
+        $('festivos').innerHTML = d.festivos.map((f) => `<li><b>${dia(f.fecha, 'long')}</b> · ${esc(f.nombre)}</li>`).join('') || '<li>Sin festivos cargados.</li>';
+        const faltan = (d.sin_elegir?.anio === anio ? d.sin_elegir.personas : []).map((p) => p.nombre);
+        const ojo = [faltan.length ? `Aún no han elegido todo: ${faltan.join(', ')}.` : '', d.pedidas?.length ? `Hay ${d.pedidas.length} ${d.pedidas.length === 1 ? 'petición' : 'peticiones'} sin aprobar, que aquí no salen.` : ''].filter(Boolean).join(' ');
+        $('aviso').textContent = ojo; $('aviso').classList.toggle('hidden', !ojo);
+        document.title = `Vacaciones y festivos ${anio} ${centro}`;
+    }
+    (async () => {
+        const centros = await fetch('/config.json').then((r) => r.json()).then((c) => c.centros || []).catch(() => []);
+        const el = q.get('centro') || localStorage.getItem('vacacionesCentro') || '';
+        $('centro').innerHTML = centros.map((c) => `<option ${c === el ? 'selected' : ''}>${esc(c)}</option>`).join('');
+        cargar();
+    })();
+    $('centro').addEventListener('change', cargar);
+    $('volver').addEventListener('click', () => { location.href = '/personal.html'; });
+    $('imprimir').addEventListener('click', () => window.print());
+</script>
+<script src="/sw-update.js"></script>
+</body>
+</html>

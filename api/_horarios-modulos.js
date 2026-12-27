@@ -29,7 +29,8 @@ import { verHoy, marcarVisto } from './_hoy.js';
 import { horasDelMes, aCsv, revisarNominas, horasDeMasSemana } from './_nominas.js';
 import { misHoras } from './_mis-horas.js';
 import { cuadranteSemana, lunesValido, incumpleRestriccion, horaTxt, tiposDeDia } from './_cuadrante.js';
-import { bolsaPorRestricciones } from './_restricciones-bolsa.js';
+import { bolsaPorRestricciones, preguntasDeLaSemana, repasarPreguntas, responderPregunta } from './_restricciones-bolsa.js';
+import { coma, horasQueFaltan, motivosDe, motivosDeLaSemana, textoMotivo } from './_motivos-horas.js';
 import { pdfCuadrante } from './_cuadrante-pdf.js';
 import { umbralesAvisos, guardarUmbrales } from './_puntualidad.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
@@ -38,7 +39,9 @@ import { diasPorRevisar, decidirDia, quitarDecision } from './_horas-contadas.js
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { verMisVacaciones, pedirVacaciones, anularPedida, resolverPedida, vacacionesPorAprobar, pedidasQuePisan } from './_vacaciones-equipo.js';
-import { avisarSinElegir, sinElegirVacaciones } from './_vacaciones-avisos.js';
+import { sinElegirVacaciones } from './_vacaciones-avisos.js';
+import { cambiarProceso, guardarContrato, loMioPendiente, sinFestivosPendientes, verPersonal } from './_personal.js';
+import { avisarEquipo, avisarGerenciaPersonal } from './_personal-avisos.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
 import { registroDeJornada, pdfRegistro, repararHorasCorregidas, prepararRegistro, borrarAusencia, MAX_DIAS_REGISTRO } from './_registro.js';
 
@@ -368,7 +371,16 @@ async function verGestion(db, q) {
             AND fecha BETWEEN ? AND ? AND estado = 'pendiente' GROUP BY semana ORDER BY n DESC`,
       args: [centro, q.lunes, sumarDiasIso(q.lunes, 6)],
     })).rows[0] : null;
-    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas,
+    // A quién le faltan horas de contrato con los turnos de ahora, por qué, y qué ha contestado si se le ha preguntado.
+    let faltanHoras = [];
+    if (semana && lunesValido(q.lunes) && ['generada', 'publicada'].includes(String(semana.estado))) {
+      try {
+        const motivos = motivosDe(semana.resumen);
+        const preguntas = new Map((await preguntasDeLaSemana(db, { centro, lunes: q.lunes })).map((x) => [clave(x.empleado), x.estado]));
+        faltanHoras = (await horasQueFaltan(db, { centro, lunes: q.lunes })).map((x) => ({ ...x, motivo: textoMotivo(motivos.get(clave(x.empleado))), pregunta: preguntas.get(clave(x.empleado)) || '' }));
+      } catch (e) { console.error('Horas que faltan:', e); }
+    }
+    return [200, { semana, peticiones: p.rows, huecos: h.rows, dias, horasMas, faltanHoras,
       sinPublicar: sinPublicar ? { turnos: Number(sinPublicar.n), semana: String(sinPublicar.semana) } : null }];
   }
   if (q.que === 'fichas') {
@@ -414,9 +426,10 @@ async function guardarRestriccion(db, req, d) {
     if (vieja) await bolsaPorRestricciones(db, { centro: String(vieja.centro), lunes: lunesDe(String(vieja.fecha)) }, d);
     return [200, { ok: true }];
   }
-  const textoCambios = (cambios) => cambios.map((c) => (c.horas < 0
-    ? `Se le descuentan ${String(-c.horas).replace('.', ',')} h de su bolsa (la semana ya está publicada).`
-    : 'Se quita el descuento de su bolsa.'));
+  const textoCambios = (cambios) => cambios.map((c) => (c.pregunta === 'pendiente'
+    ? `La semana ya está publicada: se le pregunta si las ${coma(c.faltan)} h que le faltan salen de su bolsa.`
+    : c.pregunta === 'sin_horas' ? `Le faltan ${coma(c.faltan)} h, pero en la bolsa tiene ${coma(c.tiene)}: no se le pregunta ni se le resta nada.`
+      : c.horas < 0 ? `Se le descuentan ${coma(-c.horas)} h de su bolsa: ya dijo que sí.` : 'Se quita el descuento de su bolsa.'));
   if (req.method === 'PUT') {
     // Cambiar «la ha pedido él» en una restricción ya puesta.
     const r = (await db.execute({ sql: 'SELECT centro, fecha FROM horario_restricciones WHERE id = ?', args: [Number(q.id) || 0] })).rows[0];
@@ -536,7 +549,8 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
         ['manana', 'tarde', 'solo_manana', 'solo_tarde'].includes(b.preferencia) ? b.preferencia : '', b.alta || '2000-01-01', b.baja || '', Date.now(),
         deMas, deMas],
     });
-    return [200, { ok: true }];
+    // Tipo de contrato y fechas (api/_personal.js). Sin el campo (app sin actualizar), se quedan como estaban.
+    return b.contrato === undefined ? [200, { ok: true }] : guardarContrato(db, b.empleado, b.contrato || {});
   }
   if (q.que === 'ficha' && req.method === 'DELETE') {
     await db.execute({ sql: 'UPDATE horario_fichas SET activo = 0 WHERE empleado = ?', args: [q.empleado || ''] });
@@ -594,11 +608,15 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     })).rows;
     const repetida = pisadas.find((a) => a.tipo === tipo);
     if (repetida) return [409, { error: `${String(b.empleado).trim()} ya tiene ${NOMBRE_AUSENCIA[tipo].apuntada} ${tramoAusencia(repetida)}. Quítala antes si quieres cambiar las fechas.` }];
-    await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo, horas_dia) VALUES (?, ?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo, horasDia] });
-    // La norma es que no libren dos a la vez: se apunta igual, pero se dice con quién coincide.
+    // La norma es que no libren dos a la vez: antes de apuntarlo se dice con quién coincide y hay que confirmarlo
+    // (Coran, 26 dic 2026).
     let avisos = [];
     try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
     try { avisos.push(...await pedidasQuePisan(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo })); } catch { /* sin datos */ }
+    if (avisos.length && tipo !== 'baja' && b.confirmar !== true) {
+      return [409, { requiere_confirmacion: true, avisos, error: `Sin apuntar todavía. ${avisos.join(' ')} La norma es que no libren dos a la vez.` }];
+    }
+    await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo, horas_dia) VALUES (?, ?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo, horasDia] });
     // Encima de otra de distinto tipo: vale, pero cada día cuenta una sola vez (baja, luego compensación, luego vacaciones).
     for (const a of pisadas) {
       const gana = [tipo, a.tipo].includes('baja') ? 'baja' : 'compensación';
@@ -953,11 +971,25 @@ async function atenderAviso(db, body, d) {
  * Las reglas de las personas sobre lo que se va a publicar. → { error, requiere_confirmacion, incidencias }.
  * `error` se entiende solo: las pantallas que no saben confirmar enseñan eso.
  */
+/** Al publicar la semana entera de un local con horario automático: a quién le faltan horas y por qué (Coran, 26 dic 2026). */
+async function porDebajoDeContrato(db, { ids, semana, centro = '' }) {
+  const lunes = !ids && semana ? lunesDeSemanaIso(semana) : null;
+  if (!lunes) return [];
+  const usa = (await db.execute({ sql: 'SELECT 1 FROM horario_semanas WHERE LOWER(TRIM(centro)) = LOWER(TRIM(?)) AND lunes = ?', args: [centro, lunes] })).rows.length;
+  if (!usa) return [];
+  const motivos = await motivosDeLaSemana(db, { centro, lunes });
+  return (await horasQueFaltan(db, { centro, lunes })).map((x) => {
+    const motivo = textoMotivo(motivos.get(x.empleado.toLowerCase()));
+    const detalle = `${coma(x.hechas)} h de ${coma(x.objetivo)}`;
+    return { codigo: 'HORAS_POR_DEBAJO', empleado: x.empleado, fecha: null, detalle, texto: `${x.empleado}: ${detalle}, le faltan ${coma(x.falta)}.${motivo ? ` ${motivo}` : ''}` };
+  });
+}
+
 export async function revisarAntesDePublicar(db, que) {
   let incidencias;
   try {
     await prepararEsquemaHorarios(db);
-    incidencias = await comprobarPublicacion(db, que);
+    incidencias = [...await comprobarPublicacion(db, que), ...await porDebajoDeContrato(db, que)];
   } catch (e) {
     console.error('Reglas al publicar:', e);
     incidencias = [{ codigo: 'SIN_COMPROBAR', empleado: '', fecha: null, detalle: String(e.message || e),
@@ -1086,7 +1118,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     }
     if (req.method === 'POST' && q.accion === 'visto') {
       const { tipo, ref } = req.body || {};
-      if (!['caja', 'tarea', 'revisar'].includes(tipo) || !ref) return responder([400, { error: 'Falta qué marcar como visto' }]);
+      if (!['caja', 'tarea', 'revisar', 'bolsa'].includes(tipo) || !ref) return responder([400, { error: 'Falta qué marcar como visto' }]);
       await marcarVisto(db, tipo, ref, d.ahora());
       return responder([200, { ok: true }]);
     }
@@ -1269,6 +1301,23 @@ export async function atenderModulo(db, req, res, deps = {}) {
     return responder([200, saldos]);
   }
 
+  if (q.modulo === 'personal') {
+    // Lo que toca hacer con el equipo: gerencia lo ve entero; cada uno, lo que le falta a él.
+    const quien = await quienPide(db, req);
+    if (!quien) return responder([401, { error: 'Entra con tu PIN.' }]);
+    if (quien.rol === 'empleado') {
+      if (req.method === 'GET') return responder([200, await loMioPendiente(db, quien.nombre, d.ahora())]);
+      if (req.method === 'POST' && q.accion === 'sin-festivos') return responder(await sinFestivosPendientes(db, quien.nombre, 'persona', { quitar: !!req.body?.quitar }, d.ahora()));
+      if (req.method === 'POST' && q.accion === 'bolsa') return responder(await responderPregunta(db, quien.nombre, req.body || {}, d, d.ahora()));
+      return responder([403, { error: 'Solo gerencia.' }]);
+    }
+    if (quien.nivel !== 'ADMIN') return responder([403, { error: 'Solo gerencia.' }]);
+    if (req.method === 'GET') return responder([200, await verPersonal(db, d.ahora(), { locales: cuentaDesdeReq(req)?.locales || [] })]);
+    if (req.method !== 'POST') return responder([405, { error: 'Method not allowed' }]);
+    if (q.accion === 'sin-festivos') return responder(await sinFestivosPendientes(db, req.body?.empleado, 'gerencia', { quitar: !!req.body?.quitar }, d.ahora()));
+    return responder(await cambiarProceso(db, { ...req.body, accion: q.accion }, req, d.ahora()));
+  }
+
   if (q.modulo === 'mis-vacaciones') {
     // Cada uno coge, cambia o quita las suyas con su PIN; gerencia las aprueba (Coran, 26 dic 2026).
     const quien = await quienPide(db, req);
@@ -1391,7 +1440,9 @@ export async function atenderModulo(db, req, res, deps = {}) {
         await db.execute({ sql: "INSERT INTO horario_config (clave, valor) VALUES ('festivos_oficiales', ?) ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", args: [VERSION_FESTIVOS] });
       }
     } catch (e) { console.error('Festivos oficiales:', e); }
-    try { await avisarSinElegir(db, ahora, d); } catch (e) { console.error('Aviso de vacaciones sin elegir:', e); }
+    try { await avisarEquipo(db, ahora, d); } catch (e) { console.error('Avisos de Personal al equipo:', e); }
+    try { await repasarPreguntas(db, ahora, d); } catch (e) { console.error('Preguntas de la bolsa:', e); }
+    try { await avisarGerenciaPersonal(db, ahora, d); } catch (e) { console.error('Avisos de Personal a gerencia:', e); }
     let nominas = { avisado: false };
     try { nominas = await revisarNominas(db, ahora, d); } catch (e) { console.error('Aviso de nóminas:', e); }
     // GitHub no garantiza la hora de sus pasadas: si un plazo o un horario se ha quedado atrás, se despierta al motor.

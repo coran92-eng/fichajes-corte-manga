@@ -39,6 +39,19 @@ async function prepararAjustesAvisos() {
     });
 }
 
+// Lo que toca con el equipo y su plazo (api/_personal.js), solo gerencia.
+async function pintarPersonal() {
+    if (!sessionStorage.getItem('adminToken')) return;
+    const { ok, datos } = await api('GET', '/api/horarios?modulo=personal');
+    // Lo que vence en dos semanas o ya venció; lo demás está en «Personal».
+    const toca = ok ? datos.ahora.filter((p) => p.quedan <= 14) : [];
+    document.getElementById('personalCard').classList.toggle('hidden', !toca.length);
+    const cuando = (p) => (p.quedan < 0 ? '<span class="rojo-t">Se ha pasado el plazo</span>' : p.quedan === 0 ? '<span class="rojo-t">Vence hoy</span>' : p.quedan === 1 ? '<span class="rojo-t">Vence mañana</span>' : `Hasta el ${ddmm(p.limite)}`);
+    const faltan = (p) => (p.faltan?.length ? ` · ${p.faltan.length === 1 ? 'falta' : 'faltan'} ${p.faltan.length}` : '');
+    document.getElementById('personalLista').innerHTML = toca.slice(0, 3).map((p) => `<div class="item"><div class="que"><b>${esc(p.titulo)}</b><span>${cuando(p)}${faltan(p)}</span></div></div>`).join('')
+        + (toca.length > 3 ? `<p class="sub">Y ${toca.length - 3} más.</p>` : '');
+}
+
 // Cuentas de gerencia propias (Dani): solo con la sesión de gerencia principal, no con otra cuenta.
 async function prepararCuentas() {
     const testigo = sessionStorage.getItem('adminToken') || '';
@@ -158,8 +171,8 @@ function textoHoras(resumen) {
     const partes = [];
     const sobran = Object.entries(resumen?.horas_sobrantes || {}).filter(([, h]) => h > 0);
     const faltan = Object.entries(resumen?.horas_que_faltan || {}).filter(([, h]) => h > 0);
-    if (sobran.length) partes.push(`Sobran: ${sobran.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}`);
-    if (faltan.length) partes.push(`Faltan: ${faltan.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}`);
+    if (sobran.length) partes.push(`Por debajo de su contrato: ${sobran.map(([n, h]) => `${esc(n)} ${String(h).replace('.', ',')} h`).join(', ')}`);
+    if (faltan.length) partes.push(`Para extras: ${faltan.map(([n, h]) => `${esc(n)} ${String(h).replace('.', ',')} h`).join(', ')}`);
     return partes.join(' · ') || 'Horas cuadradas con los contratos.';
 }
 
@@ -199,6 +212,11 @@ function pintar(h) {
         esc(v.texto),
         [v.mensaje ? `«${esc(v.mensaje)}»` : '', [v.problema, ...(v.avisos || [])].filter(Boolean).map((a) => `<span class="rojo-t">⚠ ${esc(a)}</span>`).join(' · ') || 'Cumple las reglas.'].filter(Boolean).join(' · '),
         `${v.problema ? '' : `<button class="verde" data-accion="vacas-si" data-id="${v.id}">Aprobar</button>`}<button class="rojo" data-accion="vacas-no" data-id="${v.id}">Rechazar</button>`))));
+
+    const POR_QUE = { no: 'Ha dicho que no: su bolsa no se toca. Háblalo en persona.', sin_horas: 'No le llega la bolsa: no se le ha preguntado ni se le resta nada.', pendiente: 'Lleva tres días sin contestar. Mientras, no se le resta nada.' };
+    bloques.push(tarjeta('Horas de contrato por hablar', (h.bolsa || []).map((p) => item(
+        `${esc(p.empleado)} · le faltan ${String(p.horas).replace('.', ',')} h la semana del ${ddmm(p.lunes)}`, `${esc(p.nota)} ${POR_QUE[p.estado] || ''}`,
+        `<button class="gris" data-accion="visto" data-tipo="bolsa" data-ref="${p.id}-${esc(p.estado)}">Visto</button>`))));
 
     bloques.push(tarjeta('Horarios por validar', h.semanas.map((s) => item(
         `Semana del ${ddmm(s.lunes)}${s.centro ? ` · ${esc(s.centro)}` : ''}`, textoHoras(s.resumen),
@@ -447,6 +465,7 @@ cargar();
 prepararAvisos().catch(() => {});
 prepararAjustesAvisos().catch(() => {});
 prepararCuentas().catch(() => {});
+pintarPersonal().catch(() => {});
 latir();
 setInterval(latir, 5 * 60 * 1000);
 setInterval(cargar, 2 * 60 * 1000);

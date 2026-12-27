@@ -104,5 +104,62 @@
         const texto = [...boton.childNodes].reverse().find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
         if (texto) texto.textContent = ' Mi semana ';
     }
+    /** Le salen menos horas por lo que pidió: ¿salen de su bolsa? Decide la persona; si no contesta, no se resta nada. */
+    function preguntar(p) {
+        const n = (x) => String(x).replace('.', ',');
+        const dia = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric' });
+        const sec = document.createElement('section');
+        sec.className = 'mi-dia';
+        sec.dataset.pregunta = p.id;
+        sec.style.cssText = 'border:2px solid #2563eb;margin-top:14px';
+        sec.innerHTML = `<div class="mi-dia-cab"><span>Tu bolsa de horas</span></div>
+            <p style="margin:8px 0 4px;font-size:17px;font-weight:700;line-height:1.35;color:#111827">Semana del ${Number(p.lunes.slice(8))}/${p.lunes.slice(5, 7)}: te salen ${n(p.hechas)} h de ${n(p.objetivo)}</p>
+            <p style="margin:0 0 12px;font-size:15px;line-height:1.45;color:#374151">Es por lo que pediste (${esc(lista(p.dias.map(dia)))}). ¿Restamos esas ${n(p.horas)} h de tu bolsa? Tienes ${n(p.tiene)} h y te quedarían ${n(p.quedarian)}.</p>
+            <div style="display:flex;gap:10px"><button type="button" data-si style="flex:1;min-height:48px;border:0;border-radius:12px;background:#2563eb;color:#fff;font-size:16px;font-weight:700;text-transform:none;letter-spacing:0">Sí, restarlas</button>
+            <button type="button" data-no style="flex:1;min-height:48px;border:2px solid #d1d5db;border-radius:12px;background:#fff;color:#111827;font-size:16px;font-weight:700;text-transform:none;letter-spacing:0">No</button></div>`;
+        sec.addEventListener('click', async (e) => {
+            const b = e.target.closest('button');
+            if (!b) return;
+            const acepta = b.hasAttribute('data-si');
+            sec.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+            let r = null; let datos = {};
+            try {
+                r = await fetch('/api/horarios?modulo=personal&accion=bolsa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: p.id, acepta }) });
+                datos = await r.json();
+            } catch { /* sin conexión */ }
+            const texto = !r?.ok ? (datos.error || 'No se ha podido enviar. Prueba otra vez.')
+                : acepta ? `Hecho: se restan ${n(p.horas)} h. Te quedan ${n(datos.quedan)} h en la bolsa.` : 'Vale, tu bolsa no se toca. Gerencia lo verá y lo hablará contigo.';
+            const aviso = sec.querySelector('[data-aviso]') || sec.appendChild(document.createElement('p'));
+            aviso.dataset.aviso = '';
+            aviso.setAttribute('role', 'status');
+            aviso.style.cssText = `margin:10px 0 0;font-size:15px;font-weight:600;color:${r?.ok ? '#065f46' : '#b91c1c'}`;
+            aviso.textContent = texto;
+            if (r?.ok) sec.querySelector('div:last-of-type').remove();
+            else sec.querySelectorAll('button').forEach((x) => { x.disabled = false; });
+        });
+        // Debajo de los botones de fichar, como «Te falta».
+        const accesos = document.querySelector('.accesos');
+        if (accesos) accesos.before(sec); else caja.after(sec);
+    }
+
+    /** Lo que le falta por hacer (elegir vacaciones, meter festivos…), con su plazo. Los avisos no llegan a todos los móviles; esto sí. */
+    async function pintarPendiente() {
+        const r = await fetch('/api/horarios?modulo=personal', { cache: 'no-store' });
+        const d = r.ok ? await r.json() : null;
+        (d?.preguntas || []).forEach(preguntar);
+        if (!d?.pendiente?.length) return;
+        const fecha = (f) => new Date(`${f}T12:00:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+        const sec = document.createElement('section');
+        sec.className = 'mi-dia';
+        sec.id = 'miPendiente';
+        sec.style.cssText = 'border:2px solid #f59e0b';
+        sec.innerHTML = `<div class="mi-dia-cab"><span>Te falta</span></div>${d.pendiente.map((p) => `<a href="${esc(p.url)}" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0 3px;color:#111827;text-decoration:none">
+            <span><b style="font-size:16px;line-height:1.3">${esc(p.texto)}</b><span style="display:block;font-size:14px;color:${p.vencido ? '#b91c1c' : '#92400e'}">${p.vencido ? 'Se ha pasado el plazo' : `Hasta el ${esc(fecha(p.limite))}`}</span></span><b style="font-size:20px;color:#92400e">›</b></a>`).join('')}`;
+        // Debajo de los botones de fichar: que nunca los empuje fuera de la pantalla.
+        const accesos = document.querySelector('.accesos');
+        if (accesos) { sec.style.marginTop = '14px'; accesos.before(sec); } else caja.after(sec);
+    }
+
     pintar();
+    pintarPendiente().catch(() => { /* sin conexión: ya saldrá */ });
 })();

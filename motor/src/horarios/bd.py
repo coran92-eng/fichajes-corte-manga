@@ -26,6 +26,7 @@ from .modelo import (
     N_FRANJAS, Ausencia, Cuadrante, DatosSemana, DiaEspecial, Disponibilidad, Historial, Hueco, Peticion, Refuerzo,
     Restriccion, Trabajador, Turno, franja_a_hora,
 )
+from .motivos import motivos_de_horas
 from .validador import MAX_SEMANA, horas_objetivo, validar
 
 
@@ -373,7 +374,7 @@ def _restricciones(bd: Bd, centro: str, lunes: date, domingo: date, ids: dict[st
         filas = []
     return tuple(
         Restriccion(ids[_norm(r["empleado"])], date.fromisoformat(r["fecha"]), r["tipo"],
-                    None if r["tipo"] == "dia" else time.fromisoformat(r["hora"]))
+                    None if r["tipo"] == "dia" else time.fromisoformat(r["hora"]), bool(r.get("de_su_parte")))
         for r in filas
         if _norm(r["empleado"]) in ids and (r["tipo"] == "dia" or (r["tipo"] in ("desde", "antes") and r["hora"])))
 
@@ -560,6 +561,11 @@ def guardar_resultado_bd(bd: Bd, centro: str, lunes: date, resultado, datos: Dat
     completa = replace(resultado, incidencias=[],
                        cuadrante=replace(resultado.cuadrante, turnos=fijos + tuple(nuevos)))
     resumen = resumen_resultado(completa, replace(datos, fijos=fijos), conflictos) | (extra_resumen or {})
+    # A quién le faltan horas de contrato y por qué. Si esto falla, el horario se guarda igual.
+    try:
+        resumen["horas_motivo"] = motivos_de_horas(replace(datos, fijos=fijos), resumen["horas_sobrantes"])
+    except Exception as e:
+        print("motivos de las horas que faltan:", e)
     sentencias.append((
         "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado, resumen, actualizado_en)"
         " VALUES (?, ?, 0, 0, 'generada', ?, ?) ON CONFLICT (centro, lunes) DO UPDATE SET estado = 'generada',"

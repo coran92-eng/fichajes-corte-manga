@@ -77,6 +77,26 @@ const OFICIALES = {
     ['2027-12-08', 'Inmaculada'], ['2027-12-25', 'Navidad'],
   ],
 };
+/**
+ * Festivos «fuertes» del local y sus vísperas entre dos fechas: los días que cubre la plantilla (Coran, 10 dic
+ * 2026), como en el generador (motor/src/horarios/calendario.py, dias_fuertes). [{ fecha, vispera }]. El 1 de
+ * enero cuenta aunque aún no estén cargados los festivos de ese año: si no, el 31 de diciembre se escapaba.
+ */
+export async function diasFuertes(db, centro, desde, hasta) {
+  const fin = sumar(hasta, 1);
+  const rs = (await db.execute({ sql: 'SELECT * FROM horario_festivos WHERE fecha >= ? AND fecha <= ?', args: [desde, fin] })).rows;
+  const delLocal = (f) => { const l = String(f.centros || '').split(',').map(norm).filter(Boolean); return !l.length || l.includes(norm(centro)); };
+  const festivos = new Set(rs.filter((f) => delLocal(f) && norm(f.modo || 'fuerte') !== 'normal').map((f) => String(f.fecha)));
+  const res = [];
+  for (let f = desde; f <= fin; f = sumar(f, 1)) if (f.endsWith('-01-01') && !rs.some((x) => x.fecha === f)) festivos.add(f);
+  for (let f = desde; f <= hasta; f = sumar(f, 1)) {
+    const dia = new Date(utc(f)).getUTCDay();
+    if (festivos.has(f)) res.push({ fecha: f, vispera: false });
+    else if (dia >= 1 && dia <= 5 && festivos.has(sumar(f, 1))) res.push({ fecha: f, vispera: true });
+  }
+  return res;
+}
+
 const ciudadDe = (centro) => (/madrid|mdr/i.test(centro) ? 'MAD' : 'BCN');
 
 export async function prepararBolsa(db) {
@@ -222,6 +242,7 @@ async function datosDeBolsas(db, nombres, ahora) {
     movimientos: porPersona(await filas('SELECT id, empleado, fecha, horas, tipo, nota FROM festivos_movimientos ORDER BY id')),
     declaraciones: porPersona(await filas('SELECT * FROM festivos_declaraciones ORDER BY fecha, id')),
     origenes: porPersona(await filas('SELECT empleado, fecha, origen FROM festivos_origen')),
+    sinFestivos: porPersona(await filas('SELECT empleado FROM personal_sin_festivos').catch(sinTabla)),
     contados: hoy < FESTIVOS_SOLOS_DESDE ? new Map()
       : await diasContados(db, { desde: FESTIVOS_SOLOS_DESDE, hasta: hoy, ahora, ...(nombres.length === 1 ? { nombre: nombres[0] } : {}) }),
     ausencias: porPersona(await filas('SELECT id, empleado, desde, hasta, tipo, horas_dia FROM horario_ausencias ORDER BY desde')),
@@ -344,7 +365,7 @@ function calcularBolsa(datos, nombre, hoy) {
     consumido_h: r2(-hechos.filter((m) => m.horas < 0).reduce((n, m) => n + m.horas, 0)),
     saldo_h: saldo, planificado_h: planificado, saldo_tras_planificado_h: r2(saldo - planificado),
     horas_dia_contrato: r2((Number(ficha?.horas_contrato) || 40) / 5),
-    movimientos, declaraciones, festivos_declarables, festivos_generados,
+    movimientos, declaraciones, festivos_declarables, festivos_generados, sin_festivos_por_meter: datos.sinFestivos.has(k),
     sin_origen_h: r2(movimientos.reduce((n, m) => n + (m.sin_origen_h || 0), 0)),
   };
 }
@@ -521,6 +542,8 @@ export async function declararFestivos(db, nombre, lineas, deps = {}, ahora = Da
     aceptadas++;
   }
   if (aceptadas) {
+    // Había dicho que no le quedaba ninguno: ya no.
+    await db.execute({ sql: 'DELETE FROM personal_sin_festivos WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', args: [b.nombre] }).catch(() => {});
     await avisarGerencia(db, {
       nivel: 'resumen', tipo: 'festivos_declarados', centro: b.centro, url: `/persona.html?nombre=${encodeURIComponent(b.nombre)}`,
       titulo: `${b.nombre} ha declarado horas de festivos`, texto: `${aceptadas} ${aceptadas === 1 ? 'día' : 'días'} para revisar en su ficha.`,

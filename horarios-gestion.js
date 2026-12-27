@@ -197,15 +197,24 @@ function tablaHoras(res) {
     const fichaDe = (n) => fichas.find((f) => f.empleado.trim().toLowerCase() === n.trim().toLowerCase());
     return `<table><tr><th>Persona</th><th>Horas</th><th>Contrato</th></tr>${nombres.map((n) => {
         const f = fichaDe(n);
-        return `<tr><td>${esc(n)}</td><td>${horas[n]} h</td><td>${f ? `${f.horas_contrato} h${f.horas_max ? ` (hasta ${f.horas_max})` : ''}` : ''}</td></tr>`;
+        return `<tr><td>${esc(n)}</td><td>${hh(horas[n])} h</td><td>${f ? `${f.horas_contrato} h${f.horas_max ? ` (hasta ${f.horas_max})` : ''}${res.horas_le_tocan?.[n] !== undefined ? `<br><span class="sub">esta semana le tocan ${hh(res.horas_le_tocan[n])}</span>` : ''}` : ''}</td></tr>`;
     }).join('')}</table>`;
 }
 
-function informe(res) {
+const PREGUNTA = { pendiente: 'Se le ha preguntado si salen de su bolsa: aún no contesta.', si: 'Ha dicho que sí: salen de su bolsa.', no: 'Ha dicho que no: su bolsa no se toca. Háblalo en persona.',
+    sin_horas: 'No le llega la bolsa: no se le ha preguntado ni se le resta nada.' };
+const hh = (x) => String(x).replace('.', ',');
+/** A quién le faltan horas de contrato, por qué y qué lo arregla (Coran, 26 dic 2026). */
+function faltanDeContrato(xs, publicada) {
+    if (!xs?.length) return '';
+    return `<div class="aviso warn"><b>Por debajo de su contrato:</b><ul style="margin:6px 0 0 18px">${xs.map((x) => `<li style="margin-bottom:6px"><b>${esc(x.empleado)}: ${hh(x.hechas)} h de ${hh(x.objetivo)}.</b> ${
+        esc(PREGUNTA[x.pregunta] || (publicada ? String(x.motivo).replace(/ (Al publicar|Se arregla si) .*$/, '').replace('vuelve a generar la semana o ponle', 'ponle') : x.motivo))}</li>`).join('')}</ul></div>`;
+}
+
+function informe(res, faltanHoras, publicada) {
     if (!res || !Object.keys(res).length) return '<div class="sub">Aún no se ha generado.</div>';
     if (res.error) return `<div class="aviso error">No se pudo generar: ${esc(res.error)}</div>`;
     const faltan = Object.entries(res.horas_que_faltan || {});
-    const sobran = Object.entries(res.horas_sobrantes || {});
     const podrian = res.podrian_hacerlas || [];
     const partes = [];
     partes.push(faltan.length
@@ -218,7 +227,7 @@ function informe(res) {
         partes.push(`<div class="aviso info"><b>Horas de más:</b> ${deMas.map(([n, x]) => `${esc(n)} ${x.horas} h (${esc(x.tipo)})`).join(', ')}. Se ofrecieron ellos; se pagan aparte.${
             Object.keys(anio).length ? `<br>Extraordinarias en el año, con esta semana: ${Object.entries(anio).map(([n, x]) => `${esc(n)} ${x.horas} de ${x.tope} h`).join(', ')}.` : ''}</div>`);
     }
-    if (sobran.length) partes.push(`<div class="aviso warn"><b>Les sobran horas de contrato:</b> ${sobran.map(([n, h]) => `${esc(n)} ${h} h`).join(', ')}. Para ajustar su jornada, habla con ellos.</div>`);
+    partes.push(faltanDeContrato(faltanHoras, publicada));
     if ((res.incidencias || []).length) partes.push(`<div class="aviso error"><b>${res.incidencias.length} reglas sin cumplir</b> — revísalo antes de validar:<br>${res.incidencias.map((i) => `${esc(i.codigo)} ${esc(i.empleado || '')} ${i.fecha ? ddmm(i.fecha) : ''} ${esc(i.detalle || '')}`).join('<br>')}</div>`);
     if ((res.conflictos || []).length) partes.push(`<div class="aviso info">Turnos que ya estaban puestos a mano y se han respetado: ${res.conflictos.map(esc).join('; ')}.</div>`);
     partes.push(tablaHoras(res));
@@ -227,7 +236,7 @@ function informe(res) {
 
 async function verSemana(lunes) {
     const r = await api('GET', { que: 'semana', lunes });
-    const { semana, peticiones = [], huecos = [], dias = [], horasMas = [], sinPublicar } = r.datos;
+    const { semana, peticiones = [], huecos = [], dias = [], horasMas = [], faltanHoras = [], sinPublicar } = r.datos;
     const especiales = dias.filter((d) => d.clase);
     const div = document.getElementById('detalleSemana');
     div.classList.remove('hidden');
@@ -240,7 +249,7 @@ async function verSemana(lunes) {
             ? `<table>${especiales.map((d) => `<tr><td>${diaSemana(d.fecha)}</td><td><b>${esc(d.texto)}</b></td><td>${esc(d.detalle || 'como su día')}</td></tr>`).join('')}</table>
                <p class="sub" style="margin-top:6px">Así lo cubre el generador. Si quieres más gente un día, ponle un refuerzo en Festivos → Días especiales y vuelve a generar.</p>`
             : '<div class="sub">Ninguno esta semana: cada día con su gente de siempre.</div>'}</div>
-        <div class="bloque"><h3>Informe de horas</h3>${informe(semana?.resumen)}</div>
+        <div class="bloque"><h3>Informe de horas</h3>${informe(semana?.resumen, faltanHoras, semana?.estado === 'publicada')}</div>
         <div class="bloque"><h3>Turnos para extras</h3>${huecos.length ? `<table><tr><th>Día</th><th>Área</th><th>Horario</th><th>Quién lo cubre</th></tr>
             ${huecos.map((h) => `<tr><td>${diaSemana(h.fecha)}</td><td>${esc(h.area)}</td><td>${esc(h.inicio)}–${esc(h.fin)}</td>
             <td><input type="text" value="${esc(h.quien)}" data-hueco="${h.id}" placeholder="Nombre del extra"></td></tr>`).join('')}</table>` : '<div class="sub">Ninguno.</div>'}</div>
@@ -432,7 +441,7 @@ async function cargarRestricciones() {
     document.getElementById('tablaRestricciones').innerHTML = lista.length
         ? '<tr><th>Persona</th><th>Día</th><th>No puede</th><th>Nota</th><th></th></tr>' + lista.map((x) => `<tr><td>${esc(x.empleado)}</td>
             <td>${new Date(`${x.fecha}T12:00:00Z`).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}</td>
-            <td>${que(x)}<br><label style="display:inline-flex;gap:4px;align-items:center;font-size:12px"><input type="checkbox" data-suya="${x.id}" ${Number(x.de_su_parte) ? 'checked' : ''}> La pidió él (bolsa)</label></td><td>${esc(x.nota)}</td><td><button class="rojo" type="button" data-borrar-restriccion="${x.id}">Quitar</button></td></tr>`).join('')
+            <td>${que(x)}<br><label style="display:inline-flex;gap:4px;align-items:center;font-size:12px"><input type="checkbox" data-suya="${x.id}" ${Number(x.de_su_parte) ? 'checked' : ''}> La pidió él (se le pregunta)</label></td><td>${esc(x.nota)}</td><td><button class="rojo" type="button" data-borrar-restriccion="${x.id}">Quitar</button></td></tr>`).join('')
         : '<tr><td class="sub">No hay restricciones marcadas.</td></tr>';
     document.querySelectorAll('[data-suya]').forEach((c) => c.addEventListener('change', async () => {
         const r2 = await api('PUT', { que: 'restriccion', id: c.dataset.suya }, { de_su_parte: c.checked }, { salirSiNoAutorizado: false });
@@ -456,7 +465,12 @@ function enviarFormulario(boton, que, leer, alTerminar) {
         const cuerpo = leer();
         if (!cuerpo) return;
         e.target.disabled = true;
-        const r = await api(['ausencia', 'restriccion'].includes(que) ? 'POST' : 'PUT', { que }, cuerpo, { salirSiNoAutorizado: false });
+        const enviar = (c) => api(['ausencia', 'restriccion'].includes(que) ? 'POST' : 'PUT', { que }, c, { salirSiNoAutorizado: false });
+        let r = await enviar(cuerpo);
+        if (r.datos.requiere_confirmacion) {
+            if (confirm(`${r.datos.avisos.join('\n')}\n\nLa norma es que no libren dos a la vez. ¿Lo apunto igualmente?`)) r = await enviar({ ...cuerpo, confirmar: true });
+            else { e.target.disabled = false; toast('No se ha apuntado.'); return; }
+        }
         e.target.disabled = false;
         // Las restricciones enseñan sus avisos en su propia caja (son largos para un aviso flotante).
         const largo = que === 'restriccion';

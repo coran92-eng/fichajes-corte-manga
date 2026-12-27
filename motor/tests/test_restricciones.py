@@ -73,9 +73,10 @@ def test_se_leen_de_la_base_de_la_app(tmp_path):
     bd.ejecutar(fila, ("Corte de Manga", GENTE["solo_sala"], "2027-01-12", "dia", ""))
     bd.ejecutar(fila, ("Corte de Manga", GENTE["solo_sala"], "2027-01-19", "dia", ""))           # otra semana
     bd.ejecutar(fila, ("La Sastreria BCN", GENTE["solo_sala"], "2027-01-13", "dia", ""))         # otro local
+    bd.ejecutar("UPDATE horario_restricciones SET de_su_parte = 1 WHERE fecha = '2027-01-17'")
     datos = cargar_datos_bd(bd, "Corte de Manga", lunes, DATOS / "dotacion.json")
     assert set(datos.restricciones) == {
-        Restriccion(GENTE["mixto"], date(2027, 1, 17), "desde", time(15, 0)),
+        Restriccion(GENTE["mixto"], date(2027, 1, 17), "desde", time(15, 0), True),
         Restriccion(GENTE["solo_sala"], date(2027, 1, 12), "dia"),
     }
 

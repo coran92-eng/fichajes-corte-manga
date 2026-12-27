@@ -129,7 +129,8 @@ def test_preferencias_habituales_y_informe_en_el_resumen(bd):
     paola = next(t for t in datos.trabajadores if t.id == GENTE["solo_sala"])
     assert dict(paola.preferencias_dia) == {1: "tarde", 2: "librar"}
     resumen = guardar_resultado_bd(bd, CENTRO, LUNES, generar(datos, limite_segundos=10), datos)
-    assert {"horas_que_faltan", "podrian_hacerlas", "horas_sobrantes"} <= set(resumen)
+    assert {"horas_que_faltan", "podrian_hacerlas", "horas_sobrantes", "horas_le_tocan"} <= set(resumen)
+    assert set(resumen["horas_motivo"]) == set(resumen["horas_sobrantes"])   # de cada uno, por qué
 
 
 def test_los_festivos_de_otro_local_no_cuentan(bd):

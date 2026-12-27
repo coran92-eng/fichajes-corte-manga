@@ -7,6 +7,8 @@ const num = (x) => (Math.round(x * 10) / 10).toLocaleString('es-ES', { maximumFr
 const conSigno = (x) => `${x > 0 ? '+' : ''}${num(x)}`;
 
 let mes = (() => {
+    const pedido = new URLSearchParams(location.search).get('mes');
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(pedido || '')) return pedido;
     const hoy = new Date();
     // Los primeros días del mes lo normal es cerrar el anterior.
     if (hoy.getDate() <= 5) hoy.setMonth(hoy.getMonth() - 1);

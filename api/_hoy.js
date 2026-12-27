@@ -19,6 +19,7 @@
 import { turnosSinCerrar } from "./_turnos-sin-cerrar.js";
 import { prepararAvisos, GERENCIA } from './_avisos.js';
 import { cambiosPorAprobar } from './_cambios.js';
+import { preguntasParaGerencia } from './_restricciones-bolsa.js';
 import { vacacionesPorAprobar } from './_vacaciones-equipo.js';
 import { declaracionesPorRevisar } from './_festivos.js';
 import { propinasPorValidar } from './_propinas.js';
@@ -145,6 +146,11 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
   }
   let declaraciones = [];
   try { declaraciones = await declaracionesPorRevisar(db); } catch { /* sin tabla todavía */ }
+  // Horas que faltan por lo que pidió alguien y no salen de su bolsa: dijo que no, no contesta o no le llega.
+  let bolsa = [];
+  if (gerencia) {
+    try { bolsa = await preguntasParaGerencia(db, ahora); } catch (e) { console.error('Preguntas de la bolsa:', e); }
+  }
   let propinas = [];
   try { propinas = await propinasPorValidar(db); } catch { /* sin tabla todavía */ }
 
@@ -159,7 +165,7 @@ export async function verHoy(db, ahora = Date.now(), { locales = [], destinoPush
     sinConexion: mio(sinConexion),
     correcciones: mio(correcciones), semanas: mio(semanas), horariosManuales: mio(horariosManuales), sinCerrar: mio(sinCerrar),
     cajas: mio(cajas), incidencias: mio(incidencias), tareas: mio(tareas), paraRevisar: mio(paraRevisar),
-    horasRaras: mio(horasRaras), cambios: mio(cambios), vacaciones: mio(vacaciones), declaraciones: mio(declaraciones), propinas: mio(propinas),
+    horasRaras: mio(horasRaras), cambios: mio(cambios), vacaciones: mio(vacaciones), declaraciones: mio(declaraciones), bolsa: mio(bolsa), propinas: mio(propinas),
   };
   const dentroVista = mios.size ? Object.fromEntries(Object.entries(dentro).filter(([c]) => mios.has(String(c).trim().toLowerCase()))) : dentro;
   const pendientes = Object.values(vista).reduce((n, l) => n + l.length, 0);

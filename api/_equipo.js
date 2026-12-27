@@ -8,6 +8,7 @@ import { fechaMadrid } from './_reloj.js';
 import { horasDelMes } from './_nominas.js';
 import { saldoDe, saldosDelAnio } from './_vacaciones.js';
 import { bolsasDelCentro } from './_festivos.js';
+import { contratoDe } from './_personal.js';
 
 const DIA = 86400_000;
 const norm = (s) => String(s || '').trim().toLowerCase();
@@ -44,6 +45,7 @@ export async function fichaPersona(db, nombre, ahora = Date.now()) {
       produccion: !!Number(ficha.produccion), puede_abrir: !!Number(ficha.puede_abrir), puede_cerrar: !!Number(ficha.puede_cerrar),
       turno_fijo: ficha.turno_fijo, preferencia: ficha.preferencia, alta: ficha.alta, baja: ficha.baja, activo: !!Number(ficha.activo),
     } : null,
+    contrato: await contratoDe(db, e.nombre),
     mes: filaMes ? { mes, ...filaMes } : null,
     saldo, ausencias, proximos, correcciones_pendientes: correcciones,
   };

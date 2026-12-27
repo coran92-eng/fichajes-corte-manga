@@ -123,8 +123,10 @@ test('bolsa: semana a caballo de dos años con vacaciones en miércoles', async 
     args: [CM],
   });
   const deps = { ahora: () => AHORA, enviarPush: async () => ({ enviados: 0 }) };
-  assert.deepEqual(await bolsaPorRestricciones(db, { centro: CM, lunes }, deps), [{ empleado: 'Berto', horas: -2.5 }]);
-  const m = (await db.execute("SELECT fecha, horas, nota FROM festivos_movimientos WHERE empleado = 'Berto'")).rows[0];
+  await prepararBolsa(db);
+  await db.execute("INSERT INTO festivos_bolsa_inicio (empleado, inicio, saldo_inicial_h) VALUES ('Berto', '2026-01-01', 10)");
+  assert.deepEqual(await bolsaPorRestricciones(db, { centro: CM, lunes }, deps), [{ empleado: 'Berto', horas: 0, pregunta: 'pendiente', faltan: 2.5, tiene: 10 }]);
+  const m = (await db.execute("SELECT fecha, horas, nota FROM bolsa_preguntas WHERE empleado = 'Berto'")).rows[0];
   assert.equal(m.fecha, '2027-01-02');
   assert.match(m.nota, /^Semana del 28\/12: 32 h de 34,5 .*sáb 2: no puede en todo el día/);
   assert.deepEqual(await bolsaPorRestricciones(db, { centro: CM, lunes }, deps), [], 'volver a calcular no duplica');

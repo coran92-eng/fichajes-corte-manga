@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/icono.svg" type="image/svg+xml">
+    <script src="/api-cliente.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#203828">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="/icono-180.png">
+    <title>Personal · Gerencia</title>
+    <script src="auth-cliente.js"></script>
+    <script>exigirSesion('login.html');</script>
+    <script src="/nav-gerencia.js" defer></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f3f4f6; min-height: 100dvh; padding: 16px; color: #1f2937; }
+        main { max-width: 760px; margin: 0 auto; }
+        h1 { font-size: 24px; margin-bottom: 2px; }
+        .sub { color: #6b7280; font-size: 14px; line-height: 1.4; }
+        h2 { font-size: 15px; margin: 20px 2px 8px; color: #374151; }
+        .card { background: #fff; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .card h3 { font-size: 16px; line-height: 1.3; }
+        .card > p, .det p { font-size: 14px; color: #4b5563; line-height: 1.45; margin-top: 5px; }
+        .plazo { display: inline-block; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 700; margin-bottom: 7px; background: #e5e7eb; color: #374151; }
+        .plazo.pronto { background: #fef3c7; color: #92400e; }
+        .plazo.ya { background: #fee2e2; color: #991b1b; }
+        .barra { height: 8px; border-radius: 9px; background: #e5e7eb; margin: 12px 0 6px; overflow: hidden; }
+        .barra i { display: block; height: 100%; background: #059669; }
+        .pasos { list-style: none; margin-top: 10px; }
+        .pasos li { display: flex; gap: 9px; align-items: center; padding: 7px 0; border-top: 1px solid #f3f4f6; font-size: 14px; }
+        .pasos .m { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #d1d5db; font-size: 12px; line-height: 16px; text-align: center; color: #fff; }
+        .pasos .m.si { background: #059669; border-color: #059669; }
+        .pasos .m.punto { border: none; background: none; color: #6b7280; }
+        .pasos .t { flex: 1; min-width: 0; }
+        .pasos .t small { display: block; color: #92400e; font-weight: 600; }
+        .acciones { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 12px; }
+        button, .boton { font: inherit; font-size: 13px; font-weight: 600; border: none; border-radius: 8px; cursor: pointer; padding: 9px 12px; text-decoration: none; display: inline-block; }
+        .azul { background: #2563eb; color: #fff; } .gris { background: #e5e7eb; color: #1f2937; } .verde { background: #059669; color: #fff; }
+        .mini { padding: 5px 9px; font-size: 12px; flex: none; }
+        .enlace { background: none; color: #2563eb; padding: 6px 0; }
+        button:disabled { opacity: .5; cursor: default; }
+        .personas { margin-top: 10px; font-size: 14px; }
+        .personas div { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid #f3f4f6; }
+        .personas small { display: block; color: #6b7280; font-size: 12.5px; }
+        .personas small.ojo { color: #b91c1c; font-weight: 600; }
+        details > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #2563eb; margin-top: 10px; }
+        .filas { padding: 4px 16px; }
+        .filas details { border-top: 1px solid #f0f1f3; }
+        .filas details:first-child { border-top: none; }
+        .filas summary { list-style: none; display: flex; justify-content: space-between; gap: 10px; align-items: baseline; padding: 11px 0; margin: 0; color: #1f2937; font-size: 14px; }
+        .filas summary::-webkit-details-marker { display: none; }
+        .filas summary em { font-style: normal; font-weight: 700; white-space: nowrap; font-size: 13px; }
+        .det { padding-bottom: 13px; }
+        .det p { margin-top: 0; }
+        .card > p.nota, .det p.nota { font-size: 12.5px; color: #6b7280; margin-top: 9px; line-height: 1.4; }
+        .vacio { text-align: center; padding: 26px 16px; }
+        .hidden { display: none !important; }
+        #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px;
+            font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; z-index: 100; }
+        #toast.visible { opacity: 1; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Personal</h1>
+    <p class="sub">Lo que toca hacer con el equipo, por orden de fecha. Te aviso los lunes y cuando algo va a vencer.</p>
+    <div id="lista"><div class="card vacio sub" style="margin-top:16px">Cargando…</div></div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/personal.js"></script>
+<script src="/sw-update.js"></script>
+</body>
+</html>
