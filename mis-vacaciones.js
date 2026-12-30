@@ -84,7 +84,7 @@ function pintar() {
             : `<button class="gris" data-cambiar="${datos.mias.indexOf(m)}">Cambiar</button><button class="rojo" data-quitar="${datos.mias.indexOf(m)}">Quitar</button>`}</div></div>`).join('')
         : `<div class="vacio">Aún no tienes nada cogido en ${anio}.</div>`;
 
-    $('desdeCuando').textContent = `Con un mes de antelación: desde el ${corta(datos.minimo)}.`;
+    $('desdeCuando').textContent = `Con un mes de antelación: desde el ${corta(datos.minimo)}. ${SIN_LIBRAR}`;
     const libres = semanas.filter((x) => x.estado === 'libre');
     $('calTitulo').textContent = origen ? 'Elige la semana nueva' : `Semanas libres: ${libres.length}`;
     $('verLibres').setAttribute('aria-pressed', String(soloLibres));
@@ -104,11 +104,13 @@ function pintar() {
 }
 const max = (a, b) => (a > b ? a : b);
 const min = (a, b) => (a < b ? a : b);
+/** Coran, 30 dic 2026. El servidor lo comprueba (api/_horarios-reglas.js). */
+const SIN_LIBRAR = 'El 24, 25 y 31 de diciembre y el 1 de enero no se pueden pedir.';
 /** Una semana en «Todas»: libre para tocar, tuya, o cogida y por quién. */
 function filaSemana(s) {
     // Quien no ocupa la semana entera sale con sus días: se ve por qué no se puede.
     const nombres = juntos(s.quien.filter((q) => !q.mio)).map((q) => q.quien + (q.desde > s.desde || q.hasta < s.hasta ? ` (${tramoCorto(q, s)})` : '') + (q.pendiente ? ', pedida' : ''));
-    const texto = s.estado === 'libre' ? (origen ? 'Cambiar aquí' : 'Coger') : s.estado === 'mia' ? (s.quien.some((q) => q.pendiente) ? 'Pedida' : 'Tuya') : nombres.join(' · ');
+    const texto = s.estado === 'libre' ? (origen ? 'Cambiar aquí' : 'Coger') : s.estado === 'mia' ? (s.quien.some((q) => q.pendiente) ? 'Pedida' : 'Tuya') : s.estado === 'cerrada' ? 'No se puede pedir' : nombres.join(' · ');
     const dentro = `<span>${esc(semanaCorta(s.desde, s.hasta))}</span><small>${esc(texto)}</small>`;
     return s.estado === 'libre' ? `<button class="sem libre" type="button" data-semana="${s.desde}|${s.hasta}">${dentro}</button>` : `<div class="sem ${s.estado}">${dentro}</div>`;
 }
@@ -214,7 +216,7 @@ $('contenido').addEventListener('click', async (e) => {
     if (b.id === 'btnSueltos') {
         origen = null; pintar();
         const { sueltos, sueltos_total: total } = datos.anios.find((a) => a.anio === anio).saldo;
-        return abrir({ titulo: 'Coger días sueltos', sub: `De los ${total} días sueltos de ${anio} te quedan ${Math.max(0, total - sueltos)}.`, tipo: 'vacaciones', elegir: true });
+        return abrir({ titulo: 'Coger días sueltos', sub: `De los ${total} días sueltos de ${anio} te quedan ${Math.max(0, total - sueltos)}. ${SIN_LIBRAR}`, tipo: 'vacaciones', elegir: true });
     }
     if (b.id === 'btnComp') {
         origen = null; pintar();

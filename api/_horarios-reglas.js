@@ -11,6 +11,19 @@
 
 export const TIPOS_PETICION = ['libre', 'manana', 'tarde'];
 
+/**
+ * Días que no se pueden pedir libres ningún año, de ninguna forma: ni el libre de la semana, ni vacaciones, ni
+ * compensación (Coran, 30 dic 2026). No dependen de que los festivos de ese año estén cargados.
+ */
+const SIN_LIBRAR = ['12-24', '12-25', '12-31', '01-01'];
+export const TEXTO_SIN_LIBRAR = 'El 24, el 25 y el 31 de diciembre y el 1 de enero no se pueden pedir libres.';
+export const sinLibrar = (fecha) => SIN_LIBRAR.includes(String(fecha || '').slice(5, 10));
+/** ¿Hay alguno de esos días entre las dos fechas, incluidas? */
+export function pisaSinLibrar(desde, hasta) {
+  for (let f = desde; f <= hasta; f = sumarDiasIso(f, 1)) if (sinLibrar(f)) return true;
+  return false;
+}
+
 /** Plaza de cocina solo para quien es solo de cocina; los demás (sala y polivalentes), sala. */
 export function areaDePlaza(ficha) {
   const areas = String(ficha?.areas || '').split(',').map((a) => a.trim()).filter(Boolean);
@@ -51,6 +64,7 @@ export function comprobarPeticion({
   if (ausencias.some((a) => cubre(a, fecha))) return no('Ese día ya estás de vacaciones o de baja.');
   if (misPeticiones.some((p) => p.fecha === fecha)) return no('Ya tienes una petición ese día. Quítala antes.');
   if (tipo !== 'libre') return { ok: true };
+  if (sinLibrar(fecha)) return no(TEXTO_SIN_LIBRAR);
 
   if (misPeticiones.some((p) => p.tipo === 'libre')) {
     return no('Ya tienes un día libre pedido esta semana. El segundo lo pone el horario pegado a ese.');
