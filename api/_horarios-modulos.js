@@ -17,7 +17,7 @@ import {
 import { comprobarPublicacion } from './_reglas-semana.js';
 import { prepararTablaCuentas, filaACuenta } from './_cuentas.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
-import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana } from './_horarios-reglas.js';
+import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana, pideSinLibrar, sinLibrar, TEXTO_SIN_LIBRAR } from './_horarios-reglas.js';
 import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, llavesVapid } from './_push.js';
 import { atenderMotor, esDelMotor, llaveDeLaApp } from './_horarios-motor.js';
 import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
@@ -138,7 +138,8 @@ async function verMisDias(db, emp, ficha, d) {
     });
     const plazas = Number(pl.rows[0]?.plazas || 0);
     const ocupadas = Number(oc.rows[0]?.n || 0);
-    dias.push({ fecha, plazas, ocupadas, quedan: Math.max(0, plazas - ocupadas) });
+    const cerrado = sinLibrar(fecha);
+    dias.push({ fecha, plazas, ocupadas, quedan: cerrado ? 0 : Math.max(0, plazas - ocupadas), ...(cerrado ? { cerrado } : {}) });
   }
   const mias = (await db.execute({
     sql: `SELECT id, fecha, tipo FROM horario_peticiones WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))
@@ -613,8 +614,11 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     let avisos = [];
     try { avisos = await coincidenciasCon(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo }); } catch { /* sin datos */ }
     try { avisos.push(...await pedidasQuePisan(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo })); } catch { /* sin datos */ }
+    if (avisos.length) avisos.push('La norma es que no libren dos a la vez.');
+    // Una ausencia sin fecha de fin (una baja) no se mira día a día.
+    if (tipo !== 'baja' && b.hasta && pideSinLibrar({ tipo, desde: b.desde, hasta: b.hasta })) avisos.push(`${TEXTO_SIN_LIBRAR} Tú sí puedes apuntarlos.`);
     if (avisos.length && tipo !== 'baja' && b.confirmar !== true) {
-      return [409, { requiere_confirmacion: true, avisos, error: `Sin apuntar todavía. ${avisos.join(' ')} La norma es que no libren dos a la vez.` }];
+      return [409, { requiere_confirmacion: true, avisos, error: `Sin apuntar todavía. ${avisos.join(' ')}` }];
     }
     await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo, horas_dia) VALUES (?, ?, ?, ?, ?)', args: [b.empleado, b.desde, b.hasta || '', tipo, horasDia] });
     // Encima de otra de distinto tipo: vale, pero cada día cuenta una sola vez (baja, luego compensación, luego vacaciones).

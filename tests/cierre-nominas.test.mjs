@@ -139,7 +139,7 @@ test('2: cada día cuenta una vez, y la baja gana a las vacaciones', async () =>
 
 test('2: no deja apuntar dos veces lo mismo; si es de otro tipo, apunta y avisa', async () => {
   const db = await nueva([['Maikel']]);
-  const v = { empleado: 'Maikel', desde: '2026-12-20', hasta: '2026-12-31', tipo: 'vacaciones' };
+  const v = { empleado: 'Maikel', desde: '2026-12-20', hasta: '2026-12-31', tipo: 'vacaciones', confirmar: true };
   assert.equal((await gestion(db, 'POST', v)).statusCode, 200);
   const otra = await gestion(db, 'POST', { ...v, empleado: 'maikel ', desde: '2026-12-31', hasta: '2027-01-02' });
   assert.equal(otra.statusCode, 409);

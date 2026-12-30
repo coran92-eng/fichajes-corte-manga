@@ -104,6 +104,8 @@ function pintar() {
 }
 const max = (a, b) => (a > b ? a : b);
 const min = (a, b) => (a < b ? a : b);
+/** Coran, 30 dic 2026. El servidor lo comprueba (api/_horarios-reglas.js). */
+const SIN_LIBRAR = 'El 24, 25 y 31 de diciembre y el 1 de enero no se pueden pedir sueltos.';
 /** Una semana en «Todas»: libre para tocar, tuya, o cogida y por quién. */
 function filaSemana(s) {
     // Quien no ocupa la semana entera sale con sus días: se ve por qué no se puede.
@@ -214,7 +216,7 @@ $('contenido').addEventListener('click', async (e) => {
     if (b.id === 'btnSueltos') {
         origen = null; pintar();
         const { sueltos, sueltos_total: total } = datos.anios.find((a) => a.anio === anio).saldo;
-        return abrir({ titulo: 'Coger días sueltos', sub: `De los ${total} días sueltos de ${anio} te quedan ${Math.max(0, total - sueltos)}.`, tipo: 'vacaciones', elegir: true });
+        return abrir({ titulo: 'Coger días sueltos', sub: `De los ${total} días sueltos de ${anio} te quedan ${Math.max(0, total - sueltos)}. ${SIN_LIBRAR}`, tipo: 'vacaciones', elegir: true });
     }
     if (b.id === 'btnComp') {
         origen = null; pintar();

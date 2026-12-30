@@ -15,6 +15,7 @@ import { auditar } from './_tareas-lib.js';
 import { ausenciaPorDia, horasDeCompensacion, lunesDeFecha } from './_horas-ausencia.js';
 import { bolsaDe, diasFuertes } from './_festivos.js';
 import { saldoDe } from './_vacaciones.js';
+import { pideSinLibrar, TEXTO_SEMANA_ENTERA, TEXTO_SIN_LIBRAR } from './_horarios-reglas.js';
 
 const DIA = 86400_000;
 const ABIERTA = '9999-12-31';
@@ -145,6 +146,11 @@ async function comprobar(db, p, ahora, { alAprobar = false } = {}) {
     if (alAprobar && desde <= hoy) return no('Esa fecha ya ha pasado.');
     const ultimoAnio = Number(hoy.slice(0, 4)) + 1;
     if (Number(hasta.slice(0, 4)) > ultimoAnio) return no(`Todavía solo se puede pedir hasta el final de ${ultimoAnio}.`);
+    // Navidad y Año Nuevo: ni días sueltos ni compensación; en una semana entera de vacaciones, sí (Coran, 30 dic
+    // 2026). Lo pedido antes lo decide gerencia.
+    const cerrados = pideSinLibrar({ tipo, desde, hasta });
+    if (cerrados && !alAprobar) return no(`No se puede. ${TEXTO_SIN_LIBRAR}${tipo === 'vacaciones' ? ` ${TEXTO_SEMANA_ENTERA}` : ''}`);
+    if (cerrados) avisos.push(TEXTO_SIN_LIBRAR);
     const ficha = (await filas(db, 'SELECT alta, baja, horas_contrato FROM horario_fichas WHERE LOWER(TRIM(empleado)) = LOWER(TRIM(?))', [empleado]))[0];
     if ((ficha?.alta && desde < ficha.alta) || (ficha?.baja && hasta > ficha.baja)) return no('Hay días en los que no estás de alta.');
 
@@ -165,7 +171,7 @@ async function comprobar(db, p, ahora, { alAprobar = false } = {}) {
     if (turnos.length) avisos.push(`Ya tiene turnos puestos esos días (${turnos.map((t) => corta(t.fecha)).join(', ')}): quítaselos o vuelve a generar esa semana.`);
 
     // Festivos fuertes y vísperas: los cubre la plantilla, así que no se piden de compensación (Coran, 26 dic 2026).
-    if (tipo === 'compensacion') {
+    if (tipo === 'compensacion' && !cerrados) {
       const fuertes = await diasFuertes(db, centro, desde, hasta);
       if (fuertes.length) {
         const cuales = lista(fuertes.map((x) => `el ${corta(x.fecha)} es ${x.vispera ? 'víspera de festivo' : 'festivo'}`));

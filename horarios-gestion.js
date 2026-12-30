@@ -468,7 +468,7 @@ function enviarFormulario(boton, que, leer, alTerminar) {
         const enviar = (c) => api(['ausencia', 'restriccion'].includes(que) ? 'POST' : 'PUT', { que }, c, { salirSiNoAutorizado: false });
         let r = await enviar(cuerpo);
         if (r.datos.requiere_confirmacion) {
-            if (confirm(`${r.datos.avisos.join('\n')}\n\nLa norma es que no libren dos a la vez. ¿Lo apunto igualmente?`)) r = await enviar({ ...cuerpo, confirmar: true });
+            if (confirm(`${r.datos.avisos.join('\n')}\n\n¿Lo apunto igualmente?`)) r = await enviar({ ...cuerpo, confirmar: true });
             else { e.target.disabled = false; toast('No se ha apuntado.'); return; }
         }
         e.target.disabled = false;

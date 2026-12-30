@@ -133,7 +133,7 @@ async function apuntar() {
     if (!cuerpo.desde) return toast('Pon el día de inicio.');
     let r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
     if (r.datos.requiere_confirmacion) {
-        if (!confirm(`${r.datos.avisos.join('\n')}\n\nLa norma es que no libren dos a la vez. ¿Lo apunto igualmente?`)) return toast('No se ha apuntado.');
+        if (!confirm(`${r.datos.avisos.join('\n')}\n\n¿Lo apunto igualmente?`)) return toast('No se ha apuntado.');
         r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', { ...cuerpo, confirmar: true });
     }
     if (!r.ok) return toast(r.datos.error || 'No se ha podido apuntar.');

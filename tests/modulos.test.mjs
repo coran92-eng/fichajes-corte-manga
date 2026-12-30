@@ -246,3 +246,28 @@ test('Hoy: solo para responsables; «Visto» se guarda', async () => {
   const mal = await llamar(peticion({ method: 'POST', query: { modulo: 'hoy', accion: 'visto' }, headers: gerenciaH(), body: { tipo: 'otra', ref: '7' } }));
   assert.equal(mal.statusCode, 400);
 });
+
+// Coran, 30 dic 2026. Con plazas de sobra y sin los festivos de 2028 cargados: no depende de ninguna de las dos cosas.
+test('el 24, 25 y 31 de diciembre y el 1 de enero no se puede pedir libre; mañana o tarde, sí', async () => {
+  await db.execute("UPDATE horario_semanas SET estado = 'publicada'");
+  await db.execute("DELETE FROM horario_peticiones");
+  for (const lunes of ['2027-12-20', '2027-12-27']) {
+    await db.execute({ sql: "INSERT INTO horario_semanas (centro, lunes, abre_en, cierra_en, estado) VALUES (?, ?, 1000, 9000, 'abierta')", args: [CENTRO, lunes] });
+    const dias = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${lunes}T12:00:00Z`) + i * 86400000).toISOString().slice(0, 10));
+    for (const f of dias) await db.execute({ sql: "INSERT INTO horario_plazas VALUES (?, ?, 'sala', 3)", args: [CENTRO, f] });
+    const cerrados = dias.filter((f) => ['12-24', '12-25', '12-31', '01-01'].includes(f.slice(5)));
+    assert.equal(cerrados.length, 2);
+    const vista = (await llamar(peticion({ query: { modulo: 'mis-dias' }, headers: sesion('Paola', 'h1') }))).body.dias;
+    assert.deepEqual(vista.filter((x) => x.cerrado).map((x) => x.fecha), cerrados);
+    assert.ok(vista.every((x) => x.quedan === (x.cerrado ? 0 : 3)));
+    const pedir = (fecha, tipo) => llamar(peticion({ method: 'POST', query: { modulo: 'mis-dias' }, headers: sesion('Paola', 'h1'), body: { fecha, tipo } }));
+    for (const f of cerrados) {
+      const r = await pedir(f, 'libre');
+      assert.equal(r.statusCode, 409, f);
+      assert.match(r.body.error, /24, el 25 y el 31 de diciembre y el 1 de enero no se pueden pedir libres/);
+    }
+    assert.equal((await pedir(cerrados[0], 'manana')).statusCode, 201);
+    assert.equal((await pedir(dias[2], 'libre')).statusCode, 201, 'los demás días, como siempre');
+    await db.execute({ sql: "UPDATE horario_semanas SET estado = 'publicada' WHERE lunes = ?", args: [lunes] });
+  }
+});

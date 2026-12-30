@@ -102,7 +102,7 @@ function pintarSemana() {
         const habitual = TEXTO_HABITUAL[pref] ? pref : null;
         const div = document.createElement('div');
         div.className = 'dia' + (mia ? ' mio' : '');
-        const textoPlazas = d.quedan > 0 ? `Quedan ${d.quedan} ${d.quedan === 1 ? 'plaza' : 'plazas'} para librar` : 'Completo para librar';
+        const textoPlazas = d.cerrado ? 'No se puede pedir libre' : d.quedan > 0 ? `Quedan ${d.quedan} ${d.quedan === 1 ? 'plaza' : 'plazas'} para librar` : 'Completo para librar';
         div.innerHTML = `
             <div class="dia-cab">
                 <span class="dia-nombre">${nombreDia(d.fecha)}</span>

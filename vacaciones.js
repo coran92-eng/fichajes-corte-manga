@@ -227,7 +227,7 @@ async function apuntar() {
     $('btnApuntar').disabled = true;
     let r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', cuerpo);
     if (r.datos.requiere_confirmacion) {
-        if (confirm(`${r.datos.avisos.join('\n')}\n\nLa norma es que no libren dos a la vez. ¿Lo apunto igualmente?`)) r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', { ...cuerpo, confirmar: true });
+        if (confirm(`${r.datos.avisos.join('\n')}\n\n¿Lo apunto igualmente?`)) r = await api('POST', '/api/horarios?modulo=gestion&que=ausencia', { ...cuerpo, confirmar: true });
         else { $('btnApuntar').disabled = false; return toast('No se ha apuntado.'); }
     }
     $('btnApuntar').disabled = false;
