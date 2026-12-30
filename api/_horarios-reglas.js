@@ -12,15 +12,21 @@
 export const TIPOS_PETICION = ['libre', 'manana', 'tarde'];
 
 /**
- * Días que no se pueden pedir libres ningún año, de ninguna forma: ni el libre de la semana, ni vacaciones, ni
- * compensación (Coran, 30 dic 2026). No dependen de que los festivos de ese año estén cargados.
+ * Días que no se pueden pedir libres ningún año: ni el libre de la semana, ni días sueltos de vacaciones, ni
+ * compensación (Coran, 30 dic 2026). Dentro de una semana entera de vacaciones, sí. No dependen de que los
+ * festivos de ese año estén cargados.
  */
 const SIN_LIBRAR = ['12-24', '12-25', '12-31', '01-01'];
 export const TEXTO_SIN_LIBRAR = 'El 24, el 25 y el 31 de diciembre y el 1 de enero no se pueden pedir libres.';
 export const sinLibrar = (fecha) => SIN_LIBRAR.includes(String(fecha || '').slice(5, 10));
-/** ¿Hay alguno de esos días entre las dos fechas, incluidas? */
-export function pisaSinLibrar(desde, hasta) {
-  for (let f = desde; f <= hasta; f = sumarDiasIso(f, 1)) if (sinLibrar(f)) return true;
+export const TEXTO_SEMANA_ENTERA = 'De vacaciones, solo dentro de una semana entera, de lunes a domingo.';
+/** ¿Pide alguno de esos días suelto? No cuentan los que van en una semana entera (de lunes a domingo) de vacaciones. */
+export function pideSinLibrar({ tipo, desde, hasta }) {
+  for (let f = desde; f <= hasta; f = sumarDiasIso(f, 1)) {
+    if (!sinLibrar(f)) continue;
+    const lunes = sumarDiasIso(f, -((new Date(`${f}T12:00:00Z`).getUTCDay() + 6) % 7));
+    if (tipo !== 'vacaciones' || lunes < desde || sumarDiasIso(lunes, 6) > hasta) return true;
+  }
   return false;
 }
 

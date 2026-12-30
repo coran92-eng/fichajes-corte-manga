@@ -17,7 +17,7 @@ import {
 import { comprobarPublicacion } from './_reglas-semana.js';
 import { prepararTablaCuentas, filaACuenta } from './_cuentas.js';
 import { prepararEsquemaHorarios } from './_horarios-esquema.js';
-import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana, pisaSinLibrar, sinLibrar, TEXTO_SIN_LIBRAR } from './_horarios-reglas.js';
+import { areaDePlaza, comprobarPeticion, sumarDiasIso, esFinDeSemana, pideSinLibrar, sinLibrar, TEXTO_SIN_LIBRAR } from './_horarios-reglas.js';
 import { enviarPush as enviarPushReal, guardarSuscripcion, borrarSuscripcion, llavesVapid } from './_push.js';
 import { atenderMotor, esDelMotor, llaveDeLaApp } from './_horarios-motor.js';
 import { avisarEmpleado as avisarEmpleadoReal } from './_telegram-empleados.js';
@@ -616,7 +616,7 @@ async function cambiarGestion(db, req, esAdmin, d = { ahora: Date.now }) {
     try { avisos.push(...await pedidasQuePisan(db, { empleado: b.empleado, desde: b.desde, hasta: b.hasta || '', tipo })); } catch { /* sin datos */ }
     if (avisos.length) avisos.push('La norma es que no libren dos a la vez.');
     // Una ausencia sin fecha de fin (una baja) no se mira día a día.
-    if (tipo !== 'baja' && b.hasta && pisaSinLibrar(b.desde, b.hasta)) avisos.push(`${TEXTO_SIN_LIBRAR} Tú sí puedes apuntarlos.`);
+    if (tipo !== 'baja' && b.hasta && pideSinLibrar({ tipo, desde: b.desde, hasta: b.hasta })) avisos.push(`${TEXTO_SIN_LIBRAR} Tú sí puedes apuntarlos.`);
     if (avisos.length && tipo !== 'baja' && b.confirmar !== true) {
       return [409, { requiere_confirmacion: true, avisos, error: `Sin apuntar todavía. ${avisos.join(' ')}` }];
     }

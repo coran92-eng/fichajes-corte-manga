@@ -230,34 +230,34 @@ test('la compensación no se pide en festivos fuertes ni en sus vísperas; las v
   assert.match(suya.avisos.join(' '), /11 oct 2027 es víspera de festivo: la norma/);
 });
 
-// Coran, 30 dic 2026: ni el 24, ni el 25, ni el 31 de diciembre, ni el 1 de enero.
-test('el 24, 25 y 31 de diciembre y el 1 de enero no se piden libres: ni vacaciones, ni sueltos, ni compensación', async () => {
+// Coran, 30 dic 2026: «las semanas no es necesario, solo los días».
+test('el 24, 25 y 31 de diciembre y el 1 de enero no se piden sueltos ni de compensación; en una semana entera de vacaciones, sí', async () => {
   const pide = (desde, hasta, tipo = 'vacaciones') => pedir('Bruno', { accion: 'coger', tipo, desde, hasta });
-  for (const [d, h, t] of [['2027-12-24', '2027-12-24'], ['2027-12-25', '2027-12-25', 'compensacion'], ['2027-12-31', '2027-12-31', 'compensacion'],
-    ['2027-12-20', '2027-12-26'], ['2027-12-27', '2028-01-02']]) {
+  for (const [d, h, t] of [['2027-12-24', '2027-12-24'], ['2027-12-23', '2027-12-26'], ['2027-12-31', '2027-12-31'], ['2027-12-25', '2027-12-25', 'compensacion'],
+    ['2027-12-31', '2027-12-31', 'compensacion'], ['2027-12-20', '2027-12-26', 'compensacion']]) {
     const r = await pide(d, h, t);
-    assert.equal(r.statusCode, 409, d);
-    assert.match(r.body.error, d === '2027-12-27' ? /hasta el final de 2027|no se pueden pedir libres/ : /no se pueden pedir libres/);
+    assert.equal(r.statusCode, 409, `${d}-${h}`);
+    assert.match(r.body.error, t ? /no se pueden pedir libres\.$/ : /no se pueden pedir libres.*semana entera/, `${d}-${h}`);
   }
-  // Los de en medio, sí; mover algo encima, no.
-  assert.equal((await pide('2027-12-28', '2027-12-29')).statusCode, 201);
   assert.match((await pedir('Carla', { accion: 'cambiar', tipo: 'compensacion', antes_desde: '2027-07-30', antes_hasta: '2027-07-30', desde: '2027-12-24', hasta: '2027-12-24' })).body.error, /no se pueden pedir libres/);
+  // Los de alrededor, sí; y la semana de Navidad entera sale libre en su calendario y se puede coger.
+  assert.equal((await pide('2027-12-28', '2027-12-29')).statusCode, 201);
+  assert.equal(semana((await llamar(YO.Carla)).body, '2027-12-20').estado, 'libre');
+  assert.equal((await pedir('Dana', { accion: 'coger', desde: '2027-12-13', hasta: '2027-12-26' })).statusCode, 201, 'dos semanas enteras');
+  ahora = msDeMadrid('2027-01-04', '12:00');
+  assert.equal((await pedir('Ana', { accion: 'coger', desde: '2028-12-25', hasta: '2028-12-31' })).statusCode, 201, 'con dos de esos días dentro');
 
-  // En su calendario, la semana de Navidad no sale para elegir.
-  const v = (await llamar(YO.Carla)).body.anios.find((a) => a.anio === 2027).semanas;
-  assert.equal(v.find((x) => x.desde === '2027-12-20').estado, 'cerrada');
-  assert.equal(v.find((x) => x.desde === '2027-12-13').estado, 'libre');
-
-  // Gerencia sí puede apuntarlos, confirmándolo.
-  const apunta = (mas) => llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Bruno', tipo: 'vacaciones', desde: '2027-12-24', hasta: '2027-12-24', ...mas } }, 'gestion');
-  const antes = await apunta();
+  // Gerencia sí puede apuntarlos sueltos, confirmándolo; una semana entera no lo pide.
+  const apunta = (desde, hasta, mas) => llamar(ADMIN, { method: 'POST', query: { que: 'ausencia' }, body: { empleado: 'Bruno', tipo: 'vacaciones', desde, hasta, ...mas } }, 'gestion');
+  const antes = await apunta('2027-12-31', '2027-12-31');
   assert.equal(antes.statusCode, 409);
   assert.match(antes.body.avisos.join(' '), /24, el 25 y el 31.*Tú sí puedes/);
   assert.doesNotMatch(antes.body.avisos.join(' '), /dos a la vez/);
-  assert.equal((await apunta({ confirmar: true })).statusCode, 200);
+  assert.equal((await apunta('2027-12-31', '2027-12-31', { confirmar: true })).statusCode, 200);
+  assert.equal((await apunta('2028-12-18', '2028-12-24')).statusCode, 200);
   // Lo que se pidió antes de esta norma lo decide gerencia, avisada.
-  await db.execute({ sql: "INSERT INTO horario_vacaciones_pedidas (centro, empleado, accion, tipo, desde, hasta, creado_en) VALUES (?, 'Dana', 'coger', 'vacaciones', '2027-12-31', '2027-12-31', 1)", args: [CM] });
-  const suya = (await verHoy(db, ahora, { gerencia: true })).vacaciones.find((x) => x.empleado === 'Dana');
+  await db.execute({ sql: "INSERT INTO horario_vacaciones_pedidas (centro, empleado, accion, tipo, desde, hasta, creado_en) VALUES (?, 'Carla', 'coger', 'vacaciones', '2028-01-01', '2028-01-01', 1)", args: [CM] });
+  const suya = (await verHoy(db, ahora, { gerencia: true })).vacaciones.find((x) => x.empleado === 'Carla');
   assert.ok(!suya.problema, suya.problema);
   assert.match(suya.avisos.join(' '), /no se pueden pedir libres/);
 });
