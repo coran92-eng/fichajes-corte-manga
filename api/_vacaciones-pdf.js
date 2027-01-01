@@ -27,8 +27,11 @@ function tramoTexto({ desde, hasta }, anio) {
 /**
  * Lo que se pinta de cada persona: Map día → tipo, sus tramos seguidos y los días que son de ese año.
  * Con el mismo criterio que el saldo: el día que está de baja no gasta vacaciones.
+ * `activos`: los nombres del equipo de ahora. Quien ya no está (o una cuenta de prueba) solo sale si tiene
+ * días ese año. Sin nadie con ficha en el local, salen todos.
  */
-export function diasDelEquipo({ anio, personas, ausencias }) {
+export function diasDelEquipo({ anio, personas, ausencias }, activos = []) {
+  const deAhora = new Set(activos.map(norm));
   const [ini, fin] = [`${anio}-01-01`, `${anio}-12-31`];
   return personas.map(({ nombre }) => {
     const suyas = ausencias.filter((a) => norm(a.empleado) === norm(nombre));
@@ -47,18 +50,18 @@ export function diasDelEquipo({ anio, personas, ausencias }) {
       vacaciones: delAnio.filter(([, t]) => t === 'vacaciones').length,
       compensacion: delAnio.filter(([, t]) => t === 'compensacion').length,
     };
-  });
+  }).filter((p) => !deAhora.size || deAhora.has(norm(p.nombre)) || p.tramos.length);
 }
 
-/** `datos`: lo que devuelve saldosDelAnio (api/_vacaciones.js). */
-export async function pdfVacaciones(datos) {
+/** `datos`: lo que devuelve saldosDelAnio (api/_vacaciones.js). `activos`, como en diasDelEquipo. */
+export async function pdfVacaciones(datos, activos = []) {
   const { anio, centro, hoy, festivos } = datos;
   const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
   const doc = await PDFDocument.create();
   doc.setTitle(limpio(`Vacaciones ${anio} ${centro}`));
   const normal = await doc.embedFont(StandardFonts.Helvetica);
   const negrita = await doc.embedFont(StandardFonts.HelveticaBold);
-  const equipo = diasDelEquipo(datos);
+  const equipo = diasDelEquipo(datos, activos);
   const esFestivo = new Map(festivos.map((f) => [f.fecha, f.nombre]));
   const cuantos = (f) => equipo.filter((p) => p.dias.has(f)).length;
   const hayCoincidencias = [...new Set(equipo.flatMap((p) => [...p.dias.keys()]))].some((f) => f.startsWith(`${anio}-`) && cuantos(f) > 1);

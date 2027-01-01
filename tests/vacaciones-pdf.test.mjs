@@ -27,10 +27,13 @@ const pedir = async (headers, query = {}) => {
 };
 
 before(async () => {
-  await crearEmpleados(db, [['Ana', 'h1'], ['Berto', 'h2'], ['Carla', 'h3']]);
+  await crearEmpleados(db, [['Ana', 'h1'], ['Berto', 'h2'], ['Carla', 'h3'], ['Cuenta de prueba', 'h4'], ['Exdani', 'h5'], ['Exeva', 'h6']]);
   await initSchema(db);
   await prepararEsquemaHorarios(db);
-  for (const a of [A('Ana', '2027-12-13', '2027-12-19'), A('Ana', '2027-12-20', '2027-12-26'), A('Ana', '2027-06-24', '2027-06-24', 'compensacion'),
+  for (const [n, activo] of [['Ana', 1], ['Berto', 1], ['Carla', 1], ['Exdani', 0], ['Exeva', 0]]) {
+    await db.execute({ sql: 'INSERT INTO horario_fichas (empleado, centro, areas, horas_contrato, activo) VALUES (?, ?, ?, 40, ?)', args: [n, CM, 'sala', activo] });
+  }
+  for (const a of [A('Exeva', '2027-01-04', '2027-01-05', 'compensacion'), A('Ana', '2027-12-13', '2027-12-19'), A('Ana', '2027-12-20', '2027-12-26'), A('Ana', '2027-06-24', '2027-06-24', 'compensacion'),
     A('Berto', '2027-03-01', '', 'baja'), A('Carla', '2027-08-02', '2027-08-15')]) {
     await db.execute({ sql: 'INSERT INTO horario_ausencias (empleado, desde, hasta, tipo) VALUES (?, ?, ?, ?)', args: [a.empleado, a.desde, a.hasta, a.tipo] });
   }
@@ -52,6 +55,9 @@ test('tres hojas apaisadas con los doce meses y las fechas de cada uno; las baja
   assert.ok(textos.some((t) => t.includes('Solo lo ya aprobado, a 1 de enero de 2027')));
   assert.equal(textos.filter((t) => t === 'V').length - 53, 28, 'una V por cada día de vacaciones, además de los 53 viernes de 2027');
   assert.ok(!textos.some((t) => /baja/i.test(t)), 'es un dato de salud');
+  assert.ok(textos.includes('Berto'), 'está en el equipo aunque no tenga nada aprobado');
+  assert.ok(!textos.includes('Exdani') && !textos.includes('Cuenta de prueba'), 'quien ya no está no sale');
+  assert.ok(textos.includes('Exeva'), 'salvo que tenga días ese año');
 });
 
 test('lo descargan encargado y gerencia; el equipo no', async () => {
