@@ -32,6 +32,7 @@ import { cuadranteSemana, lunesValido, incumpleRestriccion, horaTxt, tiposDeDia 
 import { bolsaPorRestricciones, preguntasDeLaSemana, repasarPreguntas, responderPregunta } from './_restricciones-bolsa.js';
 import { coma, horasQueFaltan, motivosDe, motivosDeLaSemana, textoMotivo } from './_motivos-horas.js';
 import { pdfCuadrante } from './_cuadrante-pdf.js';
+import { pdfVacaciones } from './_vacaciones-pdf.js';
 import { umbralesAvisos, guardarUmbrales } from './_puntualidad.js';
 import { verReparto, cerrarReparto, reabrirReparto, proponerReparto, propinasCsv } from './_propinas.js';
 import { bolsaDe, bolsasDelCentro, guardarInicio, apuntarMovimiento, borrarMovimiento, avisoSaldoCompensacion, cargarFestivosOficiales, prepararBolsa, declararFestivos, retirarDeclaracion, elegirOrigen, revisarDeclaracion, VERSION_FESTIVOS } from './_festivos.js';
@@ -1078,6 +1079,15 @@ export async function alValidarTurnos(db, ids, deps = {}) {
 }
 
 // ── entrada ────────────────────────────────────────────────────────────────────────────────
+/** Responde con un PDF. `modo` inline: el navegador lo abre en vez de bajarlo. */
+function enviarPdf(res, pdf, titulo, modo = 'attachment') {
+  const nombre = titulo.replace(/[^\p{L}\p{N} ._-]/gu, '');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${modo}; filename="${nombre}"; filename*=UTF-8''${encodeURIComponent(nombre)}`);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(200).send(Buffer.from(pdf));
+}
+
 export async function atenderModulo(db, req, res, deps = {}) {
   const d = dependencias(deps);
   await prepararEsquemaHorarios(db);
@@ -1151,11 +1161,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     const enviar = async (c, gerencia) => {
       if (q.formato !== 'pdf') return responder([200, c]);
       const pdf = await pdfCuadrante(c, { gerencia });
-      const nombre = `Cuadrante ${c.centro} ${c.lunes}.pdf`.replace(/[^\p{L}\p{N} ._-]/gu, '');
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${nombre}"; filename*=UTF-8''${encodeURIComponent(nombre)}`);
-      res.setHeader('Cache-Control', 'no-store');
-      return res.status(200).send(Buffer.from(pdf));
+      return enviarPdf(res, pdf, `Cuadrante ${c.centro} ${c.lunes}.pdf`, 'inline');
     };
     if (quien.rol === 'responsable') {
       // Las peticiones y si se han cumplido: solo gerencia.
@@ -1297,6 +1303,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
     const anio = Number(q.anio) || Number(new Date(d.ahora()).getUTCFullYear());
     const saldos = await saldosDelAnio(db, { anio, centro: q.centro, ahora: d.ahora() });
+    if (q.formato === 'pdf') return enviarPdf(res, await pdfVacaciones(saldos), `Vacaciones ${anio} ${q.centro}.pdf`);
     // Lo que ha pedido el equipo lo decide gerencia: al encargado no se le enseña.
     if (nivelDesdeReq(req) === 'ADMIN') {
       saldos.pedidas = await vacacionesPorAprobar(db, d.ahora(), q.centro);
@@ -1385,11 +1392,7 @@ export async function atenderModulo(db, req, res, deps = {}) {
     await prepararRegistro(db);
     const reg = await registroDeJornada(db, { empleado, desde: q.desde, hasta: q.hasta });
     const pdf = await pdfRegistro(reg, { generado: d.ahora() });
-    const nombre = `Registro de jornada ${reg.empleado} ${q.desde} a ${q.hasta}.pdf`.replace(/[^\p{L}\p{N} ._-]/gu, '');
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"; filename*=UTF-8''${encodeURIComponent(nombre)}`);
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).send(Buffer.from(pdf));
+    return enviarPdf(res, pdf, `Registro de jornada ${reg.empleado} ${q.desde} a ${q.hasta}.pdf`);
   }
 
   if (q.modulo === 'push-gerencia') {

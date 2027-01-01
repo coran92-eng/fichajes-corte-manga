@@ -135,8 +135,10 @@
 
     <div class="card">
         <h2 class="seccion"><span>Calendario</span><span class="mes" style="box-shadow:none;margin:0"><button class="plano" id="mesAntes" type="button" aria-label="Mes anterior">‹</button><b id="mesTexto" style="min-width:110px">—</b><button class="plano" id="mesDespues" type="button" aria-label="Mes siguiente">›</button></span></h2>
+        <button class="azul" type="button" id="btnPdf" style="width:100%;min-height:44px;font-size:15px;margin-bottom:10px" disabled>Descargar el año en PDF</button>
         <div class="tabla" id="calendario"></div>
         <div class="leyenda"><span><i style="background:#059669"></i>Vacaciones</span><span><i style="background:#2563eb"></i>Compensación de festivo</span><span><i style="background:#9ca3af"></i>Baja</span><span><i style="background:#fef3c7"></i>Coinciden</span><span style="color:#b91c1c">Día en rojo: festivo</span></div>
+        <p class="nota">El PDF lleva los doce meses y las fechas de cada uno, solo con lo aprobado. Las bajas no salen, para que lo puedas colgar o pasar al equipo.</p>
     </div>
 
     <div class="card" id="apuntarCard">
@@ -176,6 +178,7 @@
 </div>
 <div id="toast"></div>
 <script src="/bolsa-festivos.js"></script>
+<script src="/compartir-pdf.js"></script>
 <script src="/vacaciones.js"></script>
 <script src="sw-update.js"></script>
 </body>

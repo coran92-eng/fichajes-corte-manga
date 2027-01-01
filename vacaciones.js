@@ -13,6 +13,7 @@ let mes = hoy.getMonth();
 let datos = null;
 let bolsas = new Map();
 let editando = null;
+let pdfListo = null;      // el PDF del año que se ve; al recargar los datos se vuelve a pedir
 
 function toast(t) {
     const el = $('toast');
@@ -47,6 +48,7 @@ async function cargar() {
     ]);
     if (!r.ok) { $('tabla').innerHTML = `<div class="vacio">${esc(r.datos.error || 'No se pudo cargar.')}</div>`; return; }
     datos = r.datos;
+    pdfListo = null;
     bolsas = new Map((rb.datos.personas || []).map((b) => [b.nombre, b]));
     pintar();
     // Desde «Personal» se llega aquí con la tarjeta que toca.
@@ -74,6 +76,8 @@ function pintar() {
         </tr>`).join('')}</tbody></table>` : '<div class="vacio">No hay nadie en este local.</div>';
 
     pintarCalendario();
+    $('btnPdf').textContent = `Descargar ${anio} en PDF`;
+    $('btnPdf').disabled = !datos.personas.length;
     $('apuntarCard').classList.toggle('hidden', !esGerencia);
     $('aEmpleado').innerHTML = datos.personas.map((p) => `<option>${esc(p.nombre)}</option>`).join('');
     const delAnio = [...datos.ausencias].sort((a, b) => a.desde.localeCompare(b.desde));
@@ -221,6 +225,13 @@ function pintarCalendario() {
     $('calendario').innerHTML = `<table class="cal"><thead><tr><th></th>${cab}</tr></thead><tbody>${filas}</tbody></table>`;
 }
 
+async function prepararPdf() {
+    const de = datos;
+    const file = await pedirPdf(`/api/horarios?${new URLSearchParams({ modulo: 'vacaciones', anio: de.anio, centro: de.centro, formato: 'pdf' })}`, `Vacaciones ${de.anio} ${de.centro}.pdf`);
+    if (datos === de) pdfListo = file;
+    return file;
+}
+
 async function apuntar() {
     const cuerpo = { empleado: $('aEmpleado').value, tipo: $('aTipo').value, desde: $('aDesde').value, hasta: $('aHasta').value, horas_dia: $('aHoras').value };
     if (!cuerpo.empleado || !cuerpo.desde) return toast('Elige la persona y el día de inicio.');
@@ -275,6 +286,7 @@ function cambiarMes(paso) {
 }
 $('mesAntes').addEventListener('click', () => cambiarMes(-1));
 $('mesDespues').addEventListener('click', () => cambiarMes(1));
+$('btnPdf').addEventListener('click', (e) => compartirPdf(e.currentTarget, pdfListo, prepararPdf));
 $('selCentro').addEventListener('change', () => { localStorage.setItem('vacacionesCentro', $('selCentro').value); cargar(); });
 $('btnApuntar').addEventListener('click', apuntar);
 $('confirmar').addEventListener('input', (e) => { escrito.set(e.target.dataset.de, e.target.value); });
