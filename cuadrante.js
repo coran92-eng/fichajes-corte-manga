@@ -319,46 +319,16 @@ async function cargar() {
     descargarPdf();
 }
 
-// ── PDF: lo genera el servidor (imprimir desde la app instalada en el móvil no siempre funciona).
-// Se prepara al cargar la semana para que, al pulsar, el móvil abra su menú de compartir al momento
-// (Imprimir, Guardar en Archivos, WhatsApp…); en el ordenador se abre en otra pestaña.
+// ── PDF (compartir-pdf.js). Se prepara al cargar la semana para que, al pulsar, el móvil abra su menú
+// de compartir al momento.
 let pdfListo = null;
 const clavePdf = () => `${$('selCentro').value}|${lunes}`;
 async function descargarPdf() {
     const clave = clavePdf();
     const [centro] = clave.split('|');
-    try {
-        const r = await fetch(`/api/horarios?${new URLSearchParams({ modulo: 'cuadrante', centro, lunes, formato: 'pdf' })}`, { cache: 'no-store' });
-        if (!r.ok) return null;
-        const file = new File([await r.blob()], `Cuadrante ${centro} ${lunes}.pdf`, { type: 'application/pdf' });
-        pdfListo = { clave, file };
-        return file;
-    } catch { return null; }
-}
-async function compartirPdf(boton) {
-    const texto = boton.textContent;
-    let file = pdfListo?.clave === clavePdf() ? pdfListo.file : null;
-    if (!file) {
-        boton.disabled = true; boton.textContent = 'Preparando…';
-        file = await descargarPdf();
-        boton.disabled = false; boton.textContent = texto;
-    }
-    if (!file) return alert('No se ha podido preparar el PDF. Prueba otra vez.');
-    const movil = matchMedia('(pointer: coarse)').matches;
-    if (movil && navigator.canShare?.({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: file.name }); return; }
-        catch (e) {
-            if (e?.name === 'AbortError') return;                       // lo ha cerrado quien lo usa
-            if (e?.name === 'NotAllowedError') { boton.textContent = 'Listo: toca otra vez'; setTimeout(() => { boton.textContent = texto; }, 4000); return; }
-        }
-    }
-    const url = URL.createObjectURL(file);
-    const w = movil ? null : window.open(url, '_blank');
-    if (!w) {
-        const a = document.createElement('a');
-        a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-    }
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const file = await pedirPdf(`/api/horarios?${new URLSearchParams({ modulo: 'cuadrante', centro, lunes, formato: 'pdf' })}`, `Cuadrante ${centro} ${lunes}.pdf`);
+    if (file) pdfListo = { clave, file };
+    return file;
 }
 
 async function cargarCentros() {
@@ -402,7 +372,7 @@ if (!esResponsable) $('aMiSemana').style.display = 'inline-block';
 $('acciones').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b || !datos) return;
-    if (b.hasAttribute('data-imprimir')) return compartirPdf(b);
+    if (b.hasAttribute('data-imprimir')) return compartirPdf(b, pdfListo?.clave === clavePdf() ? pdfListo.file : null, descargarPdf, { pestana: true });
     if (b.hasAttribute('data-validar')) {
         if (!confirm(`¿Validar y publicar la semana del ${fechaCorta(datos.lunes)}? A cada uno le llegará su horario.`)) return;
         b.disabled = true;

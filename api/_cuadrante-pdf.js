@@ -5,7 +5,7 @@
  * una web de pantalla de inicio) no siempre funciona: así el PDF sale igual en cualquier sitio
  * y en el móvil se puede compartir, guardar o imprimir desde el menú del sistema.
  */
-const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+export const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const MEDIAS = 42;                   // de 7:00 a 4:00 en medias horas
 const COLOR = {
   sala: 'fff056', cocina: '00a1fe', extra: 'ff42a1', libre: '919191', vacaciones: '88f94e', baja: 'ee2a1b',
@@ -14,7 +14,7 @@ const COLOR = {
 
 const op = (hhmm) => { const [h, m] = String(hhmm).split(':').map(Number); let x = h * 60 + m; if (x < 7 * 60) x += 24 * 60; return x - 7 * 60; };
 // Helvetica (WinAnsi) no tiene todas las letras: lo que no pueda escribir, fuera, para que el PDF no falle.
-const limpio = (s) => String(s ?? '').normalize('NFC').replace(/[^\x20-\x7E -ÿ–—]/g, '').trim();
+export const limpio = (s) => String(s ?? '').normalize('NFC').replace(/[^\x20-\x7E -ÿ–—]/g, '').trim();
 const horas = (n) => (n ? String(Math.round(n * 100) / 100).replace('.', ',') : '');
 
 function celdas(f) {
@@ -36,28 +36,33 @@ function celdas(f) {
   return out;
 }
 
+/** Texto, cajas y líneas con la y contada desde arriba. También lo usa el calendario de vacaciones (api/_vacaciones-pdf.js). */
+export function lienzo({ page, normal, rgb, alto }) {
+  const hex = (h) => rgb(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255);
+  const texto = (s, x, yTop, size, { font = normal, color = '111111', ancho = null, centro = false } = {}) => {
+    let t = limpio(s);
+    if (ancho) while (t && font.widthOfTextAtSize(t, size) > ancho) t = t.slice(0, -1);
+    const w = font.widthOfTextAtSize(t, size);
+    page.drawText(t, { x: centro && ancho ? x + (ancho - w) / 2 : x, y: alto - yTop - size, size, font, color: hex(color) });
+  };
+  const caja = (x, yTop, w, h, color, borde = null) => page.drawRectangle({
+    x, y: alto - yTop - h, width: w, height: h, color: color ? hex(color) : undefined,
+    borderColor: borde ? hex(borde) : undefined, borderWidth: borde ? 0.4 : 0,
+  });
+  const linea = (x1, y1, x2, y2, color = 'c9c9c9', grosor = 0.3) => page.drawLine({
+    start: { x: x1, y: alto - y1 }, end: { x: x2, y: alto - y2 }, thickness: grosor, color: hex(color),
+  });
+  return { texto, caja, linea };
+}
+
 export async function pdfCuadrante(c, { gerencia = false } = {}) {
   const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
-  const hex = (h) => rgb(parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255);
   const doc = await PDFDocument.create();
   doc.setTitle(limpio(`Cuadrante ${c.centro} ${c.lunes}`));
   const page = doc.addPage([842, 595]);
   const normal = await doc.embedFont(StandardFonts.Helvetica);
   const negrita = await doc.embedFont(StandardFonts.HelveticaBold);
-  const H = 595;
-  const texto = (s, x, yTop, size, { font = normal, color = '111111', ancho = null, centro = false } = {}) => {
-    let t = limpio(s);
-    if (ancho) while (t && font.widthOfTextAtSize(t, size) > ancho) t = t.slice(0, -1);
-    const w = font.widthOfTextAtSize(t, size);
-    page.drawText(t, { x: centro && ancho ? x + (ancho - w) / 2 : x, y: H - yTop - size, size, font, color: hex(color) });
-  };
-  const caja = (x, yTop, w, h, color, borde = null) => page.drawRectangle({
-    x, y: H - yTop - h, width: w, height: h, color: color ? hex(color) : undefined,
-    borderColor: borde ? hex(borde) : undefined, borderWidth: borde ? 0.4 : 0,
-  });
-  const linea = (x1, y1, x2, y2, color = 'c9c9c9', grosor = 0.3) => page.drawLine({
-    start: { x: x1, y: H - y1 }, end: { x: x2, y: H - y2 }, thickness: grosor, color: hex(color),
-  });
+  const { texto, caja, linea } = lienzo({ page, normal, rgb, alto: 595 });
 
   // Cabecera
   const [y, m, d] = c.lunes.split('-').map(Number);

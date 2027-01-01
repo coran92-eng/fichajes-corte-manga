@@ -2,8 +2,7 @@
 // bolsa por restricciones, el PDF del cuadrante, las cuentas de gerencia y quién puede ver qué.
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { inflateSync } from 'node:zlib';
-import { baseDePrueba, crearEmpleados, peticion, respuesta } from './ayuda.mjs';
+import { baseDePrueba, crearEmpleados, peticion, respuesta, textosDelPdf } from './ayuda.mjs';
 
 process.env.AUTH_SECRET = 'auth-de-prueba';
 process.env.ADMIN_PASSWORD = 'adm';
@@ -134,16 +133,6 @@ test('bolsa: semana a caballo de dos años con vacaciones en miércoles', async 
 });
 
 // ── PDF del cuadrante ───────────────────────────────────────────────────────
-function textosDelPdf(bytes) {
-  const b = Buffer.from(bytes);
-  let salida = '';
-  for (let i = b.indexOf('stream'); i !== -1; i = b.indexOf('stream', i + 6)) {
-    const ini = b.indexOf('\n', i) + 1;
-    try { salida += inflateSync(b.subarray(ini, b.indexOf('endstream', ini))).toString('latin1'); } catch { /* no es texto */ }
-  }
-  return [...salida.matchAll(/<([0-9A-Fa-f]+)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1'));
-}
-
 test('PDF del cuadrante: una hoja apaisada, con turnos de madrugada, ausencias y nombres raros, cruzando de año', async () => {
   const dia = (fecha, nombre, filas = []) => ({ fecha, nombre, filas });
   const c = {

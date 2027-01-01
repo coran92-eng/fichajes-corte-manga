@@ -3,6 +3,7 @@ import { createClient } from '@libsql/client';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 
 export function baseDePrueba() {
   const dir = mkdtempSync(join(tmpdir(), 'horarios-'));
@@ -38,4 +39,15 @@ export async function crearEmpleados(db, filas) {
     await db.execute({ sql: 'INSERT INTO empleados (nombre, centro, pin_hash, telegram_chat_id) VALUES (?, ?, ?, ?)',
       args: [nombre, 'Corte de Manga', pin, chat] });
   }
+}
+
+/** Los textos escritos en un PDF, en orden. */
+export function textosDelPdf(bytes) {
+  const b = Buffer.from(bytes);
+  let salida = '';
+  for (let i = b.indexOf('stream'); i !== -1; i = b.indexOf('stream', i + 6)) {
+    const ini = b.indexOf('\n', i) + 1;
+    try { salida += inflateSync(b.subarray(ini, b.indexOf('endstream', ini))).toString('latin1'); } catch { /* no es texto */ }
+  }
+  return [...salida.matchAll(/<([0-9A-Fa-f]+)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1'));
 }
