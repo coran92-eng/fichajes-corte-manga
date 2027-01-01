@@ -40,7 +40,7 @@ import { diasPorRevisar, decidirDia, quitarDecision } from './_horas-contadas.js
 import { fichaPersona, equipoDe } from './_equipo.js';
 import { saldosDelAnio, guardarSaldo, coincidenciasCon } from './_vacaciones.js';
 import { verMisVacaciones, pedirVacaciones, anularPedida, resolverPedida, vacacionesPorAprobar, pedidasQuePisan } from './_vacaciones-equipo.js';
-import { sinElegirVacaciones } from './_vacaciones-avisos.js';
+import { equipoDelLocal, sinElegirVacaciones } from './_vacaciones-avisos.js';
 import { cambiarProceso, guardarContrato, loMioPendiente, sinFestivosPendientes, verPersonal } from './_personal.js';
 import { avisarEquipo, avisarGerenciaPersonal } from './_personal-avisos.js';
 import { pedirCambio, responderCambio, resolverCambio, cancelarCambio, verCambios } from './_cambios.js';
@@ -1303,7 +1303,10 @@ export async function atenderModulo(db, req, res, deps = {}) {
     if (!q.centro) return responder([400, { error: 'Falta el centro' }]);
     const anio = Number(q.anio) || Number(new Date(d.ahora()).getUTCFullYear());
     const saldos = await saldosDelAnio(db, { anio, centro: q.centro, ahora: d.ahora() });
-    if (q.formato === 'pdf') return enviarPdf(res, await pdfVacaciones(saldos), `Vacaciones ${anio} ${q.centro}.pdf`);
+    if (q.formato === 'pdf') {
+      const { nombres, de_baja: deBaja } = await equipoDelLocal(db, q.centro, saldos.hoy);
+      return enviarPdf(res, await pdfVacaciones(saldos, [...nombres, ...deBaja]), `Vacaciones ${anio} ${q.centro}.pdf`);
+    }
     // Lo que ha pedido el equipo lo decide gerencia: al encargado no se le enseña.
     if (nivelDesdeReq(req) === 'ADMIN') {
       saldos.pedidas = await vacacionesPorAprobar(db, d.ahora(), q.centro);
